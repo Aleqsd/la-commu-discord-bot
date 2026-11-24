@@ -1,12 +1,17 @@
 // Gate 5.7.1 (`npm run bench`): builds bench/extract-wasm for wasm32 (release profile, then
 // wasm-opt -O3 like worker-build), gets the pages, and runs three benchmarks in V8:
-//   warm                (bench.mjs)              per page: median and max of repeated calls
+//   warm                (bench.mjs)              per page: median and max of repeated calls, in 3
+//                                                separate processes; each value is the median of the 3
+//                                                processes' values, so a slowdown of the machine during
+//                                                one process does not decide the result
 // Timed work: the extraction of phase 1 (`wb_extract`). The warm median of the extraction
 // followed by the links section, which phase 2 builds, is reported beside it (not gated).
 //   cold                (bench-cold.mjs)         a fresh process per call, no warm-up
 //   cold after warm-up  (bench-cold-warmup.mjs)  fresh process, 64 KB warm-up, 200 ms wait, first call
 // Pass criteria: warm median <= 2.0 ms and max <= 3.0 ms per page; warm-up <= 5 ms; first
-// extraction after the warm-up <= 4 ms; no regression over 20 % against bench/baseline.json.
+// extraction after the warm-up <= 4 ms; no regression over 20 % against bench/baseline.json (a
+// value regresses when it is more than 20 % and more than 0.25 ms above the baseline: 0.25 ms is
+// the spread of the cold medians between quiet runs on the reference desktop).
 //
 // usage: node bench/run.mjs [--update-baseline] [--skip-build] [--runs N]
 import { spawnSync } from "node:child_process";
@@ -21,8 +26,12 @@ const root = join(here, "..");
 const resultsDir = join(here, "results");
 const pagesDir = join(here, "pages");
 const args = process.argv.slice(2);
-const COLD_RUNS = Number(args.includes("--runs") ? args[args.indexOf("--runs") + 1] : 5);
-const LIMITS = { warmMedian: 2.0, warmMax: 3.0, warmup: 5.0, afterWarmup: 4.0, regression: 0.2, slackMs: 0.1 };
+// Cold processes per page: the first extraction after the warm-up spreads by about 30 % between
+// processes (V8's background tier-up may or may not finish during the wait), so its median needs
+// this many to hold within the regression check.
+const COLD_RUNS = Number(args.includes("--runs") ? args[args.indexOf("--runs") + 1] : 15);
+const WARM_PROCESSES = 3;
+const LIMITS = { warmMedian: 2.0, warmMax: 3.0, warmup: 5.0, afterWarmup: 4.0, regression: 0.2, slackMs: 0.25 };
 // The feature list worker-build 0.9.0 passes to wasm-opt.
 const WASM_OPT_FEATURES = [
   "--enable-mutable-globals", "--enable-sign-ext", "--enable-nontrapping-float-to-int", "--enable-bulk-memory",
@@ -107,7 +116,14 @@ async function main() {
   const listPath = join(resultsDir, "pages-list.json");
   writeFileSync(listPath, JSON.stringify(list, null, 2));
 
-  const warm = Object.fromEntries(nodeJson("bench.mjs", [wasm, listPath]).map((r) => [r.page, r]));
+  const warmRuns = Array.from({ length: WARM_PROCESSES }, () => nodeJson("bench.mjs", [wasm, listPath]));
+  const warm = Object.fromEntries(
+    list.map((page) => {
+      const rs = warmRuns.map((run) => run.find((r) => r.page === page.name));
+      const mid = (key) => median(rs.map((r) => r[key]));
+      return [page.name, { bytes: rs[0].bytes, first: mid("first"), median: mid("median"), max: mid("max"), section_median: mid("section_median") }];
+    }),
+  );
   const rows = [];
   const warmups = [];
   for (const page of list) {
@@ -132,7 +148,10 @@ async function main() {
   const warmupMax = Math.max(...warmups);
 
   const failures = [];
-  console.log(`\nwasm: ${wasm}${wasmOpt ? " (wasm-opt -O3)" : " (no wasm-opt)"}; node ${process.version}; ${COLD_RUNS} cold runs per page`);
+  console.log(
+    `\nwasm: ${wasm}${wasmOpt ? " (wasm-opt -O3)" : " (no wasm-opt)"}; node ${process.version}; ` +
+      `warm: median of ${WARM_PROCESSES} processes; ${COLD_RUNS} cold runs per page`,
+  );
   console.log("page             bytes     warm med   warm max  cold 1st med  cold 1st max  after warm-up med  max      (+ links section, warm med)");
   for (const r of rows) {
     console.log(

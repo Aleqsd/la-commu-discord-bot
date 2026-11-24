@@ -1,0 +1,36 @@
+{
+  "recorded": "2026-11-24T18:35:00Z",
+  "node": "v24.19.0",
+  "note": "warm_median: per-page median of 3 runs of `npm run bench` (each the median of 3 processes); after_warmup_median and warmup_median: medians of 25 fresh processes per page (bench-cold-warmup.mjs). Quiet machine (Ryzen 9 9950X3D), extractor of commit 945d17b. `--update-baseline` records a single run: prefer medians of several quiet runs.",
+  "pages": {
+    "cf_limits": {
+      "warm_median": 0.487,
+      "after_warmup_median": 0.565
+    },
+    "wiki_france": {
+      "warm_median": 1.575,
+      "after_warmup_median": 2.527
+    },
+    "wiki_wwii": {
+      "warm_median": 1.387,
+      "after_warmup_median": 2.422
+    },
+    "wiki_wwii_1mb": {
+      "warm_median": 1.001,
+      "after_warmup_median": 1.82
+    },
+    "spa": {
+      "warm_median": 1.618,
+      "after_warmup_median": 2.893
+    },
+    "adversarial": {
+      "warm_median": 1.301,
+      "after_warmup_median": 2.625
+    },
+    "dense": {
+      "warm_median": 0.713,
+      "after_warmup_median": 1.17
+    }
+  },
+  "warmup_median": 4.119
+}

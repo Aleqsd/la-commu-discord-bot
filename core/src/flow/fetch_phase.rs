@@ -29,6 +29,10 @@ pub struct PageDebug {
     pub bytes: usize,
     pub offset: usize,
     pub codec: String,
+    /// Body chunks read from the response stream (0 for a synthetic page), for the edge gate's
+    /// streaming check (design 5.1, M1).
+    #[serde(default)]
+    pub chunks: usize,
 }
 
 /// The phase-1 output stored in the DO (design 5.3.8).
@@ -81,6 +85,7 @@ impl PageRecord {
                 bytes: extracted.input_len,
                 offset: extracted.stop_offset,
                 codec: extracted.codec.to_string(),
+                chunks: 0,
             }),
         }
     }
@@ -219,7 +224,7 @@ async fn run_inner<R: Runtime>(
     ctx.log.info(&format!("🌐 Parsing job page: {url}"));
     let is_probe = start.kind == Some(RequestKind::Probe);
     let synthetic_kind = url.strip_prefix(SYNTHETIC_PREFIX).filter(|_| is_probe);
-    let (body, media_type, charset, final_url, source_url) = match synthetic_kind {
+    let (body, media_type, charset, final_url, source_url, chunks) = match synthetic_kind {
         Some(kind) => match synthetic::page(kind, synthetic::BENCH_BYTES) {
             Some(page) => (
                 page.into_bytes(),
@@ -227,6 +232,7 @@ async fn run_inner<R: Runtime>(
                 Some("utf-8".to_string()),
                 synthetic::SYNTHETIC_SOURCE.to_string(),
                 synthetic::SYNTHETIC_SOURCE,
+                0,
             ),
             None => {
                 ctx.log
@@ -249,6 +255,7 @@ async fn run_inner<R: Runtime>(
                 page.charset,
                 page.final_url,
                 url,
+                page.chunks,
             ),
             None => {
                 return finish_without_jobs(
@@ -295,6 +302,9 @@ async fn run_inner<R: Runtime>(
         ctx.log.warn(&line);
     }
     let mut record = PageRecord::build(&extracted, &final_url, source_url, is_probe);
+    if let Some(debug) = record.debug.as_mut() {
+        debug.chunks = chunks;
+    }
     if source_url != url {
         // Synthetic probe pages: the note names the probe source.
         record.notes = if extracted.needs_cap_note() {

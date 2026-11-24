@@ -296,6 +296,9 @@ fn reading_stops_at_max_bytes() {
     assert_eq!(page.body.len(), 5000);
     assert!(page.truncated);
     assert!(w.pages.chunks_pulled.get() <= 6);
+    // Every chunk read is counted (the edge gate's streaming check, design 5.1).
+    assert_eq!(page.chunks, 5);
+    assert_eq!(page.chunks, w.pages.chunks_pulled.get());
     assert!(w
         .logs
         .contains("✂️ Stopped reading https://e.com/endless at 5000 bytes"));

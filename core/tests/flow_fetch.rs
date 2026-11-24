@@ -237,7 +237,12 @@ fn admin_call(w: &World, route: AdminRoute, query: &str, body: &str) -> (u16, Va
 fn probes_run_the_real_path_with_canned_openai() {
     // F12: a synthetic page and a real (fake) page, canned OpenAI, debug data kept.
     let w = World::new();
-    w.serve_html(CAREERS, "<p>Probe page</p><a href=\"/jobs/1\">One</a>");
+    // The real page arrives in 3 chunks; the debug data counts them (design 5.1, M1).
+    let mut served = html("<p>Probe page</p><a href=\"/jobs/1\">One</a>");
+    let body = served.chunks.remove(0);
+    served.chunks = body.chunks(15).map(<[u8]>::to_vec).collect();
+    assert_eq!(served.chunks.len(), 3);
+    w.pages.serve(CAREERS, served);
     let (status, v) = admin_call(
         &w,
         AdminRoute::Probe,
@@ -271,6 +276,10 @@ fn probes_run_the_real_path_with_canned_openai() {
     let debug = &view["pages"][1]["record"]["debug"];
     assert_eq!(debug["links"][0], "https://studio.example.com/jobs/1");
     assert!(debug["kept_tags"].as_u64().unwrap() > 0);
+    assert_eq!(debug["chunks"], 3);
+    assert_eq!(debug["bytes"], 42);
+    // A synthetic page is generated in-process: no stream.
+    assert_eq!(view["pages"][0]["record"]["debug"]["chunks"], 0);
     assert!(
         view["pages"][0]["record"]["debug"]["bytes"]
             .as_u64()

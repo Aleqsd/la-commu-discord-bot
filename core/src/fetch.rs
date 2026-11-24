@@ -43,6 +43,9 @@ pub struct FetchedPage {
     pub final_url: String,
     /// The body cap truncated the body.
     pub truncated: bool,
+    /// Body chunks read, each one a crossing from the runtime's stream into wasm (the edge gate
+    /// weighs the streaming cost per chunk, design 5.1 and M1).
+    pub chunks: usize,
 }
 
 /// Why a fetch failed.
@@ -324,12 +327,14 @@ where
             .min(cap);
         let mut buf: Vec<u8> = Vec::with_capacity(capacity);
         let mut truncated = false;
+        let mut chunks = 0usize;
         loop {
             let chunk = body
                 .next_chunk()
                 .await
                 .map_err(|e| FetchError::Failed(e.message))?;
             let Some(chunk) = chunk else { break };
+            chunks += 1;
             if buf.is_empty() && chunk.len() >= buf.capacity() {
                 buf = chunk;
             } else {
@@ -353,6 +358,7 @@ where
             charset,
             final_url: current.to_string(),
             truncated,
+            chunks,
         });
     }
     Err(FetchError::Failed(format!(

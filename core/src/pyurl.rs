@@ -9,6 +9,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
+use crate::bytesearch::{byte_table, find1, find3, find_pair, in_table};
 use crate::pystr;
 use crate::unicode_tables::NFKC_NETLOC;
 
@@ -869,14 +870,14 @@ impl BaseJoin {
 }
 
 fn split_fragment(h: &str) -> &str {
-    match memchr::memchr(b'#', h.as_bytes()) {
+    match find1(b'#', h.as_bytes()) {
         Some(i) => h.get(..i).unwrap_or(h),
         None => h,
     }
 }
 
 fn path_of(path_query: &str) -> &str {
-    match memchr::memchr(b'?', path_query.as_bytes()) {
+    match find1(b'?', path_query.as_bytes()) {
         Some(i) => path_query.get(..i).unwrap_or(path_query),
         None => path_query,
     }
@@ -884,15 +885,31 @@ fn path_of(path_query: &str) -> &str {
 
 /// `x?` becomes `x`: `urlunsplit` drops an empty query.
 fn drop_empty_query(path_query: &str) -> &str {
-    match memchr::memchr(b'?', path_query.as_bytes()) {
+    match find1(b'?', path_query.as_bytes()) {
         Some(i) if i + 1 == path_query.len() => path_query.get(..i).unwrap_or(path_query),
         _ => path_query,
     }
 }
 
+/// Whether `path.split('/')` has a `.` or `..` segment: only a dot that starts a segment can.
 fn has_dot_segment(path: &str) -> bool {
-    memchr::memchr(b'.', path.as_bytes()).is_some()
-        && path.split('/').any(|s| s == "." || s == "..")
+    let b = path.as_bytes();
+    let mut from = 0;
+    while let Some(off) = b.get(from..).and_then(|r| find1(b'.', r)) {
+        let p = from + off;
+        if p == 0 || b.get(p - 1) == Some(&b'/') {
+            let after = if b.get(p + 1) == Some(&b'.') {
+                p + 2
+            } else {
+                p + 1
+            };
+            if matches!(b.get(after), None | Some(b'/')) {
+                return true;
+            }
+        }
+        from = p + 1;
+    }
+    false
 }
 
 /// Concatenation with one allocation.
@@ -906,17 +923,14 @@ fn concat(parts: &[&str]) -> String {
 
 /// Bytes that send an href to the full port: C0 controls (urlsplit removes tabs and newlines),
 /// DEL, `;` (params), `[` and `]` (IPv6 hosts) and `\`.
-#[inline]
-fn is_unusual_href_byte(c: u8) -> bool {
-    matches!(c, 0..=0x1f | 0x7f | b';' | b'[' | b']' | b'\\')
-}
+static UNUSUAL_HREF: [bool; 256] =
+    byte_table!(|c| matches!(c, 0..=0x1f | 0x7f | b';' | b'[' | b']' | b'\\'));
 
 impl FastBase {
     /// `Some(result)` when a fast path applies, `None` to use the full port.
     fn try_join<'h>(&self, h: &'h str) -> Option<Option<Joined<'h>>> {
-        use memchr::{memchr, memchr3};
         let b = h.as_bytes();
-        if b.iter().any(|&c| is_unusual_href_byte(c)) {
+        if b.iter().any(|&c| in_table(&UNUSUAL_HREF, c)) {
             return None;
         }
         let first = *b.first()?;
@@ -929,7 +943,7 @@ impl FastBase {
             b'/' if b.get(1) == Some(&b'/') => {
                 // Scheme-relative `//netloc/...`: the base scheme, the href's netloc.
                 let rest = h.get(2..)?;
-                let end = memchr3(b'/', b'?', b'#', rest.as_bytes()).unwrap_or(rest.len());
+                let end = find3(b'/', b'?', b'#', rest.as_bytes()).unwrap_or(rest.len());
                 let netloc = rest.get(..end)?;
                 if netloc.is_empty() || !netloc.is_ascii() {
                     return None;
@@ -953,13 +967,14 @@ impl FastBase {
             }
             b'?' => None,
             c if c.is_ascii_alphabetic() => {
-                let colon = memchr(b':', b);
-                let first_delim = memchr3(b'/', b'?', b'#', b).unwrap_or(b.len());
-                match colon {
+                // A scheme needs its `:` before the first `/`, `?` or `#`.
+                let first_delim = find3(b'/', b'?', b'#', b).unwrap_or(b.len());
+                let head = b.get(..first_delim)?;
+                match find1(b':', head) {
                     Some(i)
-                        if i < first_delim
-                            && b.get(..i)
-                                .is_some_and(|s| s.iter().all(|&x| is_scheme_byte(x))) =>
+                        if head
+                            .get(..i)
+                            .is_some_and(|s| s.iter().all(|&x| is_scheme_byte(x))) =>
                     {
                         let scheme = h.get(..i)?;
                         if scheme.bytes().any(|x| x.is_ascii_uppercase()) {
@@ -971,7 +986,7 @@ impl FastBase {
                         }
                         let after = h.get(i + 1..)?;
                         let rest = after.strip_prefix("//")?;
-                        let end = memchr3(b'/', b'?', b'#', rest.as_bytes()).unwrap_or(rest.len());
+                        let end = find3(b'/', b'?', b'#', rest.as_bytes()).unwrap_or(rest.len());
                         let netloc = rest.get(..end)?;
                         if netloc.is_empty() || !netloc.is_ascii() {
                             return None;
@@ -981,14 +996,14 @@ impl FastBase {
                                 Prefix::Empty,
                                 drop_empty_query(split_fragment(h)),
                             )))
-                        } else if memchr(b'#', b).is_some() {
+                        } else if find1(b'#', b).is_some() {
                             None
                         } else {
                             Some(Some(Joined::Parts(Prefix::Empty, h)))
                         }
                     }
-                    Some(i) if i < first_delim => None,
-                    _ => self.relative(h),
+                    Some(_) => None,
+                    None => self.relative(h),
                 }
             }
             _ => self.relative(h),
@@ -1000,7 +1015,7 @@ impl FastBase {
         let path = path_of(path_query);
         if path.is_empty()
             || path.starts_with('.')
-            || memchr::memmem::find(path.as_bytes(), b"//").is_some()
+            || find_pair(b'/', b'/', path.as_bytes()).is_some()
             || has_dot_segment(path)
         {
             return None;

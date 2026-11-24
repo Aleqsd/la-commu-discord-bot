@@ -22,6 +22,31 @@ pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
     h ^ (h >> 29)
 }
 
+/// [`hash_bytes`] of `bytes` when every byte is ASCII and none is `&` (an attribute value that
+/// is its own text), else `None`. One pass over 8-byte words.
+#[inline]
+pub(crate) fn hash_plain_ascii(bytes: &[u8]) -> Option<u64> {
+    use crate::bytesearch::swar::{partial_word, word, zero_mask, HI, LO};
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    const AMP: u64 = LO.wrapping_mul(b'&' as u64);
+    let mut h = (bytes.len() as u64).wrapping_mul(K);
+    let mut bad = 0u64;
+    let mut chunks = bytes.chunks_exact(8);
+    for chunk in chunks.by_ref() {
+        let w = word(chunk);
+        bad |= (w & HI) | zero_mask(w ^ AMP);
+        h = (h.rotate_left(5) ^ w).wrapping_mul(K);
+    }
+    let rem = chunks.remainder();
+    if !rem.is_empty() {
+        // Padding bytes are 0, which is neither `&` nor above 0x7F.
+        let w = partial_word(rem);
+        bad |= (w & HI) | zero_mask(w ^ AMP);
+        h = (h.rotate_left(5) ^ w).wrapping_mul(K);
+    }
+    (bad == 0).then_some(h ^ (h >> 29))
+}
+
 /// [`hash_bytes`] of the concatenation `a ++ b`, without building it.
 #[inline]
 pub(crate) fn hash_parts(a: &[u8], b: &[u8]) -> u64 {
@@ -251,6 +276,20 @@ mod tests {
                     hash_bytes(w.as_bytes())
                 );
             }
+        }
+        // hash_plain_ascii agrees with hash_bytes on plain values and refuses the others.
+        for len in 0..=whole.len() {
+            let w = &whole.as_bytes()[..len];
+            assert_eq!(hash_plain_ascii(w), Some(hash_bytes(w)));
+        }
+        for bad in [
+            "a&b",
+            "https://x.com/?a=1&b=2",
+            "caf\u{e9}",
+            "0123456\u{e9}",
+            "01234567&",
+        ] {
+            assert_eq!(hash_plain_ascii(bad.as_bytes()), None, "{bad}");
         }
         let i = s.push(hash_bytes(whole.as_bytes()), whole.into());
         let (a, b) = whole.split_at(19);

@@ -16,6 +16,7 @@
     )
 )]
 
+mod bytesearch;
 pub mod extract;
 pub mod links;
 pub mod pystr;

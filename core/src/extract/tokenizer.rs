@@ -10,7 +10,7 @@
 //! closes `name`, comments end at `--\s*>`, an unterminated construct at EOF becomes text, and
 //! an `&#` that starts no valid reference ends normal parsing.
 
-use super::bytesearch::{find1, find2, find_dash_dash, find_lt_slash};
+use crate::bytesearch::{byte_table, find1, find2, find_dash_dash, find_lt_slash, in_table};
 
 use super::charset::table_char;
 use super::entities;
@@ -142,6 +142,16 @@ fn is_tag_name_stop(c: u8) -> bool {
 #[inline]
 fn is_endtag_name_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b':' | b'_')
+}
+
+/// Bytes of an attribute name that the fast path of [`Scanner::fast_attr`] accepts: ASCII
+/// letters, digits and `-_:.` (all inside `attrfind_tolerant`'s `[^\s/=>]`).
+static SIMPLE_ATTR: [bool; 256] =
+    byte_table!(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b':' | b'.'));
+
+#[inline]
+fn is_simple_attr_byte(c: u8) -> bool {
+    in_table(&SIMPLE_ATTR, c)
 }
 
 #[inline]
@@ -390,6 +400,15 @@ impl<E: Enc> Scanner<'_, E> {
         let mut k = self.skip_seps(name_end);
         loop {
             let Some(c) = self.at(k) else { break };
+            if is_simple_attr_byte(c) && self.attr_lookbehind(k) {
+                if let Some((an_end, v)) = self.fast_attr(k) {
+                    if interest.any() {
+                        self.record_attr(interest, k, an_end, Some(v));
+                    }
+                    k = self.skip_seps(v.end);
+                    continue;
+                }
+            }
             if !self.attr_lookbehind(k)
                 || c == b'>'
                 || c == b'/'
@@ -426,6 +445,36 @@ impl<E: Enc> Scanner<'_, E> {
             self.cdata = self.raw_text_kind(id);
         }
         Some(endpos)
+    }
+
+    /// The usual attribute, `name="value"` or `name='value'`, at `k` (where the general loop
+    /// would start an attribute): a name of [`is_simple_attr_byte`] bytes, one `=`, and a quoted
+    /// value whose closing quote exists. `attrfind_tolerant` matches it the same way (the name
+    /// stops at the `=`, `\s*=+\s*` takes that one `=`, and the quoted alternative wins), so
+    /// `(name end, value)` is what the general path computes. `None` for anything else.
+    #[inline]
+    fn fast_attr(&self, k: usize) -> Option<(usize, Val)> {
+        let b = self.b;
+        let mut e = k;
+        while b.get(e).is_some_and(|&c| is_simple_attr_byte(c)) {
+            e += 1;
+        }
+        if b.get(e) != Some(&b'=') {
+            return None;
+        }
+        let quote = *b.get(e + 1)?;
+        if quote != b'"' && quote != b'\'' {
+            return None;
+        }
+        let close = find1(quote, b.get(e + 2..)?)?;
+        Some((
+            e,
+            Val {
+                start: e + 1,
+                end: e + 2 + close + 1,
+                quoted: true,
+            },
+        ))
     }
 
     /// The optional `\s*=+\s*(VALUE)` of an attribute (both `attrfind_tolerant` and

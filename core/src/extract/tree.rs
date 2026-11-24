@@ -20,12 +20,13 @@
 
 use std::borrow::Cow;
 
-use memchr::{memchr, memmem, memrchr};
+use memchr::{memmem, memrchr};
 use rustc_hash::FxHashMap;
 
-use super::table::{hash_bytes, hash_parts, StrSet, U64Map};
+use super::table::{hash_bytes, hash_parts, hash_plain_ascii, StrSet, U64Map};
 use super::tokenizer::{Enc, RawText, SingleByte, Utf8, Val};
 use super::{entities, Extracted, Limits, PageInput, Stop, TextSink, MAX_LINK_LABEL_CHARS};
+use crate::bytesearch::find1;
 use crate::pyurl::BaseJoin;
 use crate::{links, pystr};
 
@@ -400,7 +401,7 @@ impl<'a, E: Enc> Scanner<'a, E> {
         let (s, e) = v.inner();
         let b: &'a [u8] = self.b;
         let raw = b.get(s..e).unwrap_or(&[]);
-        let has_ref = memchr(b'&', raw).is_some();
+        let has_ref = find1(b'&', raw).is_some();
         if !has_ref {
             if let Some(text) = ascii_or_utf8::<E>(raw) {
                 return Cow::Borrowed(text);
@@ -422,7 +423,7 @@ impl<'a, E: Enc> Scanner<'a, E> {
         };
         let (s, e) = v.inner();
         let raw = self.b.get(s..e).unwrap_or(&[]);
-        if memchr(b'&', raw).is_some() {
+        if find1(b'&', raw).is_some() {
             return pystr::split_whitespace(&self.attr_text(v)).any(|t| t == "related-posts");
         }
         if memmem::find(raw, b"related-posts").is_none() {
@@ -719,12 +720,31 @@ impl<'a, E: Enc> Scanner<'a, E> {
         let Some(href) = self.tag_attrs.href else {
             return false;
         };
-        let h = self.attr_text(href);
-        let h = pystr::strip(&h);
-        if h.is_empty() {
-            return false;
-        }
-        let Some(link) = self.register_href(h) else {
+        let (s, e) = href.inner();
+        let b: &'a [u8] = self.b;
+        let raw = b.get(s..e).unwrap_or(&[]);
+        // The usual href is ASCII without `&` or surrounding whitespace: its bytes are its
+        // stripped text, hashed while they are checked.
+        let plain = match (raw.first(), raw.last()) {
+            (Some(&first), Some(&last))
+                if !pystr::is_ascii_space(first) && !pystr::is_ascii_space(last) =>
+            {
+                hash_plain_ascii(raw)
+            }
+            _ => None,
+        };
+        let registered = match plain {
+            Some(hash) => self.register_href(hash, raw),
+            None => {
+                let text = self.attr_text(href);
+                let h = pystr::strip(&text);
+                if h.is_empty() {
+                    return false;
+                }
+                self.register_href(hash_bytes(h.as_bytes()), h.as_bytes())
+            }
+        };
+        let Some(link) = registered else {
             return false;
         };
         if self.labels.get(link).is_some_and(Option::is_some) {
@@ -775,10 +795,10 @@ impl<'a, E: Enc> Scanner<'a, E> {
         }
     }
 
-    /// The link index of a stripped href, under the link caps.
-    fn register_href(&mut self, h: &str) -> Option<usize> {
+    /// The link index of a stripped, non-empty href `h` (UTF-8 text) whose [`hash_bytes`] is
+    /// `hash`, under the link caps.
+    fn register_href(&mut self, hash: u64, h: &[u8]) -> Option<usize> {
         let body: &'a [u8] = self.b;
-        let hash = hash_bytes(h.as_bytes());
         if let Some(cached) = self.href_cache.get(hash, h, body) {
             return cached;
         }
@@ -787,7 +807,9 @@ impl<'a, E: Enc> Scanner<'a, E> {
             return None;
         }
         self.hrefs_resolved += 1;
-        let outcome = self.resolve_new(h);
+        let outcome = std::str::from_utf8(h)
+            .ok()
+            .and_then(|text| self.resolve_new(text));
         self.href_cache.insert(hash, h, body, outcome);
         outcome
     }
@@ -929,7 +951,7 @@ struct HrefCache {
     /// Hash of an href → index of the newest entry with that hash.
     slots: U64Map,
     entries: Vec<HrefEntry>,
-    owned: Vec<Box<str>>,
+    owned: Vec<Box<[u8]>>,
 }
 
 #[derive(Clone, Copy)]
@@ -947,16 +969,16 @@ impl HrefCache {
     fn key<'k>(&'k self, e: &HrefEntry, body: &'k [u8]) -> &'k [u8] {
         let start = e.start as usize;
         if e.owned {
-            self.owned.get(start).map_or(&[][..], |s| s.as_bytes())
+            self.owned.get(start).map_or(&[][..], |s| &s[..])
         } else {
             body.get(start..start + e.len as usize).unwrap_or(&[])
         }
     }
 
-    fn get(&self, hash: u64, h: &str, body: &[u8]) -> Option<Option<usize>> {
+    fn get(&self, hash: u64, h: &[u8], body: &[u8]) -> Option<Option<usize>> {
         let mut i = self.slots.get(hash)?;
         while let Some(e) = self.entries.get(i as usize) {
-            if self.key(e, body) == h.as_bytes() {
+            if self.key(e, body) == h {
                 return Some(e.outcome);
             }
             i = e.next;
@@ -964,7 +986,7 @@ impl HrefCache {
         None
     }
 
-    fn insert(&mut self, hash: u64, h: &str, body: &[u8], outcome: Option<usize>) {
+    fn insert(&mut self, hash: u64, h: &[u8], body: &[u8], outcome: Option<usize>) {
         let body_start = body.as_ptr() as usize;
         let at = (h.as_ptr() as usize).wrapping_sub(body_start);
         let in_body = (h.as_ptr() as usize) >= body_start && at + h.len() <= body.len();

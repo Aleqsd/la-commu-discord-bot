@@ -1,6 +1,7 @@
 //! The links section appended to the page prompt (`openai_client.build_links_section`, spec §8.4)
 //! and the "job-looking link" rule it shares with the extractor's link caps (design 5.3.6).
 
+use crate::bytesearch::{byte_table, find1, find2, find3, in_table};
 use crate::pyurl::{BaseJoin, Joined, Prefix};
 use crate::{pystr, pyurl};
 
@@ -33,19 +34,26 @@ pub fn has_job_hint(path: &str) -> bool {
     has_job_hint_bytes(path.as_bytes())
 }
 
+/// Bytes that can start a hint (`j`, `c`, `p`, `a`, `o`, `v`, either case).
+static HINT_START: [bool; 256] =
+    byte_table!(|c| matches!(c | 0x20, b'j' | b'c' | b'p' | b'a' | b'o' | b'v'));
+
 fn has_job_hint_bytes(b: &[u8]) -> bool {
     let rest_is = |i: usize, tail: &[u8]| {
         b.get(i + 1..i + 1 + tail.len())
             .is_some_and(|w| w.eq_ignore_ascii_case(tail))
     };
-    b.iter().enumerate().any(|(i, &c)| match c | 0x20 {
-        b'j' => rest_is(i, b"ob"),
-        b'c' => rest_is(i, b"areer"),
-        b'p' => rest_is(i, b"osition"),
-        b'a' => rest_is(i, b"pply"),
-        b'o' => rest_is(i, b"pening"),
-        b'v' => rest_is(i, b"acanc"),
-        _ => false,
+    b.iter().enumerate().any(|(i, &c)| {
+        in_table(&HINT_START, c)
+            && match c | 0x20 {
+                b'j' => rest_is(i, b"ob"),
+                b'c' => rest_is(i, b"areer"),
+                b'p' => rest_is(i, b"osition"),
+                b'a' => rest_is(i, b"pply"),
+                b'o' => rest_is(i, b"pening"),
+                b'v' => rest_is(i, b"acanc"),
+                _ => false,
+            }
     })
 }
 
@@ -67,7 +75,6 @@ pub fn looks_like_job_link(link: &str, source_host: &str) -> bool {
 /// a plain link, split the way `urlsplit` does: `http(s)://` with an ASCII netloc and no IPv6
 /// brackets, tabs or newlines (`urlsplit` removes those). `None` for any other link.
 fn plain_host_and_path(link: &str) -> Option<(&[u8], &[u8])> {
-    use memchr::{memchr, memchr2, memchr3, memrchr};
     let b = link.as_bytes();
     let after_scheme = if b
         .get(..7)
@@ -82,21 +89,21 @@ fn plain_host_and_path(link: &str) -> Option<(&[u8], &[u8])> {
     } else {
         return None;
     };
-    if memchr3(b'\t', b'\n', b'\r', b).is_some() || memchr2(b'[', b']', b).is_some() {
+    if find3(b'\t', b'\n', b'\r', b).is_some() || find2(b'[', b']', b).is_some() {
         return None;
     }
     let rest = b.get(after_scheme..)?;
-    let netloc_end = memchr3(b'/', b'?', b'#', rest).unwrap_or(rest.len());
+    let netloc_end = find3(b'/', b'?', b'#', rest).unwrap_or(rest.len());
     let netloc = rest.get(..netloc_end)?;
     if !netloc.is_ascii() {
         // A non-ASCII netloc needs urlsplit's NFKC check and Unicode lowercasing.
         return None;
     }
-    let host_info = match memrchr(b'@', netloc) {
+    let host_info = match netloc.iter().rposition(|&c| c == b'@') {
         Some(at) => netloc.get(at + 1..)?,
         None => netloc,
     };
-    let host = match memchr(b':', host_info) {
+    let host = match find1(b':', host_info) {
         Some(colon) => host_info.get(..colon)?,
         None => host_info,
     };
@@ -105,7 +112,7 @@ fn plain_host_and_path(link: &str) -> Option<(&[u8], &[u8])> {
         _ => host,
     };
     let tail = rest.get(netloc_end..)?;
-    let path = match memchr2(b'?', b'#', tail) {
+    let path = match find2(b'?', b'#', tail) {
         Some(end) => tail.get(..end)?,
         None => tail,
     };
@@ -136,7 +143,7 @@ fn prefix_flags(prefix: &str, source_host: &str) -> Option<(bool, bool)> {
 /// The path part of an href slice that follows an origin or a directory prefix.
 fn slice_path(slice: &str) -> &[u8] {
     let b = slice.as_bytes();
-    match memchr::memchr2(b'?', b'#', b) {
+    match find2(b'?', b'#', b) {
         Some(end) => b.get(..end).unwrap_or(b),
         None => b,
     }

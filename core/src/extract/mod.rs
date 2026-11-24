@@ -9,7 +9,6 @@
 //! - [`entities`]: character references (bs4 in text, `html.unescape` in attributes).
 //! - [`synthetic`]: generated pages for the warm-up, the benchmarks and the edge probes.
 
-mod bytesearch;
 pub mod charset;
 #[rustfmt::skip]
 mod charsets_table;

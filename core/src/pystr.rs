@@ -110,7 +110,15 @@ pub fn utf8_line_break_len(bytes: &[u8], i: usize) -> usize {
 /// Python `str.strip()`.
 #[inline]
 pub fn strip(s: &str) -> &str {
-    s.trim_matches(is_space)
+    // Both ends ASCII and not whitespace (the usual case): nothing to strip.
+    match (s.as_bytes().first(), s.as_bytes().last()) {
+        (Some(&first), Some(&last))
+            if first < 0x80 && last < 0x80 && !is_ascii_space(first) && !is_ascii_space(last) =>
+        {
+            s
+        }
+        _ => s.trim_matches(is_space),
+    }
 }
 
 /// Python `str.lstrip()`.

@@ -83,7 +83,13 @@ impl WorkerDiscord {
         pin_mut!(work);
         pin_mut!(deadline);
         match select(work, deadline).await {
-            Either::Left((result, _)) => result,
+            // Error texts end up in logs and STR-03; a webhook path holds the interaction token.
+            Either::Left((result, _)) => result.map_err(|mut e: TransportError| {
+                e.message = e
+                    .message
+                    .replace(&request.path, &redact_path(&request.path));
+                e
+            }),
             Either::Right(((), _)) => {
                 controller.abort();
                 Err(TransportError::timeout(format!(

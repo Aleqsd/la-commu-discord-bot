@@ -210,6 +210,19 @@ struct Channel {
     name: String,
 }
 
+/// A team's channel lookup, remembered for the rest of the invocation.
+#[derive(Debug, Clone)]
+enum Lookup {
+    Found(Channel),
+    /// A failure that another call would repeat: no configured id, 404, 403, or a channel of
+    /// another guild. Each later job of the team logs `warning` again, as Python's per-job
+    /// lookup does, without another call. Transient failures (5xx, 429, network) are not
+    /// remembered: the next job looks the channel up again.
+    Failed {
+        warning: Option<String>,
+    },
+}
+
 struct Dispatch<'c, 'd, R: Runtime> {
     ctx: &'c Ctx<R>,
     rid: &'c str,
@@ -217,8 +230,8 @@ struct Dispatch<'c, 'd, R: Runtime> {
     plan: &'c Plan,
     guild_id: &'c str,
     client: DiscordClient<'d, R::Discord, R::Timer, R::Log>,
-    /// Channels resolved in this invocation, by routed team.
-    resolved: FxHashMap<String, Option<Channel>>,
+    /// Channel lookups of this invocation, by routed team.
+    resolved: FxHashMap<String, Lookup>,
     /// Outcomes produced in this invocation.
     outcomes: Vec<Outcome>,
     posted_any: bool,
@@ -250,14 +263,22 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
 
     /// F6 step 5.4: the channel of a routed team (`None` after the warnings and STR-13).
     async fn channel(&mut self, team_key: &str) -> Result<Option<Channel>, DiscordError> {
-        if let Some(known) = self.resolved.get(team_key) {
-            return Ok(known.clone());
-        }
-        let gid = self.guild_id;
         let ctx = self.ctx;
         let log = &ctx.log;
+        match self.resolved.get(team_key) {
+            Some(Lookup::Found(channel)) => return Ok(Some(channel.clone())),
+            Some(Lookup::Failed { warning }) => {
+                if let Some(line) = warning {
+                    log.warn(line);
+                }
+                return Ok(None);
+            }
+            None => {}
+        }
+        let gid = self.guild_id;
         let Some(configured) = ctx.config.channel_for(team_key) else {
-            self.resolved.insert(team_key.to_string(), None);
+            self.resolved
+                .insert(team_key.to_string(), Lookup::Failed { warning: None });
             return Ok(None);
         };
         let configured = configured.to_string();
@@ -270,19 +291,14 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
                 name: row.name.clone(),
             };
             self.resolved
-                .insert(team_key.to_string(), Some(channel.clone()));
+                .insert(team_key.to_string(), Lookup::Found(channel.clone()));
             return Ok(Some(channel));
         }
-        let resolved = match self.client.get_channel(&configured).await {
+        let failed = match self.client.get_channel(&configured).await {
             Ok(success) => {
                 let value = success.data.to_value().unwrap_or(Value::Null);
                 let guild_of = value.get("guild_id").and_then(Value::as_str);
-                if guild_of != Some(gid) {
-                    log.warn(&format!(
-                        "⚠️ Channel id {configured} configured for team {team_key} belongs to a different guild"
-                    ));
-                    None
-                } else {
+                if guild_of == Some(gid) {
                     let name = value
                         .get("name")
                         .and_then(Value::as_str)
@@ -304,34 +320,42 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
                     log.info(&format!(
                         "📌 Cached channel #{name} for team {team_key} in guild {gid}"
                     ));
-                    Some(Channel {
+                    let channel = Channel {
                         id: configured.clone(),
                         name,
-                    })
+                    };
+                    self.resolved
+                        .insert(team_key.to_string(), Lookup::Found(channel.clone()));
+                    return Ok(Some(channel));
                 }
+                format!(
+                    "⚠️ Channel id {configured} configured for team {team_key} belongs to a different guild"
+                )
             }
             Err(e @ (DiscordError::RateLimited { .. } | DiscordError::Budget)) => return Err(e),
-            Err(DiscordError::Http(e)) if e.status == 404 => {
-                log.warn(&format!(
-                    "⚠️ Channel id {configured} for team {team_key} not found in guild {gid}"
-                ));
-                None
-            }
-            Err(DiscordError::Http(e)) if e.status == 403 => {
-                log.warn(&format!(
-                    "⚠️ Missing permissions to fetch channel {configured} for team {team_key} in guild {gid}"
-                ));
-                None
-            }
+            Err(DiscordError::Http(e)) if e.status == 404 => format!(
+                "⚠️ Channel id {configured} for team {team_key} not found in guild {gid}"
+            ),
+            Err(DiscordError::Http(e)) if e.status == 403 => format!(
+                "⚠️ Missing permissions to fetch channel {configured} for team {team_key} in guild {gid}"
+            ),
             Err(e) => {
+                // Transient (5xx, a short 429 that kept coming, network) or unexpected: the next
+                // job of this team tries again, as Python's per-job lookup does.
                 log.warn(&format!(
                     "⚠️ Failed HTTP fetch for channel {configured} team {team_key} in guild {gid}: {e}"
                 ));
-                None
+                return Ok(None);
             }
         };
-        self.resolved.insert(team_key.to_string(), resolved.clone());
-        Ok(resolved)
+        log.warn(&failed);
+        self.resolved.insert(
+            team_key.to_string(),
+            Lookup::Failed {
+                warning: Some(failed),
+            },
+        );
+        Ok(None)
     }
 
     /// One job (F6 step 5.2-5.6).

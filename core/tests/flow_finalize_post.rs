@@ -733,6 +733,81 @@ fn transport_errors_on_the_channel_lookup_are_reported() {
 }
 
 #[test]
+fn one_transient_error_on_the_channel_lookup_spares_the_rest_of_the_team() {
+    // Python looks the channel up for every job: a lookup that failed transiently (one 503,
+    // which bot routes do not retry) is tried again for the next job of the team.
+    let w = World::new();
+    w.discord.script(
+        HttpMethod::Get,
+        "/channels/1",
+        vec![discord_text(503, "busy")],
+    );
+    post_poster(
+        &w,
+        POSTER,
+        json!([job("A", "art"), job("B", "art"), job("C", "art")]),
+    );
+    assert_eq!(w.discord.calls(HttpMethod::Get, "/channels/1").len(), 2);
+    let titles: Vec<Value> = w
+        .discord
+        .posts("1")
+        .iter()
+        .map(|p| p["embeds"][0]["title"].clone())
+        .collect();
+    assert_eq!(titles, [json!("🎨 B"), json!("🎨 C")]);
+    assert_eq!(
+        w.logs.count(
+            "⚠️ Failed HTTP fetch for channel 1 team art in guild 123: 503 Service Unavailable"
+        ),
+        1
+    );
+    assert_eq!(
+        w.logs.count("🏷️ Missing channel for team art in guild 123"),
+        1
+    );
+    let s = summary(&w);
+    assert_eq!(s["fields"][0]["value"], "2");
+    assert_eq!(
+        notes(&s)
+            .matches("No destination channel mapped for team `art`")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_missing_channel_is_reported_for_every_job_after_one_lookup() {
+    // A definitive failure (404) is remembered for the invocation: every job still gets the
+    // warning, the routing line and STR-13, as Python's per-job lookup gives, from one call.
+    let w = World::with_config(test_config(&[(
+        "JOB_TEAM_CHANNEL_IDS",
+        "art:99,dev:2,game_design:3,others:4",
+    )]));
+    post_poster(
+        &w,
+        POSTER,
+        json!([job("A", "art"), job("B", "art"), job("C", "art")]),
+    );
+    assert!(w.discord.all_posts().is_empty());
+    assert_eq!(w.discord.calls(HttpMethod::Get, "/channels/99").len(), 1);
+    assert_eq!(
+        w.logs
+            .count("⚠️ Channel id 99 for team art not found in guild 123"),
+        3
+    );
+    assert_eq!(
+        w.logs.count("🏷️ Missing channel for team art in guild 123"),
+        3
+    );
+    assert_eq!(
+        notes(&summary(&w))
+            .matches("No destination channel mapped for team `art`")
+            .count(),
+        3
+    );
+}
+
+#[test]
 fn extra_configured_teams_never_receive_posts() {
     // Q4 kept: `audio:5` is listed by status but `post` routes `audio` to `others`.
     let w = World::with_config(test_config(&[(

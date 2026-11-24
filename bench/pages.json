@@ -1,0 +1,63 @@
+{
+  "comment": "Benchmark pages for gate 5.7.1. `url` is an immutable Wayback snapshot (id_ = original bytes); `base` is the page URL given to the extractor. Re-pin with: node bench/fetch-pages.mjs --pin",
+  "pages": [
+    {
+      "name": "cf_limits",
+      "snapshot_request": "https://web.archive.org/web/20261120000000id_/https://developers.cloudflare.com/workers/platform/limits/",
+      "base": "https://developers.cloudflare.com/workers/platform/limits/",
+      "url": "https://web.archive.org/web/20261118184635id_/https://developers.cloudflare.com/workers/platform/limits/",
+      "sha256": "f9541f5f0562ad09b39ee156f78fdb8e370a1f01b97b0e7f86550ad162751c3c",
+      "bytes": 257803
+    },
+    {
+      "name": "wiki_france",
+      "snapshot_request": "https://web.archive.org/web/20261120000000id_/https://en.wikipedia.org/wiki/France",
+      "base": "https://en.wikipedia.org/wiki/France",
+      "url": "https://web.archive.org/web/20261118223130id_/https://en.wikipedia.org/wiki/France",
+      "sha256": "f5dbdfd4d2b3f966e027a34171d776490b967babca824fc710f23d9b60fd8c74",
+      "bytes": 1987300
+    },
+    {
+      "name": "wiki_wwii",
+      "snapshot_request": "https://web.archive.org/web/20261120000000id_/https://en.wikipedia.org/wiki/World_War_II",
+      "base": "https://en.wikipedia.org/wiki/World_War_II",
+      "url": "https://web.archive.org/web/20261119092707id_/https://en.wikipedia.org/wiki/World_War_II",
+      "sha256": "368e509aad6cbeca86fd7a17274432e9297af15e1170d41f7d2dd1ccf79b7aa0",
+      "bytes": 2065791
+    }
+  ],
+  "derived": [
+    {
+      "name": "wiki_wwii_1mb",
+      "kind": "head",
+      "from": "wiki_wwii",
+      "head_bytes": 1000000,
+      "base": "https://en.wikipedia.org/wiki/World_War_II",
+      "sha256": "06283555eccd27f470cd45a5e094f4348c84b85cba1843cdf3468621b2034a38",
+      "bytes": 1000000
+    },
+    {
+      "name": "spa",
+      "kind": "spa",
+      "from": "wiki_france",
+      "json_bytes": 1000000,
+      "base": "https://en.wikipedia.org/wiki/France",
+      "sha256": "002e454d158a35cbd49eaca070259685a944ea199ed03d28dfd899e3a8e9f56e",
+      "bytes": 2987698
+    }
+  ],
+  "synthetic": [
+    {
+      "name": "adversarial",
+      "kind": 0,
+      "bytes": 3000000,
+      "base": "https://studio.example.com/careers"
+    },
+    {
+      "name": "dense",
+      "kind": 1,
+      "bytes": 3000000,
+      "base": "https://studio.example.com/careers"
+    }
+  ]
+}

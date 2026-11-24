@@ -1,0 +1,13 @@
+[package]
+name = "extract-wasm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+description = "Raw wasm exports over la-commu-core's extractor, timed in V8 by bench/*.mjs (no wasm-bindgen)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+la-commu-core = { path = "../../core" }

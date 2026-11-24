@@ -1,0 +1,17 @@
+{
+  "name": "la-commu-discord-bot",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Discord job relay bot for la-commu, on Cloudflare Workers (Rust)",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "cargo test --workspace",
+    "bench": "node bench/run.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.156.0"
+  }
+}

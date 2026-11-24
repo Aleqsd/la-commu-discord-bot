@@ -22,6 +22,52 @@ pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
     h ^ (h >> 29)
 }
 
+/// [`hash_bytes`] of the concatenation `a ++ b`, without building it.
+#[inline]
+pub(crate) fn hash_parts(a: &[u8], b: &[u8]) -> u64 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    if a.is_empty() {
+        return hash_bytes(b);
+    }
+    let mix = |h: u64, w: [u8; 8]| (h.rotate_left(5) ^ u64::from_le_bytes(w)).wrapping_mul(K);
+    let mut h = ((a.len() + b.len()) as u64).wrapping_mul(K);
+    let mut chunks = a.chunks_exact(8);
+    for chunk in chunks.by_ref() {
+        h = mix(h, <[u8; 8]>::try_from(chunk).unwrap_or([0; 8]));
+    }
+    // The word that straddles the two parts.
+    let ra = chunks.remainder();
+    let mut buf = [0u8; 8];
+    let mut filled: usize = 0;
+    for (d, s) in buf.iter_mut().zip(ra.iter().chain(b.iter())) {
+        *d = *s;
+        filled += 1;
+    }
+    let rest = match b.get(filled.saturating_sub(ra.len())..) {
+        Some(rest) if filled == 8 => rest,
+        _ => {
+            if filled > 0 {
+                h = mix(h, buf);
+            }
+            return h ^ (h >> 29);
+        }
+    };
+    h = mix(h, buf);
+    let mut chunks = rest.chunks_exact(8);
+    for chunk in chunks.by_ref() {
+        h = mix(h, <[u8; 8]>::try_from(chunk).unwrap_or([0; 8]));
+    }
+    let rem = chunks.remainder();
+    if !rem.is_empty() {
+        let mut buf = [0u8; 8];
+        for (d, s) in buf.iter_mut().zip(rem) {
+            *d = *s;
+        }
+        h = mix(h, buf);
+    }
+    h ^ (h >> 29)
+}
+
 const EMPTY: u32 = u32::MAX;
 
 /// Open-addressing map from `u64` keys to `u32` values (`u32::MAX` is reserved), linear probing,
@@ -118,12 +164,16 @@ impl StrSet {
         }
     }
 
-    /// Index of `s`, given its [`hash_bytes`].
+    /// Index of the concatenation `a ++ b`, given its [`hash_parts`].
     #[inline]
-    pub(crate) fn find(&self, hash: u64, s: &str) -> Option<usize> {
+    pub(crate) fn find_parts(&self, hash: u64, a: &str, b: &str) -> Option<usize> {
         let mut i = self.slots.get(hash)?;
         while let Some((item, next)) = self.items.get(i as usize) {
-            if &**item == s {
+            let item = item.as_bytes();
+            if item.len() == a.len() + b.len()
+                && item.starts_with(a.as_bytes())
+                && item.get(a.len()..) == Some(b.as_bytes())
+            {
                 return Some(i as usize);
             }
             i = *next;
@@ -176,19 +226,38 @@ mod tests {
         let words: Vec<String> = (0..3000).map(|i| format!("https://x.com/{i}")).collect();
         for w in &words {
             let h = hash_bytes(w.as_bytes());
-            assert_eq!(s.find(h, w), None);
+            assert_eq!(s.find_parts(h, "", w), None);
             s.push(h, w.clone().into_boxed_str());
         }
         // Forced collisions still compare contents.
         let idx = s.push(42, "a".into());
         let idx2 = s.push(42, "b".into());
-        assert_eq!(s.find(42, "a"), Some(idx));
-        assert_eq!(s.find(42, "b"), Some(idx2));
-        assert_eq!(s.find(42, "c"), None);
+        assert_eq!(s.find_parts(42, "", "a"), Some(idx));
+        assert_eq!(s.find_parts(42, "", "b"), Some(idx2));
+        assert_eq!(s.find_parts(42, "", "c"), None);
         for (i, w) in words.iter().enumerate() {
-            assert_eq!(s.find(hash_bytes(w.as_bytes()), w), Some(i));
+            assert_eq!(s.find_parts(hash_bytes(w.as_bytes()), "", w), Some(i));
         }
         assert_eq!(s.len(), 3002);
         assert_ne!(hash_bytes(b"abcdefgh1"), hash_bytes(b"abcdefgh2"));
+        // hash_parts and find_parts agree with the whole string, at every split point.
+        let whole = "https://en.wikipedia.org/wiki/Special:Random?x=1";
+        for len in 0..=whole.len() {
+            let w = &whole[..len];
+            for cut in 0..=len {
+                let (a, b) = w.split_at(cut);
+                assert_eq!(
+                    hash_parts(a.as_bytes(), b.as_bytes()),
+                    hash_bytes(w.as_bytes())
+                );
+            }
+        }
+        let i = s.push(hash_bytes(whole.as_bytes()), whole.into());
+        let (a, b) = whole.split_at(19);
+        assert_eq!(
+            s.find_parts(hash_parts(a.as_bytes(), b.as_bytes()), a, b),
+            Some(i)
+        );
+        assert_eq!(s.find_parts(hash_parts(a.as_bytes(), b"x"), a, "x"), None);
     }
 }

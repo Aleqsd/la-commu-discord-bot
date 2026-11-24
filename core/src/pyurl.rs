@@ -757,9 +757,34 @@ pub struct BaseJoin {
     fast: Option<FastBase>,
 }
 
+/// The base-derived string that starts a link [`BaseJoin::join`] builds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Prefix {
+    /// None: the link is the href slice alone.
+    Empty,
+    /// `scheme://netloc` of the base.
+    Origin,
+    /// The base's directory, `urljoin(base, "X")` minus the `X`.
+    Dir,
+    /// The base without its fragment (the link of a `#...` href, whose slice is empty).
+    SelfLink,
+    /// `scheme:` of the base (scheme-relative hrefs).
+    Scheme,
+}
+
+/// A link from [`BaseJoin::join`]: a base-derived prefix followed by a slice of the href, or a
+/// link built by the full port. Links that are not kept are never concatenated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Joined<'h> {
+    Parts(Prefix, &'h str),
+    Owned(String),
+}
+
 struct FastBase {
     /// `http` or `https`.
     scheme: String,
+    /// `http:` or `https:`.
+    scheme_colon: String,
     /// `scheme://netloc`.
     origin: String,
     /// Result for any href made only of a fragment (`#...`).
@@ -783,6 +808,7 @@ impl BaseJoin {
             let dir_prefix = dir.strip_suffix('X')?.to_string();
             Some(FastBase {
                 origin: format!("{}://{}", p.scheme, p.netloc),
+                scheme_colon: format!("{}:", p.scheme),
                 scheme: p.scheme,
                 self_link: absolute_link_stripped(base, "#"),
                 dir_prefix,
@@ -801,12 +827,44 @@ impl BaseJoin {
 
     /// [`absolute_link`] for an href that is already Python-stripped and non-empty.
     pub fn absolute_link(&self, href: &str) -> Option<String> {
+        self.join(href).map(|j| self.into_link(j))
+    }
+
+    /// [`Self::absolute_link`] as a prefix and an href slice (see [`Joined`]).
+    pub fn join<'h>(&self, href: &'h str) -> Option<Joined<'h>> {
         if let Some(fast) = &self.fast {
             if let Some(result) = fast.try_join(href) {
                 return result;
             }
         }
-        absolute_link_stripped(&self.base, href)
+        absolute_link_stripped(&self.base, href).map(Joined::Owned)
+    }
+
+    /// The text of a prefix (`""` when the base has no fast path).
+    pub fn prefix(&self, p: Prefix) -> &str {
+        match (&self.fast, p) {
+            (Some(f), Prefix::Origin) => &f.origin,
+            (Some(f), Prefix::Dir) => &f.dir_prefix,
+            (Some(f), Prefix::SelfLink) => f.self_link.as_deref().unwrap_or(""),
+            (Some(f), Prefix::Scheme) => &f.scheme_colon,
+            _ => "",
+        }
+    }
+
+    /// The two pieces of a joined link.
+    pub fn parts<'s>(&'s self, joined: &'s Joined<'_>) -> (&'s str, &'s str) {
+        match joined {
+            Joined::Parts(p, s) => (self.prefix(*p), s),
+            Joined::Owned(s) => ("", s),
+        }
+    }
+
+    /// The joined link as one string.
+    pub fn into_link(&self, joined: Joined<'_>) -> String {
+        match joined {
+            Joined::Parts(p, s) => concat(&[self.prefix(p), s]),
+            Joined::Owned(s) => s,
+        }
     }
 }
 
@@ -855,7 +913,7 @@ fn is_unusual_href_byte(c: u8) -> bool {
 
 impl FastBase {
     /// `Some(result)` when a fast path applies, `None` to use the full port.
-    fn try_join(&self, h: &str) -> Option<Option<String>> {
+    fn try_join<'h>(&self, h: &'h str) -> Option<Option<Joined<'h>>> {
         use memchr::{memchr, memchr3};
         let b = h.as_bytes();
         if b.iter().any(|&c| is_unusual_href_byte(c)) {
@@ -863,7 +921,11 @@ impl FastBase {
         }
         let first = *b.first()?;
         match first {
-            b'#' => Some(self.self_link.clone()),
+            b'#' => Some(
+                self.self_link
+                    .as_ref()
+                    .map(|_| Joined::Parts(Prefix::SelfLink, "")),
+            ),
             b'/' if b.get(1) == Some(&b'/') => {
                 // Scheme-relative `//netloc/...`: the base scheme, the href's netloc.
                 let rest = h.get(2..)?;
@@ -873,14 +935,21 @@ impl FastBase {
                     return None;
                 }
                 let tail = drop_empty_query(split_fragment(rest.get(end..)?));
-                Some(Some(concat(&[&self.scheme, "://", netloc, tail])))
+                // `scheme:` + `//netloc` + tail, the last two being the start of the href.
+                Some(Some(Joined::Parts(
+                    Prefix::Scheme,
+                    h.get(..2 + end + tail.len())?,
+                )))
             }
             b'/' => {
                 let path_query = split_fragment(h);
                 if has_dot_segment(path_of(path_query)) {
                     return None;
                 }
-                Some(Some(concat(&[&self.origin, drop_empty_query(path_query)])))
+                Some(Some(Joined::Parts(
+                    Prefix::Origin,
+                    drop_empty_query(path_query),
+                )))
             }
             b'?' => None,
             c if c.is_ascii_alphabetic() => {
@@ -908,11 +977,14 @@ impl FastBase {
                             return None;
                         }
                         if scheme == self.scheme {
-                            Some(Some(drop_empty_query(split_fragment(h)).to_string()))
+                            Some(Some(Joined::Parts(
+                                Prefix::Empty,
+                                drop_empty_query(split_fragment(h)),
+                            )))
                         } else if memchr(b'#', b).is_some() {
                             None
                         } else {
-                            Some(Some(h.to_string()))
+                            Some(Some(Joined::Parts(Prefix::Empty, h)))
                         }
                     }
                     Some(i) if i < first_delim => None,
@@ -923,7 +995,7 @@ impl FastBase {
         }
     }
 
-    fn relative(&self, h: &str) -> Option<Option<String>> {
+    fn relative<'h>(&self, h: &'h str) -> Option<Option<Joined<'h>>> {
         let path_query = split_fragment(h);
         let path = path_of(path_query);
         if path.is_empty()
@@ -933,10 +1005,10 @@ impl FastBase {
         {
             return None;
         }
-        Some(Some(concat(&[
-            &self.dir_prefix,
+        Some(Some(Joined::Parts(
+            Prefix::Dir,
             drop_empty_query(path_query),
-        ])))
+        )))
     }
 }
 

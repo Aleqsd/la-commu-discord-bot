@@ -23,7 +23,7 @@ use std::borrow::Cow;
 use memchr::{memchr, memmem, memrchr};
 use rustc_hash::FxHashMap;
 
-use super::table::{hash_bytes, StrSet, U64Map};
+use super::table::{hash_bytes, hash_parts, StrSet, U64Map};
 use super::tokenizer::{Enc, RawText, SingleByte, Utf8, Val};
 use super::{entities, Extracted, Limits, PageInput, Stop, TextSink, MAX_LINK_LABEL_CHARS};
 use crate::pyurl::BaseJoin;
@@ -176,7 +176,7 @@ pub(crate) struct Scanner<'a, E: Enc> {
     collecting: usize,
     anchor_order: u32,
     join: BaseJoin,
-    source_host: String,
+    job_rule: links::JoinedJobRule,
     href_cache: HrefCache,
     hrefs_resolved: usize,
     /// Kept links, in page order.
@@ -224,6 +224,7 @@ impl<'a, E: Enc> Scanner<'a, E> {
                 short_names.insert(key, id);
             }
         }
+        let join = BaseJoin::new(input.final_url);
         Scanner {
             b,
             enc,
@@ -255,8 +256,8 @@ impl<'a, E: Enc> Scanner<'a, E> {
             anchors: Vec::new(),
             collecting: 0,
             anchor_order: 0,
-            join: BaseJoin::new(input.final_url),
-            source_host: links::site_host(input.source_url),
+            job_rule: links::JoinedJobRule::new(&join, &links::site_host(input.source_url)),
+            join,
             href_cache: HrefCache {
                 slots: U64Map::new(10),
                 entries: Vec::new(),
@@ -791,19 +792,23 @@ impl<'a, E: Enc> Scanner<'a, E> {
         outcome
     }
 
+    /// Resolves a new href. The link is built (allocated) only when it is kept.
     fn resolve_new(&mut self, h: &str) -> Option<usize> {
-        let link = self.join.absolute_link(h)?;
-        if link.len() > self.lim.max_link_chars && pystr::char_len(&link) > self.lim.max_link_chars
+        let joined = self.join.join(h)?;
+        let (prefix, slice) = self.join.parts(&joined);
+        let len = prefix.len() + slice.len();
+        if len > self.lim.max_link_chars
+            && pystr::char_len(prefix) + pystr::char_len(slice) > self.lim.max_link_chars
         {
             return None;
         }
-        let hash = hash_bytes(link.as_bytes());
-        if let Some(i) = self.links.find(hash, &link) {
+        let hash = hash_parts(prefix.as_bytes(), slice.as_bytes());
+        if let Some(i) = self.links.find_parts(hash, prefix, slice) {
             return Some(i);
         }
         let general = self.links.len() < self.lim.max_links;
         if !general {
-            if !links::looks_like_job_link_fast(&link, &self.source_host) {
+            if !self.job_rule.looks_like_job_link(&self.join, &joined) {
                 self.links_capped = true;
                 return None;
             }
@@ -812,8 +817,8 @@ impl<'a, E: Enc> Scanner<'a, E> {
                 return None;
             }
         }
-        if self.link_bytes + link.len() > self.lim.max_link_bytes {
-            if !general || links::looks_like_job_link_fast(&link, &self.source_host) {
+        if self.link_bytes + len > self.lim.max_link_bytes {
+            if !general || self.job_rule.looks_like_job_link(&self.join, &joined) {
                 self.preferred_skipped = true;
             } else {
                 self.links_capped = true;
@@ -823,8 +828,9 @@ impl<'a, E: Enc> Scanner<'a, E> {
         if !general {
             self.extra_preferred += 1;
         }
-        self.link_bytes += link.len();
+        self.link_bytes += len;
         self.labels.push(None);
+        let link = self.join.into_link(joined);
         Some(self.links.push(hash, link.into_boxed_str()))
     }
 }

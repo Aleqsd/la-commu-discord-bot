@@ -407,3 +407,43 @@ fn fast_job_link_rule_and_indexed_section_match_the_reference() {
         }
     }
 }
+
+/// The extractor decides the job-link rule from a joined link's prefix and href slice; it must
+/// equal the rule on the built link, for every base, href and source.
+#[test]
+fn joined_job_rule_equals_the_rule_on_the_built_link() {
+    use la_commu_core::links;
+    let hrefs = href_universe();
+    let sources = [
+        "https://en.wikipedia.org/wiki/Page",
+        "https://www.studio.example.com/careers/",
+        "https://X.com/",
+        "https://jobs.lever.co/studio",
+        "http://x.com/jobs",
+    ];
+    let mut checked = 0usize;
+    for base in BASES {
+        let join = BaseJoin::new(base);
+        for src in sources {
+            let host = links::site_host(src);
+            let rule = links::JoinedJobRule::new(&join, &host);
+            for h in &hrefs {
+                let h = la_commu_core::pystr::strip(h);
+                if h.is_empty() {
+                    continue;
+                }
+                let Some(joined) = join.join(h) else { continue };
+                let (prefix, slice) = join.parts(&joined);
+                let built = format!("{prefix}{slice}");
+                assert_eq!(join.into_link(joined.clone()), built);
+                assert_eq!(
+                    rule.looks_like_job_link(&join, &joined),
+                    links::looks_like_job_link(&built, &host),
+                    "base {base} href {h:?} source {src}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 100_000);
+}

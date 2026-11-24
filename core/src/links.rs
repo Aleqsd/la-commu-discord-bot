@@ -1,6 +1,7 @@
 //! The links section appended to the page prompt (`openai_client.build_links_section`, spec §8.4)
 //! and the "job-looking link" rule it shares with the extractor's link caps (design 5.3.6).
 
+use crate::pyurl::{BaseJoin, Joined, Prefix};
 use crate::{pystr, pyurl};
 
 /// Header of the links section (verbatim, starts and ends with `\n`).
@@ -119,6 +120,73 @@ pub fn looks_like_job_link_fast(link: &str, source_host: &str) -> bool {
             !host.eq_ignore_ascii_case(source_host.as_bytes()) || has_job_hint_bytes(path)
         }
         None => looks_like_job_link(link, source_host),
+    }
+}
+
+/// `(host differs from the source, the path has a job hint)` for a plain `scheme://netloc[/dir/]`
+/// prefix; `None` when the prefix is not plain.
+fn prefix_flags(prefix: &str, source_host: &str) -> Option<(bool, bool)> {
+    let (host, path) = plain_host_and_path(prefix)?;
+    Some((
+        !host.eq_ignore_ascii_case(source_host.as_bytes()),
+        has_job_hint_bytes(path),
+    ))
+}
+
+/// The path part of an href slice that follows an origin or a directory prefix.
+fn slice_path(slice: &str) -> &[u8] {
+    let b = slice.as_bytes();
+    match memchr::memchr2(b'?', b'#', b) {
+        Some(end) => b.get(..end).unwrap_or(b),
+        None => b,
+    }
+}
+
+/// [`looks_like_job_link`] for the links a [`BaseJoin`] builds, decided from the prefix and the
+/// href slice: the base's host is compared once, and only the slice's path is searched.
+pub struct JoinedJobRule {
+    source_host: String,
+    origin: Option<(bool, bool)>,
+    dir: Option<(bool, bool)>,
+    self_link: bool,
+}
+
+impl JoinedJobRule {
+    /// `source_host` is a [`site_host`] value.
+    pub fn new(join: &BaseJoin, source_host: &str) -> Self {
+        JoinedJobRule {
+            source_host: source_host.to_string(),
+            origin: prefix_flags(join.prefix(Prefix::Origin), source_host),
+            dir: prefix_flags(join.prefix(Prefix::Dir), source_host),
+            self_link: looks_like_job_link_fast(join.prefix(Prefix::SelfLink), source_host),
+        }
+    }
+
+    /// `looks_like_job_link(join.into_link(joined), source_host)`.
+    pub fn looks_like_job_link(&self, join: &BaseJoin, joined: &Joined<'_>) -> bool {
+        // A prefix ending the netloc (origin) or ending with `/` (directory, without query or
+        // fragment) keeps the base's host, and no hint can span the `/`.
+        let flags = match joined {
+            Joined::Parts(Prefix::Origin, _) => self.origin,
+            Joined::Parts(Prefix::Dir, _) => self.dir,
+            _ => None,
+        };
+        match (flags, joined) {
+            (Some((host_differs, prefix_hint)), Joined::Parts(_, slice)) => {
+                host_differs || prefix_hint || has_job_hint_bytes(slice_path(slice))
+            }
+            (_, Joined::Parts(Prefix::Empty, link)) => {
+                looks_like_job_link_fast(link, &self.source_host)
+            }
+            (_, Joined::Parts(Prefix::SelfLink, _)) => self.self_link,
+            (_, Joined::Owned(link)) => looks_like_job_link_fast(link, &self.source_host),
+            (_, Joined::Parts(prefix, slice)) => {
+                let mut link = String::with_capacity(join.prefix(*prefix).len() + slice.len());
+                link.push_str(join.prefix(*prefix));
+                link.push_str(slice);
+                looks_like_job_link_fast(&link, &self.source_host)
+            }
+        }
     }
 }
 

@@ -539,8 +539,8 @@ impl<'a, E: Enc> Scanner<'a, E> {
         if !self.in_drop() {
             self.kept_tags += 1;
         }
-        let swallowed = self.flags(id) & F_VOID != 0
-            && self.void_closed.get(id as usize).is_some_and(|&c| c > 0);
+        // Only void names are ever counted in `void_closed`.
+        let swallowed = self.void_closed.get(id as usize).is_some_and(|&c| c > 0);
         if swallowed {
             if let Some(c) = self.void_closed.get_mut(id as usize) {
                 *c -= 1;
@@ -568,13 +568,12 @@ impl<'a, E: Enc> Scanner<'a, E> {
         self.stop_offset = pos;
     }
 
-    #[inline]
-    fn flags(&self, id: u32) -> u8 {
-        self.info.get(id as usize).map_or(0, |n| n.flags)
-    }
-
     #[inline(always)]
     fn pop_to(&mut self, id: u32) {
+        if self.stack.last().is_some_and(|top| top.id == id) {
+            self.pop_one();
+            return;
+        }
         if self.info.get(id as usize).is_none_or(|n| n.open == 0) {
             return;
         }

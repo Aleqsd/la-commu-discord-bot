@@ -1,0 +1,13 @@
+[{
+  "name": "jobbot", "type": 1, "description": "Manage and debug la-commu-discord-bot",
+  "contexts": [0], "integration_types": [0], "default_member_permissions": null, "nsfw": false,
+  "options": [
+    {"name": "status", "description": "Show bot configuration for this server", "type": 1},
+    {"name": "post", "description": "Parse and distribute job offers", "type": 1, "options": [
+      {"type": 3, "name": "reference", "required": true,
+       "description": "Paste the job URL or text containing job links (use 'image: https://...' for posters)"}]},
+    {"name": "preview", "description": "Preview channel routing for a job reference", "type": 1, "options": [
+      {"type": 3, "name": "reference", "required": true,
+       "description": "Paste the job URL or text containing job links (use 'image: https://...' for posters)"}]}
+  ]
+}]

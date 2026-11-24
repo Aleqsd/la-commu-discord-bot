@@ -572,6 +572,9 @@ impl DiscordTransport for FakeDiscord {
 
 pub type OpenAiReply = Result<OpenAiHttpResponse, TransportError>;
 
+/// Replies keyed by a substring of the request body.
+type ByBody = Rc<RefCell<Vec<(String, VecDeque<OpenAiReply>)>>>;
+
 /// A Responses body whose output text is `text`.
 pub fn responses_body(text: &str) -> String {
     json!({"status": "completed", "output": [
@@ -617,7 +620,7 @@ pub fn openai_raw(status: u16, body: Value) -> OpenAiReply {
 pub struct FakeOpenAi {
     replies: Rc<RefCell<VecDeque<OpenAiReply>>>,
     /// Replies by a substring of the request body (checked first).
-    by_body: Rc<RefCell<Vec<(String, VecDeque<OpenAiReply>)>>>,
+    by_body: ByBody,
     pub requests: Rc<RefCell<Vec<OpenAiHttpRequest>>>,
 }
 
@@ -717,10 +720,13 @@ pub fn redirect(status: u16, location: &str) -> FakePage {
     }
 }
 
+/// Pages keyed by URL.
+type PageMap = Rc<RefCell<Vec<(String, VecDeque<FakePage>)>>>;
+
 #[derive(Clone, Default)]
 pub struct FakePages {
     pub clock: Clock,
-    pages: Rc<RefCell<Vec<(String, VecDeque<FakePage>)>>>,
+    pages: PageMap,
     pub requests: Rc<RefCell<Vec<PageRequest>>>,
     pub chunks_pulled: Rc<Cell<usize>>,
     pub aborted: Rc<Cell<bool>>,

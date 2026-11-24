@@ -128,9 +128,16 @@ pub unsafe extern "C" fn wb_extract_section(
     run_extract(body, base, source, true)
 }
 
-/// The extractor part of the isolate warm-up (design 5.5): the 64 KB synthetic page.
+/// The isolate warm-up that `#[event(start)]` runs (design 5.5, `core::warmup::run`): the 64 KB
+/// synthetic extraction and its links section, then the text prompt and the request bodies.
 #[no_mangle]
 pub extern "C" fn wb_warmup() -> u32 {
+    u32::try_from(la_commu_core::warmup::run() & 0xFFFF_FFFF).unwrap_or(u32::MAX)
+}
+
+/// The extractor part of the warm-up alone (step 1 of design 5.5), for comparison.
+#[no_mangle]
+pub extern "C" fn wb_warmup_extractor() -> u32 {
     u32::try_from(synthetic::warm_up_extractor() & 0xFFFF_FFFF).unwrap_or(u32::MAX)
 }
 

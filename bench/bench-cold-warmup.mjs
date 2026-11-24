@@ -1,5 +1,6 @@
 // One cold measurement per process with the isolate warm-up of design 5.5: instantiate, run the
-// warm-up (the 64 KB synthetic extraction), wait 200 ms (standing for the DO call and the page
+// warm-up (`core::warmup::run`, as `#[event(start)]` does: the 64 KB synthetic extraction and the
+// OpenAI request bodies), wait 200 ms (standing for the DO call and the page
 // download), then time the first real extraction.
 // usage: node bench/bench-cold-warmup.mjs <extract_wasm.wasm> <page.html> <base url>
 import { readFileSync } from "node:fs";

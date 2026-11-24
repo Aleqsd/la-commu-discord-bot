@@ -7,7 +7,7 @@
 // Timed work: the extraction of phase 1 (`wb_extract`). The warm median of the extraction
 // followed by the links section, which phase 2 builds, is reported beside it (not gated).
 //   cold                (bench-cold.mjs)         a fresh process per call, no warm-up
-//   cold after warm-up  (bench-cold-warmup.mjs)  fresh process, 64 KB warm-up, 200 ms wait, first call
+//   cold after warm-up  (bench-cold-warmup.mjs)  fresh process, isolate warm-up, 200 ms wait, first call
 // Pass criteria: warm median <= 2.0 ms and max <= 3.0 ms per page; warm-up <= 5 ms; first
 // extraction after the warm-up <= 4 ms; no regression over 20 % against bench/baseline.json (a
 // value regresses when it is more than 20 % and more than 0.25 ms above the baseline: 0.25 ms is
@@ -164,7 +164,7 @@ async function main() {
     if (r.after_warmup_median > LIMITS.afterWarmup)
       failures.push(`${r.page}: first extraction after warm-up ${r.after_warmup_median.toFixed(2)} ms > ${LIMITS.afterWarmup} ms`);
   }
-  console.log(`warm-up (64 KB synthetic page): median ${warmupMedian.toFixed(2)} ms, max ${warmupMax.toFixed(2)} ms`);
+  console.log(`warm-up (core::warmup::run): median ${warmupMedian.toFixed(2)} ms, max ${warmupMax.toFixed(2)} ms`);
   if (warmupMedian > LIMITS.warmup) failures.push(`warm-up ${warmupMedian.toFixed(2)} ms > ${LIMITS.warmup} ms`);
 
   const baselinePath = join(here, "baseline.json");

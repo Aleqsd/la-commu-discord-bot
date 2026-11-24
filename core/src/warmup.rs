@@ -1,27 +1,18 @@
-//! The isolate warm-up (design 5.5, D12): `#[event(start)]` runs [`run`] so V8 compiles the hot
-//! paths before the first request. Pure `core` code: no clock, no randomness, no I/O.
+//! The isolate warm-up (design 5.5, D12): `#[event(start)]` runs [`run`] so V8 compiles the
+//! extraction path before the first request. Pure `core` code: no clock, no randomness, no I/O.
 //!
-//! In order: the 64 KB synthetic extraction and its links section; the text prompt and the
-//! OpenAI request body; a canned 3-job Responses body through the response parser and
-//! `_extract_jobs`; the post-processing, `normalize_url`, the job keys and `from_dict`; the job
-//! and summary embeds as JSON.
+//! It runs steps 1 and 2 of design 5.5: the 64 KB synthetic extraction with its links section,
+//! then the text prompt and the OpenAI request bodies. Steps 3-5 (response parsing and
+//! `_extract_jobs`, post-processing and the job keys, the embeds) are left out: gate 5.7.1 caps
+//! the warm-up at 5 ms, and measured cold (fresh V8 process, `wasm-opt -O3`, median of 15) the
+//! steps cost 4.0 ms (step 1), +0.3 ms (step 2) and about +3.5 ms (steps 3-5), almost all of it
+//! first-run compilation (each of steps 3-5 runs in under 0.05 ms once compiled). The extraction
+//! is the work that must not also pay its compilation inside the 10 ms of an invocation; the
+//! phase-2 and dispatch invocations that run steps 3-5 do little else.
 
 use crate::config::OpenAiConfig;
 use crate::extract::{self, synthetic, Limits, PageInput};
-use crate::io::{Level, Logger};
-use crate::jobs::{self, JobPosting};
-use crate::{embeds, history, messages, openai, prompts};
-
-/// A logger that drops everything (the warm-up must not log).
-struct Silent;
-
-impl Logger for Silent {
-    fn enabled(&self, _level: Level) -> bool {
-        false
-    }
-
-    fn log(&self, _level: Level, _message: &str) {}
-}
+use crate::prompts;
 
 /// Runs the warm-up and returns a value derived from every step (so none is optimized away).
 pub fn run() -> usize {
@@ -42,7 +33,7 @@ pub fn run() -> usize {
     let section = extracted.links_section(source);
     let mut checksum =
         extracted.text.len() + extracted.links.len() + section.len() + extracted.kept_tags;
-    // 2. The text prompt and the request body.
+    // 2. The text prompt and the request bodies.
     let prompt = prompts::text_prompt(source, &extracted.text, &section);
     let config = OpenAiConfig {
         api_key: String::new(),
@@ -54,32 +45,6 @@ pub fn run() -> usize {
     };
     checksum += prompts::text_request(&config, &prompt).len();
     checksum += prompts::image_request(&config, &prompts::image_prompt(source), source).len();
-    // 3. A canned Responses body, the response parser and `_extract_jobs`.
-    let body = openai::canned_response_body();
-    let text = openai::finish_success(&Silent, Some("application/json"), body.as_bytes())
-        .unwrap_or_default();
-    let mut found = openai::extract_jobs(&text).jobs;
-    // 4. Post-processing, `normalize_url`, the keys and `from_dict`.
-    let links: Vec<&str> = extracted.https_links();
-    let warnings = jobs::post_process_page_jobs(&mut found, source, |l| links.contains(&l));
-    checksum += warnings.len();
-    let mut posted = Vec::new();
-    for item in &found {
-        let job = JobPosting::from_map(item);
-        checksum += history::build_job_key(&job).len() + history::build_legacy_key(&job).len();
-        checksum += history::normalize_url(&job.job_url).len();
-        // 5. The job embed and its channel payload.
-        let embed = embeds::job_embed(&job);
-        checksum += embeds::channel_post(&embed, "lc0-0").len();
-        posted.push(messages::summary_line(
-            &job.job_title,
-            &job.company_name,
-            "0",
-        ));
-    }
-    let issues = vec![messages::partial_page(source)];
-    let summary = embeds::summary_embed(&posted, &issues);
-    checksum += embeds::edit_original(&summary).len();
     checksum
 }
 
@@ -88,14 +53,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn warm_up_runs_and_reaches_every_step() {
+    fn warm_up_runs_both_steps_deterministically() {
         let a = run();
-        assert!(a > 10_000, "{a}");
         assert_eq!(a, run(), "the warm-up is deterministic");
-        // Step 3 produces the canned jobs, step 4 post-processes them.
-        let body = openai::canned_response_body();
-        let text =
-            openai::finish_success(&Silent, Some("application/json"), body.as_bytes()).unwrap();
-        assert_eq!(openai::extract_jobs(&text).jobs.len(), 3);
+        // Step 1 alone (the extractor warm-up) is part of it; step 2 adds the request bodies.
+        let extraction = synthetic::warm_up_extractor();
+        assert!(a > extraction + 10_000, "{a} vs {extraction}");
     }
 }

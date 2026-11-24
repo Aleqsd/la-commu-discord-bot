@@ -35,7 +35,9 @@ never printed; nothing in this repository holds a real value.
 
 A var changes with an edit of `wrangler.jsonc` and `npm run deploy`; a secret with `npx wrangler secret put NAME`
 (stdin). The configuration is parsed once per isolate: an error is logged as `🛑 Invalid configuration: …`, every
-command then answers "The bot is misconfigured", and `/health` answers 503.
+command then answers "The bot is misconfigured", and `/health` answers 503. Queue messages in flight wait for a
+fix: they are retried after 2, 10, 30 and 60 minutes, then after 30 and 60 more minutes in `lacommu-dlq`, and are
+dropped about 3 hours after the first refusal. Fix a broken secret within that time.
 
 ## 1. Local checks before any deploy
 
@@ -130,10 +132,10 @@ OpenAI call with an embedded 3-job answer at no cost; `"real"` calls OpenAI.
 
 | Step | What is measured | Decision |
 |---|---|---|
-| a. CPU ceiling | `--cpu` with iteration counts calibrated locally to about 15, 30 and 60 ms of desktop CPU, 10 runs each, in `queue` and `do` (`http` as the control) | Consumers survive 30 ms consistently: keep the defaults. Kills above about 10-15 ms: apply c-e |
-| b. Decompression | Wikipedia France with `accept_encoding` `default` and `identity` | More than 1 ms of `cpuTime` per MB for decompression: set `FETCH_ACCEPT_ENCODING=identity` |
+| a. CPU ceiling | `--cpu` with iteration counts calibrated locally to about 15, 30 and 60 ms of desktop CPU, 10 runs each, in `queue` and `do` (`http` as the control). Keep the first run after a deploy (a fresh isolate) apart: compared with the next runs, it shows whether the start-up warm-up (about 4 ms desktop) is billed to the first invocation | Consumers survive 30 ms consistently: keep the defaults. Kills above about 10-15 ms: apply c-e |
+| b. Decompression and streaming | Wikipedia France with `accept_encoding` `default` and `identity`. `--get` shows the page's `bytes` and `chunks` (body chunks read from the response stream, each one crossing into wasm) in its debug data | More than 1 ms of `cpuTime` per MB for decompression: set `FETCH_ACCEPT_ENCODING=identity`. The identity probe's phase-1 `cpuTime` minus the warm extraction of the same page (gate c, or the local bench × 2) is what reading the stream costs: more than 1 ms per 3 MB → replace `ByteStream` in `src/glue/page_client.rs` with a single-buffer `inline_js` reader (`readAtLeast` into one `Uint8Array`, one crossing into wasm; design 5.1, M1) |
 | c. Phase-1 CPU | Wikipedia France, a Lever board, a LinkedIn post, `{synthetic:"adversarial"}`, `{synthetic:"spa"}`, canned OpenAI, cold (first probe after each of 3 deploys) and warm (10 each) | Warm p99 ≤ 7 ms and no `exceededCpu`: keep the caps. Otherwise set `EXTRACT_MAX_TAGS` 15000, `EXTRACT_MAX_SCANNED_TAGS` 40000, `EXTRACT_MAX_HREFS` 1000, `EXTRACT_MAX_LINKS` 300, `MAX_SCRAPE_BYTES` 2000000 and re-measure. Cold `exceededCpu` on at most 1 of 5 pages is accepted (the crash-degraded redelivery recovers it); on more, halve those caps once more |
-| d. Phase-2 CPU | Canned OpenAI | p99 ≤ 5 ms; otherwise `MAX_JOBS_PER_SOURCE` 25 |
+| d. Phase-2 and finalize CPU | Canned OpenAI, warm (10 runs), and cold: the `parse` and the `finalize` invocations of the first probe after each of the 3 deploys of c, read separately. The warm-up compiles only the extraction and the request bodies, so the first phase-2 or finalize run of an isolate also compiles the response parsing, post-processing and embed code (about 3.5 ms desktop) | Warm p99 ≤ 5 ms; otherwise `MAX_JOBS_PER_SOURCE` 25. Cold without `exceededCpu`, or outcome A in a: keep. Cold `exceededCpu` with outcome B: if a shows that start-up CPU is not billed to the first invocation, restore steps 3-5 of the warm-up (design 5.5; `git show 08eaebd^:core/src/warmup.rs`) and redeploy; if it is billed, keep the warm-up as it is and set `MAX_JOBS_PER_SOURCE` 25 (a killed parse before `/source_done` repeats one OpenAI call; after it, the redelivery re-sends the claims and the finalize) |
 | e. Memory | Three probe requests at once (5 × 3 MB pages in flight) | No `exceededMemory` |
 | f. Egress | Canned probes on the ~20 real URLs of gate 5.7.3 | A page that Python fetches locally must fetch from the Worker too. Hosts that fail only from Cloudflare are recorded below; the cutover proceeds |
 
@@ -202,6 +204,9 @@ Hosts that fail only from Cloudflare egress (fill in after the gate): _none reco
   | WARNING | `✂️ Stopped parsing {url} after {n} tags at byte {b} of {len}`, `✂️ Kept {max} of {n} jobs from {url}`, `🔗 Kept {n} links from {url}` |
   | WARNING | `📊 Daily capacity reached ({meter})` |
   | WARNING | `⚠️ Transient error in {what} for request {rid}: {e}; retrying in 15s` |
+  | WARNING | `⚠️ Cannot process message {id} on {queue} while the configuration is invalid; retrying in {s}s` |
+  | DEBUG | `⏳ Request {id} is being finalized elsewhere; checking again in {s}s` (a second finalize waits in a new message, so it never uses up its retries) |
+  | DEBUG | `📨 Re-sending {n} claimed source(s) and the finalize of request {id}` (a redelivery after a failed hand-off) |
   | ERROR | `🔌 Discord refused the bot ({status}); no more calls in this dispatch` |
   | ERROR | `🧨 Skipped job {seq} of request {id} after 2 crashed deliveries` |
   | ERROR | `🪦 Dead-lettered {t} for request {id} after {n} deliveries`, `🪦 Gave up on request {id}` |

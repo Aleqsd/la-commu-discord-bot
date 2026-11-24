@@ -52,6 +52,11 @@ npm run dry-run                          # wrangler deploy --dry-run --outdir di
 ```
 
 The real-page parity check (gate 5.7.3) runs `tools/compare_extract.py` from a worktree of the `python-final` tag.
+A host that refuses the bot's User-Agent is downloaded with `--user-agent` (both extractors still read the same
+bytes; the report flags the page). Last run, 2026-11-24: 27 real pages identical with no cap hit, covering LinkedIn
+posts, Lever, Greenhouse, SmartRecruiters, Workable, Recruitee, studio sites, Welcome to the Jungle (browser
+User-Agent) and a Workday career site (httpx's default User-Agent; the Workday URL of `posted_jobs.log` is behind a
+JavaScript challenge, section 4).
 
 ## 2. Resources, secrets and the first deploy
 
@@ -140,6 +145,12 @@ OpenAI call with an embedded 3-job answer at no cost; `"real"` calls OpenAI.
 | f. Egress | Canned probes on the ~20 real URLs of gate 5.7.3 | A page that Python fetches locally must fetch from the Worker too. Hosts that fail only from Cloudflare are recorded below; the cutover proceeds |
 
 Hosts that fail only from Cloudflare egress (fill in after the gate): _none recorded yet_.
+
+Hosts that already refuse the bot locally (not a Cloudflare effect: the Python bot sends the same User-Agent, so
+gate f leaves them out): Welcome to the Jungle answers 403 to the bot's User-Agent and 200 to a browser's; Workday
+career sites (`*.myworkdayjobs.com`) answer most non-browser clients with a Cloudflare JavaScript challenge (429)
+whatever the User-Agent, and a Workday page that does load has no text. Links to them end with "Couldn't fetch
+content from …" in both bots; posters (`image:`) of those offers work.
 
 ## 5. Cutover
 

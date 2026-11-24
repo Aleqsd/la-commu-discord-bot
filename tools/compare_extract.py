@@ -7,6 +7,9 @@ Python bot exported from the `python-final` tag:
     download  Fetches each URL once with httpx and the bot's User-Agent, with the redirect,
               content-type and size rules of `bot.scraping._download_page`, and saves the body and
               its metadata (final URL, status, Content-Type, charset) in the pages directory.
+              `--user-agent` replaces the bot's User-Agent for a host that refuses it (the
+              comparison still runs both extractors on the same bytes); the metadata and the
+              report then name the User-Agent used.
     compare   Runs Python's `_extract_page` and the native `extract-cli batch` on the same bytes and
               compares the text (Python's text cut at 30,000 code points, as the prompt does), the
               links, the labels and the links section. It also reports every extractor cap hit,
@@ -14,7 +17,8 @@ Python bot exported from the `python-final` tag:
               (what a Worker's `Response.url` gives).
 
 usage:
-    python tools/compare_extract.py download --python-final DIR [--pages DIR] URLS.txt
+    python tools/compare_extract.py download --python-final DIR [--pages DIR] [--user-agent UA]
+                                             URLS.txt
     python tools/compare_extract.py compare --python-final DIR [--pages DIR] [--cli PATH]
                                             [--report FILE]
 
@@ -58,14 +62,16 @@ def load_bot(python_final: Path) -> types.SimpleNamespace:
 # ---- download ---------------------------------------------------------------------------------
 
 
-async def download_one(bot: types.SimpleNamespace, url: str) -> tuple[bytes, dict]:
+async def download_one(
+    bot: types.SimpleNamespace, url: str, user_agent: str
+) -> tuple[bytes, dict]:
     """`_download_page`, also keeping the status and the raw Content-Type header."""
     import httpx  # noqa: PLC0415
 
     s = bot.scraping
     meta: dict = {"url": url}
     current = httpx.URL(url)
-    headers = {"User-Agent": s.USER_AGENT}
+    headers = {"User-Agent": user_agent}
     async with httpx.AsyncClient(follow_redirects=False, timeout=TIMEOUT, headers=headers) as client:
         for _ in range(s.MAX_REDIRECTS + 1):
             await s.ensure_public_url(current)
@@ -104,17 +110,23 @@ def cmd_download(args: argparse.Namespace) -> int:
     pages: Path = args.pages
     pages.mkdir(parents=True, exist_ok=True)
     urls = [u.strip() for u in args.urls.read_text(encoding="utf-8").splitlines() if u.strip()]
+    user_agent = args.user_agent or bot.scraping.USER_AGENT
+    # Only a User-Agent other than the bot's is recorded (the report flags those pages).
+    other_ua = {"user_agent": user_agent} if user_agent != bot.scraping.USER_AGENT else {}
     # Pages already in the directory are kept: new ones are numbered after them.
     first = 1 + max((int(p.stem) for p in pages.glob("*.json") if p.stem.isdigit()), default=0)
     for n, url in enumerate(urls, first):
         stem = pages / f"{n:02d}"
         try:
-            body, meta = asyncio.run(asyncio.wait_for(download_one(bot, url), TIMEOUT))
+            body, meta = asyncio.run(
+                asyncio.wait_for(download_one(bot, url, user_agent), TIMEOUT)
+            )
+            meta.update(other_ua)
             stem.with_suffix(".body").write_bytes(body)
             print(f"{n:02d} {meta['bytes']:>8} bytes  {url}")
         except Exception as exc:  # noqa: BLE001 - every failure is recorded, then the next URL
             first_line = (str(exc).splitlines() or [""])[0]
-            meta = {"url": url, "error": f"{type(exc).__name__}: {first_line}"}
+            meta = {"url": url, "error": f"{type(exc).__name__}: {first_line}", **other_ua}
             print(f"{n:02d} failed: {meta['error']}  {url}")
         stem.with_suffix(".json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return 0
@@ -203,7 +215,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
         page_ok = text_ok and links_ok and labels_ok and section_ok and not caps
         failed |= not page_ok
         mark = lambda ok: "ok" if ok else "DIFF"  # noqa: E731
-        name = m["stem"].name
+        name = m["stem"].name + ("*" if "user_agent" in m else "")
         rows.append(
             f"| {name} | {site_of(m['url'])} | {m['bytes']} | {rs['codec']} "
             f"| {mark(text_ok)} ({len(py_text)}{', cut' if len(py.text) > TEXT_CAP else ''}) "
@@ -237,11 +249,23 @@ def cmd_compare(args: argparse.Namespace) -> int:
         "|---|---|---|---|---|---|---|---|---|---|",
         *rows,
     ]
+    other_ua = [m for m in ok_pages if "user_agent" in m]
+    if other_ua:
+        lines.append("")
+        lines.append(
+            "\\* Downloaded with another User-Agent because the host refuses the bot's "
+            "(both extractors still read the same bytes):"
+        )
+        lines += [f"- {m['stem'].name} {m['url']}: {m['user_agent']}" for m in other_ua]
     skipped = [m for m in metas if "error" in m]
     if skipped:
         lines.append("")
-        lines.append("Not compared (download failed with the bot's User-Agent):")
-        lines += [f"- {m['stem'].name} {m['url']}: {m['error']}" for m in skipped]
+        lines.append("Not compared (download failed; with the bot's User-Agent unless named):")
+        lines += [
+            f"- {m['stem'].name} {m['url']}: {m['error']}"
+            + (f" (User-Agent {m['user_agent']})" if "user_agent" in m else "")
+            for m in skipped
+        ]
     if details:
         lines.append("")
         lines.append("Differences:")
@@ -266,6 +290,9 @@ def main() -> int:
         p.add_argument("--python-final", type=Path, required=True, help="export of python-final")
         p.add_argument("--pages", type=Path, default=ROOT / "migration" / "pages")
     sub.choices["download"].add_argument("urls", type=Path, help="one URL per line")
+    sub.choices["download"].add_argument(
+        "--user-agent", help="instead of the bot's User-Agent, for hosts that refuse it"
+    )
     exe = "extract-cli.exe" if sys.platform == "win32" else "extract-cli"
     sub.choices["compare"].add_argument("--cli", type=Path, default=ROOT / "target" / "release" / exe)
     sub.choices["compare"].add_argument("--report", type=Path)

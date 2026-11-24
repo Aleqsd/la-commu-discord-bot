@@ -9,6 +9,8 @@ use std::cell::Cell;
 use serde::Serialize;
 use serde_json::value::RawValue;
 
+use crate::discord_http::{ATTEMPT_TIMEOUT_MS, MAX_SLEEP_MS};
+use crate::flow::timers::INTERIM_BUDGET;
 use crate::io::{HttpMethod, Sql, SqlError, SqlValue, StoreHttpRequest};
 use crate::queue_msg::{SourceKind, TimerStage};
 use crate::store_api::*;
@@ -18,8 +20,14 @@ use crate::{budget, history, limits, messages, snowflake};
 pub const SCHEMA_VERSION: i64 = 1;
 /// Lease length taken by `/plan` and renewed by `/step`.
 pub const LEASE_MS: i64 = 180_000;
-/// Lease taken by the interim timer.
-pub const INTERIM_LEASE_MS: i64 = 60_000;
+/// Lease taken by the interim timer. Design F9 serializes the interim and final PATCHes with
+/// the lease so that the interim can never overwrite a summary, so it outlasts the slowest
+/// interim delivery: each of its `INTERIM_BUDGET` attempts can wait for its rate-limit bucket,
+/// time out, then sleep before the next one (design 4.2). A margin covers the Store calls.
+pub const INTERIM_LEASE_MS: i64 = INTERIM_DELIVERY_MAX_MS + 30_000;
+/// The longest the interim delivery (PATCH, then the STR-03 fallback) can take.
+pub const INTERIM_DELIVERY_MAX_MS: i64 =
+    INTERIM_BUDGET as i64 * (ATTEMPT_TIMEOUT_MS as i64 + 2 * MAX_SLEEP_MS as i64);
 /// A foreign reservation younger than this blocks a job.
 pub const RESERVATION_FRESH_MS: i64 = 15 * 60_000;
 /// Requests older than this are garbage-collected.

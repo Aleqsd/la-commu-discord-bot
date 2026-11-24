@@ -1939,3 +1939,70 @@ fn dlq_leaves_a_request_to_the_finalize_that_took_it_over() {
         1
     );
 }
+
+#[test]
+fn interim_lease_outlasts_the_slowest_interim_delivery() {
+    // F9: the interim and the final PATCH are serialized by the lease. The delivery can take
+    // 2 × (5 attempts × 10 s + 1 + 3 + 5 + 7 s) = 132 s with timeouts, and longer with bucket
+    // waits; a finalize stays busy until the interim is done or the lease covers it all.
+    use la_commu_core::discord_http::{ATTEMPT_TIMEOUT_MS, MAX_SLEEP_MS};
+    use la_commu_core::flow::timers::INTERIM_BUDGET;
+    // Every attempt of the interim's budget: a bucket wait, the attempt's timeout, a sleep.
+    let worst = i64::from(INTERIM_BUDGET) * (ATTEMPT_TIMEOUT_MS + 2 * MAX_SLEEP_MS) as i64;
+    let store = new_store();
+    admit(
+        &store,
+        &admit_req(
+            "320",
+            RequestKind::Post,
+            vec![page(0, "https://a.com/1"), page(1, "https://b.com/2")],
+        ),
+        T,
+    );
+    done(&store, "320", 0, json!([{"job_title": "A"}]), T);
+    let at = T + 13 * MIN;
+    let interim: TimerResponse = call(
+        &store,
+        "timer",
+        &TimerRequest {
+            rid: "320".into(),
+            stage: TimerStage::Summary,
+            holder: "timer:1".into(),
+            jobs_max: 100,
+        },
+        at,
+    );
+    assert!(matches!(interim, TimerResponse::Interim { .. }));
+    // The last source ends during the interim delivery; its finalize must wait.
+    assert!(finalize_of(&done(
+        &store,
+        "320",
+        1,
+        json!([{"job_title": "B"}]),
+        at + 5_000
+    )));
+    for later in [61_000, 132_000, worst] {
+        assert!(
+            matches!(
+                plan(&store, "320", "msg-9", at + later),
+                PlanResponse::Busy { .. }
+            ),
+            "plan at +{later} ms"
+        );
+    }
+    // interim_done releases it at once.
+    let d: InterimDoneResponse = call(
+        &store,
+        "interim_done",
+        &InterimDone {
+            rid: "320".into(),
+            holder: "timer:1".into(),
+        },
+        at + worst + 1_000,
+    );
+    assert!(d.finalize);
+    assert!(matches!(
+        plan(&store, "320", "msg-9", at + worst + 1_000),
+        PlanResponse::Ok(_)
+    ));
+}

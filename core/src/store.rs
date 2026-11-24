@@ -1093,7 +1093,8 @@ impl<S: Sql> Store<S> {
         })))
     }
 
-    fn append_outcome(&self, rid: &str, seq: u32, posted: bool, line: &str) -> R<()> {
+    /// One line of `outcomes`: `{"s":seq,"p":1|0,"l":line}` and a newline.
+    fn outcome_line(seq: u32, posted: bool, line: &str) -> R<String> {
         let outcome = Outcome {
             s: seq,
             p: u8::from(posted),
@@ -1101,17 +1102,16 @@ impl<S: Sql> Store<S> {
         };
         let mut json = serde_json::to_string(&outcome).map_err(|e| Fail::Bad(e.to_string()))?;
         json.push('\n');
-        self.exec(
-            "UPDATE requests SET outcomes = outcomes || ? WHERE id = ?",
-            &[json.into(), rid.into()],
-        )?;
-        Ok(())
+        Ok(json)
     }
 
     fn owner(rid: &str, seq: i64) -> String {
         format!("{rid}:{seq}")
     }
 
+    /// `/v1/step`. The request row is written once, at the end (lease, outcome, cursor, flush),
+    /// so a posted job costs 3 rows with its commit and the next job's reservation (design 2.5,
+    /// B1). Both seq checks run before any write.
     fn step(&self, req: &StepRequest, now: i64) -> R<StepResponse> {
         let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
             return Ok(StepResponse::LeaseLost);
@@ -1119,51 +1119,58 @@ impl<S: Sql> Store<S> {
         if r.lease_id.as_deref() != Some(req.lease_id.as_str()) {
             return Ok(StepResponse::LeaseLost);
         }
-        self.exec(
-            "UPDATE requests SET lease_until = ? WHERE id = ?",
-            &[(now + LEASE_MS).into(), req.rid.as_str().into()],
-        )?;
-        let mut cursor = r.cursor;
-        if let Some(done) = &req.done {
-            let seq = i64::from(done.seq);
+        let done_applies = match &req.done {
+            Some(done) => {
+                let seq = i64::from(done.seq);
+                if seq > r.cursor {
+                    return Err(Fail::Conflict(format!(
+                        "done seq {seq} is past the cursor {}",
+                        r.cursor
+                    )));
+                }
+                seq == r.cursor
+            }
+            None => false,
+        };
+        let mut cursor = if done_applies { r.cursor + 1 } else { r.cursor };
+        if let Some(reserve) = &req.reserve {
+            let seq = i64::from(reserve.seq);
             if seq > cursor {
                 return Err(Fail::Conflict(format!(
-                    "done seq {seq} is past the cursor {cursor}"
+                    "reserve seq {seq} is past the cursor {cursor}"
                 )));
             }
-            if seq == cursor {
-                let key = done.key.as_deref().unwrap_or("");
-                match done.kind {
-                    DoneKind::Posted => {
-                        if !key.is_empty() {
-                            self.exec(
-                                "INSERT INTO history(key, state, owner, created_ms) VALUES (?, 1, NULL, ?) ON CONFLICT(key) DO UPDATE SET state = 1, owner = NULL",
-                                &[key.into(), now.into()],
-                            )?;
-                        }
+        }
+        let mut appended = String::new();
+        let mut cursor_moved = false;
+        if let Some(done) = req.done.as_ref().filter(|_| done_applies) {
+            let seq = i64::from(done.seq);
+            let key = done.key.as_deref().unwrap_or("");
+            match done.kind {
+                DoneKind::Posted => {
+                    if !key.is_empty() {
+                        self.exec(
+                            "INSERT INTO history(key, state, owner, created_ms) VALUES (?, 1, NULL, ?) ON CONFLICT(key) DO UPDATE SET state = 1, owner = NULL",
+                            &[key.into(), now.into()],
+                        )?;
                     }
-                    DoneKind::Abort => {
-                        if !key.is_empty() {
-                            self.exec(
-                                "DELETE FROM history WHERE key = ? AND state = 0 AND owner = ?",
-                                &[key.into(), Self::owner(&req.rid, seq).into()],
-                            )?;
-                        }
-                    }
-                    DoneKind::Issue => {}
                 }
-                self.append_outcome(
-                    &req.rid,
-                    done.seq,
-                    done.kind == DoneKind::Posted,
-                    &done.line,
-                )?;
-                cursor = seq + 1;
-                self.exec(
-                    "UPDATE requests SET cursor = ?, cursor_crashes = 0 WHERE id = ?",
-                    &[cursor.into(), req.rid.as_str().into()],
-                )?;
+                DoneKind::Abort => {
+                    if !key.is_empty() {
+                        self.exec(
+                            "DELETE FROM history WHERE key = ? AND state = 0 AND owner = ?",
+                            &[key.into(), Self::owner(&req.rid, seq).into()],
+                        )?;
+                    }
+                }
+                DoneKind::Issue => {}
             }
+            appended.push_str(&Self::outcome_line(
+                done.seq,
+                done.kind == DoneKind::Posted,
+                &done.line,
+            )?);
+            cursor_moved = true;
         }
         let mut reserve_result = None;
         if let Some(reserve) = &req.reserve {
@@ -1173,10 +1180,6 @@ impl<S: Sql> Store<S> {
                     duplicate: false,
                     already: true,
                 });
-            } else if seq > cursor {
-                return Err(Fail::Conflict(format!(
-                    "reserve seq {seq} is past the cursor {cursor}"
-                )));
             } else {
                 let own = Self::owner(&req.rid, seq);
                 let keys: Vec<&str> = reserve
@@ -1227,25 +1230,34 @@ impl<S: Sql> Store<S> {
                 &[Self::owner(&req.rid, cursor).into()],
             )?;
             if cursor < r.jobs_total {
-                self.append_outcome(
-                    &req.rid,
+                appended.push_str(&Self::outcome_line(
                     u32::try_from(cursor).unwrap_or(0),
                     false,
                     &give_up.line,
-                )?;
+                )?);
                 cursor = r.jobs_total;
-                self.exec(
-                    "UPDATE requests SET cursor = ?, cursor_crashes = 0 WHERE id = ?",
-                    &[cursor.into(), req.rid.as_str().into()],
-                )?;
+                cursor_moved = true;
             }
         }
-        if req.flush {
-            self.exec(
-                "UPDATE requests SET plan_open = 0 WHERE id = ?",
-                &[req.rid.as_str().into()],
-            )?;
+        // The request row, once: the lease renewal (compare-and-set above), then what changed.
+        let mut sets = vec!["lease_until = ?"];
+        let mut params: Vec<SqlValue> = vec![(now + LEASE_MS).into()];
+        if !appended.is_empty() {
+            sets.push("outcomes = outcomes || ?");
+            params.push(appended.into());
         }
+        if cursor_moved {
+            sets.push("cursor = ?, cursor_crashes = 0");
+            params.push(cursor.into());
+        }
+        if req.flush {
+            sets.push("plan_open = 0");
+        }
+        params.push(req.rid.as_str().into());
+        self.exec(
+            &format!("UPDATE requests SET {} WHERE id = ?", sets.join(", ")),
+            &params,
+        )?;
         Ok(StepResponse::Ok {
             reserve: reserve_result,
         })

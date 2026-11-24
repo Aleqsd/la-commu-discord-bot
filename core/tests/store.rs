@@ -1747,3 +1747,141 @@ fn request_counts_channels_and_probe_view() {
     let cpu: OkResponse = call(&store, "cpu_probe", &CpuProbe { iterations: 1000 }, T);
     assert!(cpu.ok);
 }
+
+/// `/v1/step` through `handle`, with the rows it wrote.
+fn step_rows(store: &Store<Sqlite>, req: &StepRequest, now: i64) -> (StepResponse, u64) {
+    let reply = store.handle(
+        &StoreHttpRequest {
+            method: HttpMethod::Post,
+            route: "step".into(),
+            query: vec![],
+            body: serde_json::to_vec(req).unwrap(),
+        },
+        now,
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    (
+        serde_json::from_slice(&reply.body).unwrap(),
+        reply.rows_written,
+    )
+}
+
+#[test]
+fn a_posted_job_writes_three_rows() {
+    // Design 2.5 (B1): the reservation, the commit and one write of the request row (lease,
+    // outcome and cursor together); the daily guard's `3 × jobs + 2` counts on it.
+    let store = new_store();
+    ready_request(&store, "300", json!([{}, {}, {}]), T);
+    assert!(matches!(plan(&store, "300", "L", T), PlanResponse::Ok(_)));
+    let (key0, keys0) = job_keys("A", "S", "https://a.com/0", false);
+    let (_, keys1) = job_keys("B", "S", "https://a.com/1", false);
+    let by = |done: Option<StepDone>, reserve: Option<StepReserve>, flush: bool| StepRequest {
+        rid: "300".into(),
+        lease_id: "L".into(),
+        done,
+        reserve,
+        flush,
+        ..StepRequest::default()
+    };
+    // The first job's reservation: the history row and the request row (lease).
+    let (_, rows) = step_rows(
+        &store,
+        &by(
+            None,
+            Some(StepReserve {
+                seq: 0,
+                keys: keys0,
+            }),
+            false,
+        ),
+        T,
+    );
+    assert_eq!(rows, 2);
+    // Commit job 0 and reserve job 1 in one call: 3 rows.
+    let (answer, rows) = step_rows(
+        &store,
+        &by(
+            Some(posted(&key0, 0, "• A @ S → <#1>")),
+            Some(StepReserve {
+                seq: 1,
+                keys: keys1,
+            }),
+            false,
+        ),
+        T + 1_000,
+    );
+    assert!(matches!(answer, StepResponse::Ok { reserve: Some(r) } if !r.duplicate && !r.already));
+    assert_eq!(rows, 3);
+    let row = store
+        .sql()
+        .exec(
+            "SELECT cursor, cursor_crashes, lease_until, outcomes FROM requests WHERE id = '300'",
+            &[],
+        )
+        .unwrap()
+        .rows;
+    assert_eq!(row[0][0].as_i64(), Some(1));
+    assert_eq!(row[0][1].as_i64(), Some(0));
+    assert_eq!(row[0][2].as_i64(), Some(T + 1_000 + 180_000));
+    assert_eq!(
+        parse_outcomes(row[0][3].as_str().unwrap()),
+        [Outcome {
+            s: 0,
+            p: 1,
+            l: "• A @ S → <#1>".into()
+        }]
+    );
+    // An issue with a flush and no reservation: the request row only.
+    let (_, rows) = step_rows(
+        &store,
+        &by(
+            Some(StepDone {
+                seq: 1,
+                kind: DoneKind::Issue,
+                key: None,
+                line: "skipped".into(),
+            }),
+            None,
+            true,
+        ),
+        T + 2_000,
+    );
+    assert_eq!(rows, 1);
+    assert_eq!(
+        int(&store, "SELECT plan_open FROM requests WHERE id = '300'"),
+        0
+    );
+    assert_eq!(
+        int(&store, "SELECT cursor FROM requests WHERE id = '300'"),
+        2
+    );
+    // A renewal alone writes one row; a refused seq writes nothing.
+    assert_eq!(step_rows(&store, &by(None, None, false), T + 3_000).1, 1);
+    let ahead = by(
+        None,
+        Some(StepReserve {
+            seq: 7,
+            keys: vec!["k".into()],
+        }),
+        false,
+    );
+    let reply = store.handle(
+        &StoreHttpRequest {
+            method: HttpMethod::Post,
+            route: "step".into(),
+            query: vec![],
+            body: serde_json::to_vec(&ahead).unwrap(),
+        },
+        T + 4_000,
+    );
+    assert_eq!((reply.status, reply.rows_written), (409, 0));
+    assert_eq!(
+        int(&store, "SELECT lease_until FROM requests WHERE id = '300'"),
+        T + 3_000 + 180_000
+    );
+}

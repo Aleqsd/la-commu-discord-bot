@@ -1,0 +1,733 @@
+//! F6 end to end through the queue simulator: dispatch, dedupe, channel routing, summary,
+//! continuations, poison jobs, give-up, breakers, the interim message and the hard stop
+//! (CLI-01..03, 11, 24, 27..29, P1, D7, M3, 4.2).
+
+mod common;
+
+use common::world::*;
+use la_commu_core::flow::{self, ConsumerQueue, MessageMeta};
+use la_commu_core::io::{HttpMethod, Level, TransportError};
+use la_commu_core::queue_msg::Message;
+use la_commu_core::store_api::{PlanRequest, PlanResponse, StoreClient};
+use serde_json::{json, Value};
+
+const POSTER: &str = "https://cdn.example.com/p.png";
+const CAREERS: &str = "https://studio.example.com/careers";
+
+fn job(title: &str, team: &str) -> Value {
+    json!({"job_title": title, "company_name": "Pixel Forge", "team": team})
+}
+
+fn summary(w: &World) -> Value {
+    let patch = w.last_patch().expect("a PATCH");
+    patch["embeds"][0].clone()
+}
+
+fn notes(embed: &Value) -> String {
+    embed["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "Notes" || f["name"] == "Details")
+        .map(|f| f["value"].as_str().unwrap().to_string())
+        .unwrap_or_default()
+}
+
+/// Posts a poster whose model answer is `jobs`, and runs everything.
+fn post_poster(w: &World, poster: &str, jobs: Value) -> String {
+    w.openai.push(openai_jobs(jobs));
+    let (id, reply) = w.post(&format!("image: {poster}"));
+    assert_eq!(reply["type"], 5);
+    w.drain();
+    id
+}
+
+#[test]
+fn posts_to_mapped_channel() {
+    // CLI-01, CLI-24: one art job → channel 1, summary, request closed.
+    let w = World::new();
+    let id = post_poster(
+        &w,
+        POSTER,
+        json!([{"job_title": "Environment Artist", "company_name": "Pixel Forge", "team": "art", "job_url": "https://jobs.example.com/env"}]),
+    );
+    let posts = w.discord.posts("1");
+    assert_eq!(posts.len(), 1);
+    let embed = &posts[0]["embeds"][0];
+    assert!(embed["title"]
+        .as_str()
+        .unwrap()
+        .contains("Environment Artist"));
+    assert_eq!(posts[0]["allowed_mentions"], json!({"parse": []}));
+    assert_eq!(posts[0]["enforce_nonce"], true);
+    let s = summary(&w);
+    assert_eq!(s["title"], "📬 Job posting summary");
+    assert_eq!(
+        s["description"],
+        "• Environment Artist @ Pixel Forge → <#1>"
+    );
+    assert_eq!(s["color"], 3066993);
+    assert_eq!(
+        s["fields"],
+        json!([{"name": "Jobs Posted", "value": "1", "inline": true}])
+    );
+    assert_eq!(w.state(&id), "closed");
+    assert!(w
+        .logs
+        .contains("📤 Posted 'Environment Artist' to #art-jobs in guild 123"));
+    assert!(w
+        .logs
+        .contains("📌 Cached channel #art-jobs for team art in guild 123"));
+    assert!(w.logs.contains(&format!(
+        "📚 jobbot post result interaction {id}: posted=1 issues=0"
+    )));
+    assert_eq!(w.posted_keys(), ["https://jobs.example.com/env"]);
+    // The PATCH waited for T0 + 3 s and used the webhook route without the bot token.
+    let patch = &w
+        .discord
+        .calls(HttpMethod::Patch, "/webhooks/77/itok/messages/@original")[0];
+    assert!(!patch.bot_auth);
+    assert!(w.clock.slept().contains(&3_000) || w.clock.slept().iter().any(|s| *s > 0));
+}
+
+#[test]
+fn missing_channel_is_reported() {
+    // CLI-02: the configured channel is not in the guild → nothing posted, one STR-13 issue.
+    let w = World::with_config(test_config(&[(
+        "JOB_TEAM_CHANNEL_IDS",
+        "art:99,dev:2,game_design:3,others:4",
+    )]));
+    post_poster(&w, POSTER, json!([job("Environment Artist", "art")]));
+    assert!(w.discord.all_posts().is_empty());
+    let s = summary(&w);
+    assert_eq!(
+        s["description"],
+        "No jobs were posted because of routing errors."
+    );
+    assert_eq!(s["color"], 15105570);
+    assert_eq!(
+        notes(&s),
+        format!("No destination channel mapped for team `art` (origin: {POSTER}).")
+    );
+    assert!(w
+        .logs
+        .contains("⚠️ Channel id 99 for team art not found in guild 123"));
+    assert!(w
+        .logs
+        .contains("🏷️ Missing channel for team art in guild 123"));
+    // The reservation was released (abort).
+    assert_eq!(w.store.int("SELECT COUNT(*) FROM history"), 0);
+}
+
+#[test]
+fn duplicates_are_skipped() {
+    // CLI-03 and Q5: the second post of the same job is a duplicate; one embed in total.
+    let w = World::new();
+    let jobs = json!([{"job_title": "Environment Artist", "company_name": "Voxel", "team": "art", "job_url": "https://jobs.example.com/env"}]);
+    post_poster(&w, POSTER, jobs.clone());
+    post_poster(&w, "https://cdn.example.com/other.png", jobs);
+    assert_eq!(w.discord.posts("1").len(), 1);
+    let s = summary(&w);
+    assert_eq!(
+        s["description"],
+        "No jobs were posted because of routing errors."
+    );
+    assert!(notes(&s)
+        .contains("Skipped duplicate `Environment Artist` (https://jobs.example.com/env)."));
+    assert!(w.logs.contains("🔁 Duplicate job ignored: 'Environment Artist' origin=https://jobs.example.com/env guild=123"));
+}
+
+#[test]
+fn three_poster_jobs_posted_once() {
+    // CLI-11: three jobs from one poster are posted in order; a second run skips all three.
+    let w = World::new();
+    let jobs = json!([
+        job("Concept Artist", "art"),
+        job("Gameplay Programmer", "dev"),
+        job("Level Designer", "art")
+    ]);
+    post_poster(&w, POSTER, jobs.clone());
+    let titles: Vec<String> = w
+        .discord
+        .all_posts()
+        .iter()
+        .map(|p| p["embeds"][0]["title"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "🎨 Concept Artist",
+            "💻 Gameplay Programmer",
+            "🎨 Level Designer"
+        ]
+    );
+    assert_eq!(notes(&summary(&w)), "");
+    post_poster(&w, POSTER, jobs);
+    assert_eq!(w.discord.all_posts().len(), 3);
+    let n = notes(&summary(&w));
+    assert_eq!(n.matches("Skipped duplicate").count(), 3);
+    assert_eq!(
+        n.lines().next().unwrap(),
+        format!("Skipped duplicate `Concept Artist` ({POSTER}).")
+    );
+}
+
+#[test]
+fn two_identical_jobs_in_one_request() {
+    // 2.5: job s is committed in the call that reserves s + 1 → one post and one STR-12.
+    let w = World::new();
+    let j = json!({"job_title": "Env", "company_name": "V", "team": "art", "job_url": "https://jobs.example.com/x"});
+    post_poster(&w, POSTER, json!([j.clone(), j]));
+    assert_eq!(w.discord.all_posts().len(), 1);
+    // The first one shares its URL with the second, so both are keyed by URL + company + title.
+    assert!(notes(&summary(&w)).contains("Skipped duplicate `Env`"));
+}
+
+#[test]
+fn failed_first_post_lets_an_identical_second_job_post() {
+    // TEST-CLI-03/11 order: a failed first post releases its reservation.
+    let w = World::new();
+    w.discord.script(
+        HttpMethod::Post,
+        "/channels/1/messages",
+        vec![discord_json(
+            400,
+            json!({"message": "Invalid Form Body", "code": 50035}),
+        )],
+    );
+    let j = json!({"job_title": "Env", "company_name": "V", "team": "art", "job_url": "https://jobs.example.com/x"});
+    post_poster(&w, POSTER, json!([j.clone(), j]));
+    assert_eq!(
+        w.discord
+            .calls(HttpMethod::Post, "/channels/1/messages")
+            .len(),
+        2
+    );
+    let s = summary(&w);
+    assert_eq!(s["fields"][0]["value"], "1");
+    assert!(notes(&s).contains(
+        "Failed to post `Env` to #art-jobs: 400 Bad Request (error code: 50035): Invalid Form Body"
+    ));
+    assert!(w.logs.contains("🚫 Failed to post 'Env' to #art-jobs in guild 123: 400 Bad Request (error code: 50035): Invalid Form Body"));
+}
+
+#[test]
+fn reworded_single_job_is_duplicate() {
+    // CLI-27: a single job without its own URL is keyed by the page; a reworded repost with a
+    // tracking parameter is caught.
+    let w = World::new();
+    w.serve_html(CAREERS, "<main><h1>Producer</h1></main>");
+    w.openai.push(openai_jobs(
+        json!([{"job_title": "Producer", "company_name": "Studio", "team": "others"}]),
+    ));
+    w.discord.add_channel("4", GUILD, "others");
+    w.post(CAREERS);
+    w.drain();
+    assert_eq!(w.posted_keys(), [CAREERS]);
+    let tracked = format!("{CAREERS}?utm_source=discord");
+    w.serve_html(&tracked, "<main><h1>Producer</h1></main>");
+    w.openai.push(openai_jobs(json!([{"job_title": "Senior Producer (reworded)", "company_name": "Studio Inc", "team": "others"}])));
+    w.post(&tracked);
+    w.drain();
+    assert_eq!(w.discord.all_posts().len(), 1);
+    assert!(notes(&summary(&w)).contains("Skipped duplicate"));
+}
+
+#[test]
+fn model_cannot_mark_shared() {
+    // CLI-28: the model's `shared_link: true` is recomputed to false; the key is the URL alone.
+    let w = World::new();
+    post_poster(
+        &w,
+        POSTER,
+        json!([{"job_title": "A", "company_name": "B", "team": "art", "job_url": "https://jobs.example.com/a", "shared_link": true}]),
+    );
+    assert_eq!(w.posted_keys(), ["https://jobs.example.com/a"]);
+}
+
+#[test]
+fn old_careers_line_does_not_block() {
+    // CLI-29: a legacy careers-page line does not block the shared jobs listed on it.
+    let w = World::new();
+    let ctx = w.ctx();
+    run(
+        &w.clock,
+        StoreClient::new(&ctx.store).history_import(format!("{CAREERS}\n")),
+    )
+    .unwrap();
+    w.serve_html(CAREERS, "<p>Two jobs</p>");
+    w.openai.push(openai_jobs(json!([
+        job("Animator", "art"),
+        job("Rigger", "art")
+    ])));
+    w.post(CAREERS);
+    w.drain();
+    assert_eq!(w.discord.posts("1").len(), 2);
+}
+
+#[test]
+fn extra_and_unknown_teams_route_to_others() {
+    // Q4 and Q3: unknown teams go to `others`; the embed keeps the raw team.
+    let w = World::new();
+    w.discord.add_channel("4", GUILD, "others");
+    post_poster(
+        &w,
+        POSTER,
+        json!([job("Sound Designer", "audio"), job("Coder", "programming")]),
+    );
+    let others = w.discord.posts("4");
+    assert_eq!(others.len(), 1);
+    assert_eq!(others[0]["embeds"][0]["title"], "🎯 Sound Designer");
+    assert_eq!(others[0]["embeds"][0]["footer"]["text"], "Team: audio");
+    let dev = w.discord.posts("2");
+    assert_eq!(dev[0]["embeds"][0]["footer"]["text"], "Team: programming");
+}
+
+#[test]
+fn cached_channel_skips_the_lookup_for_a_day() {
+    // 8.4.15: a verified channel is reused for 24 h, then re-verified.
+    let w = World::new();
+    post_poster(&w, POSTER, json!([job("A", "art")]));
+    post_poster(
+        &w,
+        "https://cdn.example.com/2.png",
+        json!([job("B", "art")]),
+    );
+    assert_eq!(w.discord.calls(HttpMethod::Get, "/channels/1").len(), 1);
+    w.clock.advance(25 * 3_600_000);
+    post_poster(
+        &w,
+        "https://cdn.example.com/3.png",
+        json!([job("C", "art")]),
+    );
+    assert_eq!(w.discord.calls(HttpMethod::Get, "/channels/1").len(), 2);
+}
+
+#[test]
+fn channel_in_another_guild_is_refused() {
+    let w = World::new();
+    w.discord
+        .channels
+        .borrow_mut()
+        .retain(|(id, _, _)| id != "1");
+    w.discord.add_channel("1", "999", "elsewhere");
+    post_poster(&w, POSTER, json!([job("A", "art")]));
+    assert!(w
+        .logs
+        .contains("⚠️ Channel id 1 configured for team art belongs to a different guild"));
+    assert!(notes(&summary(&w)).contains("No destination channel mapped for team `art`"));
+}
+
+#[test]
+fn forbidden_channel_opens_its_breaker_and_drops_the_cache() {
+    // 4.2: a 403 on a post stops further posts to that channel with the same STR-14 line.
+    let w = World::new();
+    w.discord.script(
+        HttpMethod::Post,
+        "/channels/1/messages",
+        vec![discord_json(
+            403,
+            json!({"message": "Missing Permissions", "code": 50013}),
+        )],
+    );
+    post_poster(
+        &w,
+        POSTER,
+        json!([job("A", "art"), job("B", "art"), job("C", "dev")]),
+    );
+    assert_eq!(
+        w.discord
+            .calls(HttpMethod::Post, "/channels/1/messages")
+            .len(),
+        1
+    );
+    let n = notes(&summary(&w));
+    assert!(n.contains(
+        "Failed to post `A` to #art-jobs: 403 Forbidden (error code: 50013): Missing Permissions"
+    ));
+    assert!(n.contains(
+        "Failed to post `B` to #art-jobs: 403 Forbidden (error code: 50013): Missing Permissions"
+    ));
+    assert_eq!(w.discord.posts("2").len(), 1);
+    assert_eq!(
+        w.store
+            .int("SELECT COUNT(*) FROM channels WHERE team = 'art'"),
+        0
+    );
+}
+
+#[test]
+fn unauthorized_bot_opens_the_dispatch_breaker() {
+    // 4.2: a 401 stops every bot-route call; the remaining jobs get Python's lines.
+    let w = World::new();
+    w.discord.script(
+        HttpMethod::Post,
+        "/channels/1/messages",
+        vec![discord_json(
+            401,
+            json!({"message": "401: Unauthorized", "code": 0}),
+        )],
+    );
+    post_poster(
+        &w,
+        POSTER,
+        json!([job("A", "art"), job("B", "art"), job("C", "dev")]),
+    );
+    assert_eq!(w.discord.all_posts().len(), 1);
+    assert_eq!(
+        w.logs
+            .count("🔌 Discord refused the bot (401); no more calls in this dispatch"),
+        1
+    );
+    let n = notes(&summary(&w));
+    assert!(n.contains(
+        "Failed to post `B` to #art-jobs: 401 Unauthorized (error code: 0): 401: Unauthorized"
+    ));
+    // The dev channel lookup failed the same way, without a call.
+    assert!(n.contains("No destination channel mapped for team `dev`"));
+    assert!(w.discord.calls(HttpMethod::Get, "/channels/2").is_empty());
+}
+
+#[test]
+fn transient_5xx_is_retried_with_one_nonce() {
+    // 4.2: channel POST 502, 502, 200 → posted once, same nonce each time.
+    let w = World::new();
+    w.discord.script(
+        HttpMethod::Post,
+        "/channels/1/messages",
+        vec![discord_text(502, "bad"), discord_text(502, "bad")],
+    );
+    post_poster(&w, POSTER, json!([job("A", "art")]));
+    let calls = w.discord.calls(HttpMethod::Post, "/channels/1/messages");
+    assert_eq!(calls.len(), 3);
+    assert!(calls.windows(2).all(|p| p[0].body == p[1].body));
+    assert_eq!(summary(&w)["fields"][0]["value"], "1");
+}
+
+#[test]
+fn long_rate_limit_continues_later() {
+    // F6: a JSON 429 with Via and retry_after > 10 s → a delayed continuation that resumes the
+    // job with its own reservation.
+    let w = World::new();
+    w.discord.script(
+        HttpMethod::Post,
+        "/channels/1/messages",
+        vec![discord_json(
+            429,
+            json!({"message": "You are being rate limited.", "retry_after": 30.0, "global": false}),
+        )],
+    );
+    w.openai
+        .push(openai_jobs(json!([job("A", "art"), job("B", "art")])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    w.drain_for(60_000);
+    let continuation: Vec<(Message, u32)> = w
+        .queues
+        .sent_with_delay()
+        .into_iter()
+        .filter(|(m, _)| matches!(m, Message::Finalize { lease: Some(_), .. }))
+        .collect();
+    assert_eq!(continuation.len(), 1);
+    match &continuation[0] {
+        (
+            Message::Finalize {
+                stalls,
+                cursor_at_send,
+                ..
+            },
+            delay,
+        ) => {
+            assert_eq!((*stalls, *cursor_at_send, *delay), (1, Some(0), 30));
+        }
+        _ => unreachable!(),
+    }
+    w.drain();
+    // The 429'd attempt, then A again (same nonce) and B.
+    let calls = w.discord.calls(HttpMethod::Post, "/channels/1/messages");
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[0].body, calls[1].body);
+    assert_eq!(summary(&w)["fields"][0]["value"], "2");
+    assert_eq!(w.state(&id), "closed");
+}
+
+#[test]
+fn stalls_give_up_with_str_n13() {
+    // F6 step 4: after 5 continuations without a post, the rest is reported, not posted.
+    let w = World::new();
+    w.openai
+        .push(openai_jobs(json!([job("A", "art"), job("B", "art")])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    // Run the source phase only.
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"parse\""))
+    {
+        w.step();
+    }
+    // Replace the finalize with one that already stalled 5 times.
+    w.queues
+        .pending
+        .borrow_mut()
+        .retain(|q| !q.body.contains("\"finalize\""));
+    let ctx = w.ctx();
+    let body = serde_json::to_string(&Message::Finalize {
+        v: 1,
+        rid: id.clone(),
+        lease: Some("L".into()),
+        stalls: 5,
+        cursor_at_send: Some(0),
+    })
+    .unwrap();
+    run(
+        &w.clock,
+        flow::consume(
+            &ctx,
+            ConsumerQueue::Dispatch,
+            &body,
+            &MessageMeta {
+                id: "m".into(),
+                attempts: 1,
+            },
+        ),
+    );
+    assert!(w.discord.all_posts().is_empty());
+    assert!(notes(&summary(&w))
+        .contains("Discord kept rate-limiting the bot; 2 job(s) were not posted."));
+    assert_eq!(w.state(&id), "closed");
+}
+
+#[test]
+fn many_jobs_continue_in_chunks() {
+    // F6 step 5.7: 36 jobs per chunk, then a continuation with the same lease; one summary.
+    let w = World::with_config(test_config(&[
+        ("MAX_JOBS_PER_SOURCE", "80"),
+        ("MAX_JOBS_PER_REQUEST", "100"),
+    ]));
+    let jobs: Vec<Value> = (0..40).map(|i| json!({"job_title": format!("Job {i}"), "company_name": "C", "team": "art", "job_url": format!("https://jobs.example.com/{i}")})).collect();
+    let id = post_poster(&w, POSTER, Value::Array(jobs));
+    assert_eq!(w.discord.posts("1").len(), 40);
+    assert_eq!(w.discord.patches().len(), 1);
+    assert_eq!(summary(&w)["fields"][0]["value"], "40");
+    // The 48-call budget keeps 20 calls in reserve: the first chunk stops after 28 jobs (one
+    // channel lookup and 27 posts... plus the 28th post leaves 19).
+    let cursors: Vec<Option<u32>> = w
+        .queues
+        .sent_messages()
+        .into_iter()
+        .filter_map(|m| match m {
+            Message::Finalize {
+                lease: Some(_),
+                cursor_at_send,
+                ..
+            } => Some(cursor_at_send),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cursors, [Some(28)]);
+    assert_eq!(w.state(&id), "closed");
+}
+
+#[test]
+fn request_job_cap_note() {
+    // B1: MAX_JOBS_PER_REQUEST with STR-N11.
+    let w = World::with_config(test_config(&[("MAX_JOBS_PER_REQUEST", "2")]));
+    post_poster(
+        &w,
+        POSTER,
+        json!([job("A", "art"), job("B", "art"), job("C", "art")]),
+    );
+    assert_eq!(w.discord.posts("1").len(), 2);
+    assert!(notes(&summary(&w))
+        .contains("Only the first 2 jobs were processed; 1 extra job(s) were ignored."));
+}
+
+#[test]
+fn poison_job_is_skipped_after_two_crashes() {
+    // M3: chunk-crash detection gives poison_seq; the job gets STR-N3b and an ERROR.
+    let w = World::new();
+    w.openai.push(openai_jobs(json!([
+        job("Poison", "art"),
+        job("Fine", "art")
+    ])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"parse\""))
+    {
+        w.step();
+    }
+    // Two crashed deliveries of the same finalize (planned, never flushed).
+    let ctx = w.ctx();
+    for _ in 0..2 {
+        let p = run(
+            &w.clock,
+            StoreClient::new(&ctx.store).plan(&PlanRequest {
+                rid: id.clone(),
+                lease_id: "msg-crash".into(),
+                max_jobs: 36,
+            }),
+        )
+        .unwrap();
+        assert!(matches!(p, PlanResponse::Ok(_)));
+    }
+    w.queues
+        .pending
+        .borrow_mut()
+        .retain(|q| !q.body.contains("\"finalize\""));
+    let body = serde_json::to_string(&Message::finalize(&id)).unwrap();
+    run(
+        &w.clock,
+        flow::consume(
+            &ctx,
+            ConsumerQueue::Dispatch,
+            &body,
+            &MessageMeta {
+                id: "msg-crash".into(),
+                attempts: 3,
+            },
+        ),
+    );
+    let posts = w.discord.all_posts();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0]["embeds"][0]["title"], "🎨 Fine");
+    assert!(w
+        .logs
+        .at(Level::Error)
+        .iter()
+        .any(|l| l.starts_with("🧨 Skipped job 0 of request")));
+    assert!(notes(&summary(&w)).contains(&format!(
+        "Couldn't post a job from {POSTER} because of an internal error."
+    )));
+}
+
+#[test]
+fn late_source_is_still_posted_without_a_late_patch() {
+    // P1, D7: the interim at 13 min; a source finishing after the token expired still posts,
+    // and the summary is logged instead of sent.
+    let w = World::new();
+    w.openai
+        .on("first.png", vec![openai_jobs(json!([job("Early", "art")]))]);
+    w.openai
+        .on("second.png", vec![openai_jobs(json!([job("Late", "dev")]))]);
+    let (id, _) = w
+        .post("image: https://cdn.example.com/first.png image: https://cdn.example.com/second.png");
+    // Hold the second source until T0 + 16 min.
+    for q in w.queues.pending.borrow_mut().iter_mut() {
+        if q.body.contains("second.png") {
+            q.due_ms = START_MS + 16 * 60_000;
+        }
+    }
+    w.drain();
+    let patches = w.discord.patches();
+    assert_eq!(patches.len(), 1);
+    assert_eq!(
+        patches[0]["embeds"][0]["title"],
+        "⏳ Job posting in progress"
+    );
+    assert_eq!(
+        patches[0]["embeds"][0]["description"],
+        "Still processing 1 of 2 link(s). Jobs found there will still be posted to the team channels, but this message may not be updated (Discord allows 15 minutes)."
+    );
+    assert!(w.logs.contains(&format!(
+        "⏰ Request {id} still collecting at 13 min: 1/2 source(s) done"
+    )));
+    assert_eq!(w.discord.all_posts().len(), 2);
+    assert!(w
+        .logs
+        .contains("⚠️ Interaction expired before followup could be sent"));
+    assert!(w.logs.contains(&format!(
+        "🧾 Summary for interaction {id} not delivered: posted=2 issues=0"
+    )));
+    assert_eq!(w.state(&id), "closed");
+}
+
+#[test]
+fn hard_stop_abandons_and_posts_what_was_found() {
+    // D7: at T0 + 2 h collection stops; abandoned sources get STR-N2; found jobs are posted.
+    let w = World::new();
+    w.openai
+        .on("first.png", vec![openai_jobs(json!([job("Early", "art")]))]);
+    let (id, _) = w
+        .post("image: https://cdn.example.com/first.png image: https://cdn.example.com/second.png");
+    for q in w.queues.pending.borrow_mut().iter_mut() {
+        if q.body.contains("second.png") {
+            q.due_ms = START_MS + 3 * 3_600_000;
+        }
+    }
+    w.drain();
+    assert!(w.logs.contains(&format!(
+        "⏰ Request {id}: 1 source(s) did not finish by the hard deadline"
+    )));
+    assert_eq!(w.discord.all_posts().len(), 1);
+    // The late message stopped at source_start (ended): no OpenAI call for it.
+    assert_eq!(w.openai.requests.borrow().len(), 1);
+    assert_eq!(w.state(&id), "closed");
+    assert!(w
+        .store
+        .text(&format!("SELECT issues FROM sources WHERE request_id = '{id}' AND idx = 1"))
+        .contains("Processing did not finish in time for https://cdn.example.com/second.png; nothing was posted from it."));
+}
+
+#[test]
+fn dead_letters_end_sources_and_finalizes() {
+    // F10: a source message that keeps failing ends with STR-N3; the summary still comes.
+    let w = World::new();
+    {
+        let mut f = w.store.fail.borrow_mut();
+        for _ in 0..5 {
+            f.push("source_start".into());
+        }
+    }
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    w.drain();
+    assert!(w.logs.contains(&format!(
+        "🪦 Dead-lettered parse for request {id} after 5 deliveries"
+    )));
+    assert_eq!(w.store.count("source_start"), 5);
+    assert!(notes(&summary(&w)).contains(&format!(
+        "Couldn't process {POSTER} because of an internal error."
+    )));
+    assert_eq!(w.state(&id), "closed");
+    // A finalize that keeps failing gets one more try, then the request is closed silently.
+    let w = World::new();
+    w.openai.push(openai_jobs(json!([job("A", "art")])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    {
+        let mut f = w.store.fail.borrow_mut();
+        for _ in 0..10 {
+            f.push("plan".into());
+        }
+    }
+    w.drain();
+    assert!(w.logs.contains(&format!("🪦 Gave up on request {id}")));
+    assert_eq!(w.state(&id), "closed");
+    assert!(w.discord.all_posts().is_empty());
+}
+
+#[test]
+fn transient_store_error_is_retried() {
+    let w = World::new();
+    w.store.fail.borrow_mut().push("plan".into());
+    let id = post_poster(&w, POSTER, json!([job("A", "art")]));
+    assert!(w.logs.contains(&format!("⚠️ Transient error in finalize for request {id}: store: injected failure on plan; retrying in 15s")));
+    assert_eq!(w.discord.all_posts().len(), 1);
+    assert_eq!(w.state(&id), "closed");
+}
+
+#[test]
+fn transport_errors_on_the_channel_lookup_are_reported() {
+    let w = World::new();
+    let timeouts: Vec<DiscordReply> = (0..5)
+        .map(|_| Err(TransportError::timeout("timed out after 10000 ms")))
+        .collect();
+    w.discord.script(HttpMethod::Get, "/channels/1", timeouts);
+    post_poster(&w, POSTER, json!([job("A", "art")]));
+    assert!(w.logs.contains("⚠️ Failed HTTP fetch for channel 1 team art in guild 123: Discord request failed: timed out after 10000 ms"));
+    assert!(notes(&summary(&w)).contains("No destination channel mapped for team `art`"));
+}

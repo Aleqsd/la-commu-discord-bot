@@ -597,9 +597,9 @@ pub fn openai_status(status: u16) -> OpenAiReply {
     Ok(OpenAiHttpResponse {
         status,
         content_type: Some("application/json".into()),
-        body: json!({"error": {"message": "boom", "type": "x", "param": null, "code": null}})
-            .to_string()
-            .into_bytes(),
+        // OpenAI's key order (a `json!` value would sort the keys).
+        body: br#"{"error": {"message": "boom", "type": "x", "param": null, "code": null}}"#
+            .to_vec(),
         ..OpenAiHttpResponse::default()
     })
 }
@@ -1033,9 +1033,14 @@ impl World {
         n
     }
 
-    /// Delivers every message, timers included.
+    /// Delivers every message, timers included (the clock stops at the last delivery).
     pub fn drain(&self) -> usize {
-        self.drain_until(u64::MAX / 4)
+        let mut n = 0;
+        while self.step().is_some() {
+            n += 1;
+            assert!(n < 10_000, "message loop");
+        }
+        n
     }
 
     /// Delivers the messages due within the next `ms`.

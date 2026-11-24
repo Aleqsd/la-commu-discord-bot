@@ -9,13 +9,18 @@ use crate::messages;
 use crate::queue_msg::Message;
 use crate::store_api::DlqRequest;
 
+/// Deliveries a message gets on its own queue before it is dead-lettered: `max_retries` (4 on
+/// `lacommu-sources`, `lacommu-dispatch` and `lacommu-timers` in `wrangler.jsonc`) + 1. The DLQ
+/// delivery's own `attempts` restarts at 1, so the log line uses this count.
+pub const ORIGIN_DELIVERIES: u32 = 5;
+
 /// Handles one dead-lettered body.
 pub async fn run<R: Runtime>(ctx: &Ctx<R>, body: &str, meta: &MessageMeta) -> Disposition {
     let message = match Message::decode(body) {
         Ok(m) => m,
         Err(_) => {
             ctx.log.error(&format!(
-                "🪦 Dead-lettered an unreadable message after {} deliveries",
+                "🪦 Dead-lettered an unreadable message after {ORIGIN_DELIVERIES} deliveries (DLQ attempt {})",
                 meta.attempts
             ));
             return Disposition::Ack;
@@ -23,9 +28,8 @@ pub async fn run<R: Runtime>(ctx: &Ctx<R>, body: &str, meta: &MessageMeta) -> Di
     };
     let rid = message.rid().unwrap_or("-").to_string();
     ctx.log.error(&format!(
-        "🪦 Dead-lettered {} for request {rid} after {} deliveries",
-        message.kind(),
-        meta.attempts
+        "🪦 Dead-lettered {} for request {rid} after {ORIGIN_DELIVERIES} deliveries",
+        message.kind()
     ));
     let result = run_inner(ctx, message).await;
     settle(&ctx.log, "dead letter", &rid, result)

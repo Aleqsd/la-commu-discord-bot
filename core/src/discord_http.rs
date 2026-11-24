@@ -143,7 +143,8 @@ impl OJson {
         }
     }
 
-    fn repr(&self) -> String {
+    /// Python `repr(value)` (dict key order kept).
+    pub fn repr(&self) -> String {
         match self {
             OJson::Null => "None".to_string(),
             OJson::Bool(true) => "True".to_string(),
@@ -170,7 +171,7 @@ impl OJson {
     }
 
     /// Python `str(value)`.
-    fn py_str(&self) -> String {
+    pub fn py_str(&self) -> String {
         match self {
             OJson::Str(s) => s.clone(),
             other => other.repr(),

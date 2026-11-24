@@ -125,8 +125,9 @@ pub fn jitter_from(now_ms: u64) -> f64 {
 fn status_message(response: &OpenAiHttpResponse) -> String {
     let text = String::from_utf8_lossy(&response.body);
     let text = pystr::strip(&text);
-    match serde_json::from_str::<Value>(text) {
-        Ok(body) => format!("Error code: {} - {}", response.status, py_str(&body)),
+    // Python prints the decoded body (a dict keeps its key order).
+    match serde_json::from_str::<crate::discord_http::OJson>(text) {
+        Ok(body) => format!("Error code: {} - {}", response.status, body.py_str()),
         Err(_) if !text.is_empty() => text.to_string(),
         Err(_) => format!("Error code: {}", response.status),
     }

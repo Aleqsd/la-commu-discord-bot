@@ -92,6 +92,12 @@ fn plain_host_and_path(link: &str) -> Option<(&[u8], &[u8])> {
     if find3(b'\t', b'\n', b'\r', b).is_some() || find2(b'[', b']', b).is_some() {
         return None;
     }
+    split_host_and_path(b, after_scheme)
+}
+
+/// The site host and the path of `b`, a link whose `scheme://` ends at `after_scheme` and that
+/// has no tab, newline or bracket (see [`plain_host_and_path`]).
+fn split_host_and_path(b: &[u8], after_scheme: usize) -> Option<(&[u8], &[u8])> {
     let rest = b.get(after_scheme..)?;
     let netloc_end = find3(b'/', b'?', b'#', rest).unwrap_or(rest.len());
     let netloc = rest.get(..netloc_end)?;
@@ -183,7 +189,23 @@ impl JoinedJobRule {
                 host_differs || prefix_hint || has_job_hint_bytes(slice_path(slice))
             }
             (_, Joined::Parts(Prefix::Empty, link)) => {
-                looks_like_job_link_fast(link, &self.source_host)
+                // An absolute href that `BaseJoin` keeps as it is: lowercase `http://` or
+                // `https://`, an ASCII netloc, and no control character or bracket.
+                let b = link.as_bytes();
+                let after_scheme = if b.starts_with(b"https://") {
+                    Some(8)
+                } else if b.starts_with(b"http://") {
+                    Some(7)
+                } else {
+                    None
+                };
+                match after_scheme.and_then(|a| split_host_and_path(b, a)) {
+                    Some((host, path)) => {
+                        !host.eq_ignore_ascii_case(self.source_host.as_bytes())
+                            || has_job_hint_bytes(path)
+                    }
+                    None => looks_like_job_link_fast(link, &self.source_host),
+                }
             }
             (_, Joined::Parts(Prefix::SelfLink, _)) => self.self_link,
             (_, Joined::Owned(link)) => looks_like_job_link_fast(link, &self.source_host),

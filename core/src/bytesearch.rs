@@ -134,6 +134,35 @@ pub(crate) mod swar {
         u64::from_le_bytes(buf)
     }
 
+    /// The last `bytes.len() % 8` bytes of `bytes` as a zero-padded word (0 when there are none),
+    /// read with overlapping loads instead of byte by byte.
+    #[inline(always)]
+    pub(crate) fn tail_word(bytes: &[u8]) -> u64 {
+        let len = bytes.len();
+        let rem = len % 8;
+        if rem == 0 {
+            return 0;
+        }
+        if let Some(last) = len.checked_sub(8).and_then(|s| bytes.get(s..)) {
+            // The tail is the top `rem` lanes of the last 8 bytes.
+            return word(last).checked_shr(8 * (8 - rem as u32)).unwrap_or(0);
+        }
+        let u32_at = |s: usize| {
+            bytes
+                .get(s..s + 4)
+                .and_then(|b| <[u8; 4]>::try_from(b).ok())
+                .map(u32::from_le_bytes)
+        };
+        match (u32_at(0), len.checked_sub(4).and_then(u32_at)) {
+            // 4 to 7 bytes: the first 4, then bytes 4.. from the last 4.
+            (Some(lo), Some(hi)) => {
+                let high = u64::from(hi.checked_shr(8 * (8 - len as u32)).unwrap_or(0));
+                u64::from(lo) | (high << 32)
+            }
+            _ => partial_word(bytes),
+        }
+    }
+
     #[inline(always)]
     pub(crate) fn lane(mask: u64) -> usize {
         (mask.trailing_zeros() / 8) as usize
@@ -341,6 +370,12 @@ mod tests {
             swar::partial_word(b"ab"),
             u64::from_le_bytes(*b"ab\0\0\0\0\0\0")
         );
+        let text: Vec<u8> = (1..=40u8).collect();
+        for len in 0..=text.len() {
+            let bytes = &text[..len];
+            let tail = &bytes[len - len % 8..];
+            assert_eq!(swar::tail_word(bytes), swar::partial_word(tail), "{len}");
+        }
     }
 
     #[test]

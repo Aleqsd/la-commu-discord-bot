@@ -266,12 +266,12 @@ impl<'a, E: Enc> Scanner<'a, E> {
             job_rule: links::JoinedJobRule::new(&join, &links::site_host(input.source_url)),
             join,
             href_cache: HrefCache {
-                slots: U64Map::new(10),
+                slots: U64Map::with_capacity(lim.max_hrefs),
                 entries: Vec::new(),
                 owned: Vec::new(),
             },
             hrefs_resolved: 0,
-            links: StrSet::new(),
+            links: StrSet::with_capacity(lim.max_links.saturating_mul(2)),
             labels: Vec::new(),
             extra_preferred: 0,
             link_bytes: 0,
@@ -287,7 +287,7 @@ impl<'a, E: Enc> Scanner<'a, E> {
     fn into_result(mut self) -> Extracted {
         self.run();
         let mut out = Extracted {
-            links: std::mem::replace(&mut self.links, StrSet::new()).into_strings(),
+            links: std::mem::replace(&mut self.links, StrSet::with_capacity(0)).into_strings(),
             labels: std::mem::take(&mut self.labels)
                 .into_iter()
                 .map(|l| l.map(|(_, s)| s))
@@ -380,7 +380,7 @@ impl<'a, E: Enc> Scanner<'a, E> {
 
     /// Keeps the value of an attribute that matters (names compared as `attrname.lower()`: no
     /// non-ASCII character lowercases into these names).
-    #[inline]
+    #[inline(always)]
     pub(crate) fn record_attr(
         &mut self,
         interest: Interest,
@@ -575,7 +575,7 @@ impl<'a, E: Enc> Scanner<'a, E> {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn pop_one(&mut self) -> Option<u32> {
         let top = self.stack.pop()?;
         let idx = self.stack.len();

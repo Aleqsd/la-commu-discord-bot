@@ -1,6 +1,8 @@
 //! Small hash structures for the scanner's hot paths. `FxHashMap` hashes 4 bytes at a time and
 //! probes 4-byte groups on wasm32; these hash 8-byte words and probe a flat array.
 
+use crate::bytesearch::swar;
+
 /// A hash of `bytes` over little-endian 64-bit words (not stable across versions; in-memory use).
 #[inline]
 pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
@@ -8,16 +10,10 @@ pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
     let mut h = (bytes.len() as u64).wrapping_mul(K);
     let mut chunks = bytes.chunks_exact(8);
     for chunk in chunks.by_ref() {
-        let w = u64::from_le_bytes(<[u8; 8]>::try_from(chunk).unwrap_or([0; 8]));
-        h = (h.rotate_left(5) ^ w).wrapping_mul(K);
+        h = (h.rotate_left(5) ^ swar::word(chunk)).wrapping_mul(K);
     }
-    let rem = chunks.remainder();
-    if !rem.is_empty() {
-        let mut buf = [0u8; 8];
-        for (d, s) in buf.iter_mut().zip(rem) {
-            *d = *s;
-        }
-        h = (h.rotate_left(5) ^ u64::from_le_bytes(buf)).wrapping_mul(K);
+    if !chunks.remainder().is_empty() {
+        h = (h.rotate_left(5) ^ swar::tail_word(bytes)).wrapping_mul(K);
     }
     h ^ (h >> 29)
 }
@@ -26,7 +22,7 @@ pub(crate) fn hash_bytes(bytes: &[u8]) -> u64 {
 /// is its own text), else `None`. One pass over 8-byte words.
 #[inline]
 pub(crate) fn hash_plain_ascii(bytes: &[u8]) -> Option<u64> {
-    use crate::bytesearch::swar::{partial_word, word, zero_mask, HI, LO};
+    use swar::{tail_word, word, zero_mask, HI, LO};
     const K: u64 = 0x517c_c1b7_2722_0a95;
     const AMP: u64 = LO.wrapping_mul(b'&' as u64);
     let mut h = (bytes.len() as u64).wrapping_mul(K);
@@ -37,10 +33,9 @@ pub(crate) fn hash_plain_ascii(bytes: &[u8]) -> Option<u64> {
         bad |= (w & HI) | zero_mask(w ^ AMP);
         h = (h.rotate_left(5) ^ w).wrapping_mul(K);
     }
-    let rem = chunks.remainder();
-    if !rem.is_empty() {
+    if !chunks.remainder().is_empty() {
         // Padding bytes are 0, which is neither `&` nor above 0x7F.
-        let w = partial_word(rem);
+        let w = tail_word(bytes);
         bad |= (w & HI) | zero_mask(w ^ AMP);
         h = (h.rotate_left(5) ^ w).wrapping_mul(K);
     }
@@ -105,6 +100,12 @@ pub(crate) struct U64Map {
 }
 
 impl U64Map {
+    /// A map that holds `n` keys without growing (at most 4,096 slots up front).
+    pub(crate) fn with_capacity(n: usize) -> Self {
+        let slots = n.saturating_mul(2).clamp(16, 4096).next_power_of_two();
+        U64Map::new(slots.trailing_zeros())
+    }
+
     pub(crate) fn new(bits: u32) -> Self {
         let cap = 1usize << bits;
         U64Map {
@@ -182,9 +183,10 @@ pub(crate) struct StrSet {
 }
 
 impl StrSet {
-    pub(crate) fn new() -> Self {
+    /// A set sized for about `n` strings without growing.
+    pub(crate) fn with_capacity(n: usize) -> Self {
         StrSet {
-            slots: U64Map::new(10),
+            slots: U64Map::with_capacity(n),
             items: Vec::new(),
         }
     }
@@ -247,7 +249,7 @@ mod tests {
         }
         assert_eq!(m.get(3), None);
         assert_eq!(m.insert(0, 9), Some(0));
-        let mut s = StrSet::new();
+        let mut s = StrSet::with_capacity(16);
         let words: Vec<String> = (0..3000).map(|i| format!("https://x.com/{i}")).collect();
         for w in &words {
             let h = hash_bytes(w.as_bytes());

@@ -180,3 +180,57 @@ fn dry_run_body(config: &Config, method: HttpMethod, path: &str) -> String {
         _ => json!({ "id": synthetic_id() }).to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use la_commu_core::config::test_raw_config;
+    use serde_json::Value;
+
+    use super::*;
+
+    fn dry_config(extra: &[(&str, &str)]) -> Config {
+        let mut raw = test_raw_config()
+            .with("DEV_MODE", "1")
+            .with("DISCORD_DRY_RUN", "1");
+        for (name, value) in extra {
+            raw.set(name, value);
+        }
+        Config::parse(&raw).map(|(c, _)| c).unwrap()
+    }
+
+    fn body(config: &Config, method: HttpMethod, path: &str) -> Value {
+        serde_json::from_str(&dry_run_body(config, method, path)).unwrap()
+    }
+
+    #[test]
+    fn dry_run_lists_every_configured_channel_in_the_asking_guild() {
+        let config = dry_config(&[]);
+        assert!(config.discord_dry_run);
+        let list = body(&config, HttpMethod::Get, "/guilds/42/channels");
+        let ids: Vec<&str> = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["1", "3", "2", "4"]);
+        assert!(list
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["guild_id"] == "42"));
+    }
+
+    #[test]
+    fn dry_run_channels_belong_to_the_dev_or_allowlisted_guild() {
+        let channel = body(&dry_config(&[]), HttpMethod::Get, "/channels/2");
+        assert_eq!(channel["name"], "dev");
+        assert_eq!(channel["guild_id"], DRY_RUN_GUILD_ID.to_string());
+        let unknown = body(&dry_config(&[]), HttpMethod::Get, "/channels/99");
+        assert_eq!(unknown["name"], "dry-run-99");
+        let allowlisted = dry_config(&[("JOBBOT_GUILD_IDS", "900, 700")]);
+        let channel = body(&allowlisted, HttpMethod::Get, "/channels/1");
+        assert_eq!(channel["name"], "art");
+        assert_eq!(channel["guild_id"], "700");
+    }
+}

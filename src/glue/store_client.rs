@@ -100,3 +100,36 @@ impl StoreApi for StoreStub {
         Ok(StoreHttpResponse { status, body })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn urls_carry_the_route_and_an_encoded_query() {
+        let mut request = StoreHttpRequest {
+            method: HttpMethod::Get,
+            route: "page".to_string(),
+            query: vec![
+                ("rid".to_string(), "1574869350148516532".to_string()),
+                ("idx".to_string(), "0".to_string()),
+            ],
+            body: Vec::new(),
+        };
+        assert_eq!(
+            url(&request),
+            "https://store/v1/page?rid=1574869350148516532&idx=0"
+        );
+        request.route = "history_delete".to_string();
+        request.query = vec![(
+            "key".to_string(),
+            "https://a.com/x?y=1&z|stub studio|lévy~".to_string(),
+        )];
+        assert_eq!(
+            url(&request),
+            "https://store/v1/history_delete?key=https%3A%2F%2Fa.com%2Fx%3Fy%3D1%26z%7Cstub%20studio%7Cl%C3%A9vy~"
+        );
+        request.query.clear();
+        assert_eq!(url(&request), "https://store/v1/history_delete");
+    }
+}

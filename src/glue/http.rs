@@ -102,3 +102,30 @@ pub async fn handle(req: Request, env: Env, ctx: Context) -> worker::Result<Resp
         Route::NotFound | Route::Admin(_) => respond(HttpReply::not_found()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_verbs_get_405_on_known_paths_and_404_elsewhere() {
+        assert_eq!(
+            route_of(None, "/health"),
+            Route::MethodNotAllowed("GET, HEAD")
+        );
+        assert_eq!(
+            route_of(None, "/interactions"),
+            Route::MethodNotAllowed("POST")
+        );
+        assert_eq!(
+            route_of(None, "/admin/history/count"),
+            Route::MethodNotAllowed("GET")
+        );
+        assert_eq!(route_of(None, "/nope"), Route::NotFound);
+        assert_eq!(route_of(Some(HttpMethod::Head), "/healthz"), Route::Health);
+        assert_eq!(
+            route_of(Some(HttpMethod::Post), "/interactions"),
+            Route::Interactions
+        );
+    }
+}

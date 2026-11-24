@@ -1293,6 +1293,11 @@ impl<S: Sql> Store<S> {
             return Ok(none);
         };
         if let Some(lease) = &req.lease {
+            if r.live_lease_by_other(lease, now) {
+                // A continuation whose lease another finalize took over: that one owns the
+                // request and finishes it, so this dead letter neither counts nor closes.
+                return Ok(none);
+            }
             if r.lease_id.as_deref() == Some(lease.as_str()) {
                 self.exec(
                     "UPDATE requests SET lease_id = NULL, lease_until = 0 WHERE id = ?",

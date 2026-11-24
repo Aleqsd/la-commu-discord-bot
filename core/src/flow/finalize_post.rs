@@ -38,27 +38,34 @@ pub const CHANNEL_TTL_MS: i64 = 24 * 3_600_000;
 /// Longest busy wait before retrying a finalize.
 pub const MAX_BUSY_RETRY_S: u32 = 60;
 
+/// What a `finalize` message carries besides its request id.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FinalizeArgs<'a> {
+    /// The lease of a continuation (`None`: the message id is the lease).
+    pub lease: Option<&'a str>,
+    pub stalls: u8,
+    pub cursor_at_send: Option<u32>,
+}
+
 /// Handles a `finalize` message (F6 step 1, then F6, F7 or the probe finalize).
 pub async fn run<R: Runtime>(
     ctx: &Ctx<R>,
     rid: &str,
-    lease: Option<&str>,
-    stalls: u8,
+    args: FinalizeArgs<'_>,
     meta: &MessageMeta,
 ) -> Disposition {
-    let result = run_inner(ctx, rid, lease, stalls, meta).await;
+    let result = run_inner(ctx, rid, args, meta).await;
     settle(&ctx.log, "finalize", rid, result)
 }
 
 async fn run_inner<R: Runtime>(
     ctx: &Ctx<R>,
     rid: &str,
-    lease: Option<&str>,
-    stalls: u8,
+    args: FinalizeArgs<'_>,
     meta: &MessageMeta,
 ) -> Result<Disposition, FlowError> {
     let started = ctx.timer.now_ms();
-    let lease_id = lease.unwrap_or(&meta.id).to_string();
+    let lease_id = args.lease.unwrap_or(&meta.id).to_string();
     let answer = ctx
         .store()
         .plan(&PlanRequest {
@@ -70,12 +77,27 @@ async fn run_inner<R: Runtime>(
     let plan = match answer {
         PlanResponse::Closed | PlanResponse::NotReady => return Ok(Disposition::Ack),
         PlanResponse::Busy { retry_in_s } => {
-            return Ok(Disposition::Retry {
-                delay_s: retry_in_s.clamp(1, MAX_BUSY_RETRY_S),
-            })
+            // Another finalize (or the interim message) holds the lease. Look again later in a
+            // new message: retrying this one would count toward the queue's `max_retries`, so a
+            // long dispatch would dead-letter it and the DLQ would close the request under the
+            // live holder.
+            let delay_s = retry_in_s.clamp(1, MAX_BUSY_RETRY_S);
+            ctx.log.debug(&format!(
+                "⏳ Request {rid} is being finalized elsewhere; checking again in {delay_s}s"
+            ));
+            let again = Message::Finalize {
+                v: VERSION,
+                rid: rid.to_string(),
+                lease: args.lease.map(str::to_string),
+                stalls: args.stalls,
+                cursor_at_send: args.cursor_at_send,
+            };
+            send_messages(&ctx.queues, &[(again, delay_s)]).await?;
+            return Ok(Disposition::Ack);
         }
         PlanResponse::Ok(plan) => plan,
     };
+    let stalls = args.stalls;
     match plan.request.kind {
         RequestKind::Preview => super::finalize_preview::run(ctx, rid, &lease_id, &plan).await,
         RequestKind::Probe => {

@@ -1885,3 +1885,57 @@ fn a_posted_job_writes_three_rows() {
         T + 3_000 + 180_000
     );
 }
+
+#[test]
+fn dlq_leaves_a_request_to_the_finalize_that_took_it_over() {
+    // A continuation (lease L) dead-lettered after another finalize (A) took the request over:
+    // A finishes it, so the dead letter neither counts nor closes.
+    let store = new_store();
+    ready_request(&store, "310", json!([{}, {}]), T);
+    assert!(matches!(plan(&store, "310", "A", T), PlanResponse::Ok(_)));
+    let dlq = |lease: Option<&str>, now: i64| -> DlqResponse {
+        call(
+            &store,
+            "dlq",
+            &DlqRequest {
+                rid: "310".into(),
+                t: "finalize".into(),
+                lease: lease.map(str::to_string),
+            },
+            now,
+        )
+    };
+    let superseded = dlq(Some("L"), T + 1_000);
+    assert_eq!(
+        (superseded.action.as_str(), superseded.gave_up),
+        ("none", false)
+    );
+    assert_eq!(
+        int(
+            &store,
+            "SELECT dlq_finalizes FROM requests WHERE id = '310'"
+        ),
+        0
+    );
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '310'"),
+        "dispatching"
+    );
+    assert_eq!(
+        text(&store, "SELECT lease_id FROM requests WHERE id = '310'"),
+        "A"
+    );
+    // Once A's lease has expired, the same dead letter gets the design's one more try.
+    let expired = dlq(Some("L"), T + 4 * MIN);
+    assert_eq!(
+        (expired.action.as_str(), expired.gave_up),
+        ("finalize", false)
+    );
+    assert_eq!(
+        int(
+            &store,
+            "SELECT dlq_finalizes FROM requests WHERE id = '310'"
+        ),
+        1
+    );
+}

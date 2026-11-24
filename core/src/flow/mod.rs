@@ -284,8 +284,19 @@ pub async fn consume<R: Runtime>(
             Disposition::Ack
         }
         Message::Finalize {
-            rid, lease, stalls, ..
-        } => finalize_post::run(ctx, &rid, lease.as_deref(), stalls, meta).await,
+            rid,
+            lease,
+            stalls,
+            cursor_at_send,
+            ..
+        } => {
+            let args = finalize_post::FinalizeArgs {
+                lease: lease.as_deref(),
+                stalls,
+                cursor_at_send,
+            };
+            finalize_post::run(ctx, &rid, args, meta).await
+        }
         Message::Timer { rid, stage, .. } => timers::run(ctx, &rid, stage, meta).await,
     }
 }

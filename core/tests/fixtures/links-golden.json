@@ -1,0 +1,14 @@
+[
+{
+"body": "<a href='https://jobs.lever.co/s/1'>Lever one</a><a href='/about'>About</a><a href='/careers/2'>Career two</a><a href='https://www.studio.example.com/x?job=1'>q</a>",
+"final_url": "https://www.studio.example.com/careers/",
+"source_url": "https://studio.example.com/careers",
+"section": "\nLinks found on the page, each followed by its link text when it has one. For each job, set job_url to the exact link from this list whose text or address shows that it is that specific posting. Never give the same job_url to two different jobs, and never use links to other offers (similar or recommended jobs), social profiles or generic pages: omit job_url if no link clearly matches.\n- https://jobs.lever.co/s/1 | link text: Lever one\n- https://www.studio.example.com/careers/2 | link text: Career two\n- https://www.studio.example.com/about | link text: About\n- https://www.studio.example.com/x?job=1 | link text: q\n"
+},
+{
+"body": "<a href='/a'>A</a><a href='https://other.com/'>O</a>",
+"final_url": "https://www.x.com/",
+"source_url": "https://x.com/",
+"section": "\nLinks found on the page, each followed by its link text when it has one. For each job, set job_url to the exact link from this list whose text or address shows that it is that specific posting. Never give the same job_url to two different jobs, and never use links to other offers (similar or recommended jobs), social profiles or generic pages: omit job_url if no link clearly matches.\n- https://other.com/ | link text: O\n- https://www.x.com/a | link text: A\n"
+}
+]

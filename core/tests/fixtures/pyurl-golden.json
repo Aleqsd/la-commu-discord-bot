@@ -1,0 +1,7059 @@
+{
+"split": [
+{
+"url": "HTTP://user:pw@WWW.Example.COM:8080/a/b;p?x=1#frag",
+"scheme": "http",
+"netloc": "user:pw@WWW.Example.COM:8080",
+"path": "/a/b;p",
+"query": "x=1",
+"fragment": "frag",
+"hostname": "www.example.com",
+"port": 8080,
+"params": "p",
+"unparse": "http://user:pw@WWW.Example.COM:8080/a/b;p?x=1#frag",
+"defrag": "http://user:pw@WWW.Example.COM:8080/a/b;p?x=1"
+},
+{
+"url": "https://example.com",
+"scheme": "https",
+"netloc": "example.com",
+"path": "",
+"query": "",
+"fragment": "",
+"hostname": "example.com",
+"port": null,
+"params": "",
+"unparse": "https://example.com",
+"defrag": "https://example.com"
+},
+{
+"url": "https://example.com:/x",
+"scheme": "https",
+"netloc": "example.com:",
+"path": "/x",
+"query": "",
+"fragment": "",
+"hostname": "example.com",
+"port": null,
+"params": "",
+"unparse": "https://example.com:/x",
+"defrag": "https://example.com:/x"
+},
+{
+"url": "https://example.com:99999/x",
+"scheme": "https",
+"netloc": "example.com:99999",
+"path": "/x",
+"query": "",
+"fragment": "",
+"hostname": "example.com",
+"port_error": true,
+"params": "",
+"unparse": "https://example.com:99999/x",
+"defrag": "https://example.com:99999/x"
+},
+{
+"url": "https://example.com:abc/",
+"scheme": "https",
+"netloc": "example.com:abc",
+"path": "/",
+"query": "",
+"fragment": "",
+"hostname": "example.com",
+"port_error": true,
+"params": "",
+"unparse": "https://example.com:abc/",
+"defrag": "https://example.com:abc/"
+},
+{
+"url": "https://example.com:0/x",
+"scheme": "https",
+"netloc": "example.com:0",
+"path": "/x",
+"query": "",
+"fragment": "",
+"hostname": "example.com",
+"port": 0,
+"params": "",
+"unparse": "https://example.com:0/x",
+"defrag": "https://example.com:0/x"
+},
+{
+"url": "https://[::1]:8080/a",
+"scheme": "https",
+"netloc": "[::1]:8080",
+"path": "/a",
+"query": "",
+"fragment": "",
+"hostname": "::1",
+"port": 8080,
+"params": "",
+"unparse": "https://[::1]:8080/a",
+"defrag": "https://[::1]:8080/a"
+},
+{
+"url": "https://[::1/x",
+"error": true
+},
+{
+"url": "https://::1]/x",
+"error": true
+},
+{
+"url": "https://[zz]/x",
+"error": true
+},
+{
+"url": "https://[1.2.3.4]/x",
+"error": true
+},
+{
+"url": "https://[v1.x]/x",
+"scheme": "https",
+"netloc": "[v1.x]",
+"path": "/x",
+"query": "",
+"fragment": "",
+"hostname": "v1.x",
+"port": null,
+"params": "",
+"unparse": "https://[v1.x]/x",
+"defrag": "https://[v1.x]/x"
+},
+{
+"url": "https://[v.x]/x",
+"error": true
+},
+{
+"url": "https://[fe80::1%eth0]/x",
+"scheme": "https",
+"netloc": "[fe80::1%eth0]",
+"path": "/x",
+"query": "",
+"fragment": "",
+"hostname": "fe80::1%eth0",
+"port": null,
+"params": "",
+"unparse": "https://[fe80::1%eth0]/x",
+"defrag": "https://[fe80::1%eth0]/x"
+},
+{
+"url": "https://[FE80::1%ETH0]:1/x",
+"scheme": "https",
+"netloc": "[FE80::1%ETH0]:1",
+"path": "/x",
+"query": "",
+"fragment": "",
+"hostname": "fe80::1%ETH0",
+"port": 1,
+"params": "",
+"unparse": "https://[FE80::1%ETH0]:1/x",
+"defrag": "https://[FE80::1%ETH0]:1/x"
+},
+{
+"url": "https://x[::1]/",
+"error": true
+},
+{
+"url": "https://[::1]x/",
+"error": true
+},
+{
+"url": "https://[x]@example.com/",
+"error": true
+},
+{
+"url": "https://a／b.com/x",
+"error": true
+},
+{
+"url": "https://exämple.com/Ä",
+"scheme": "https",
+"netloc": "exämple.com",
+"path": "/Ä",
+"query": "",
+"fragment": "",
+"hostname": "exämple.com",
+"port": null,
+"params": "",
+"unparse": "https://exämple.com/Ä",
+"defrag": "https://exämple.com/Ä"
+},
+{
+"url": "https://℀.com/",
+"error": true
+},
+{
+"url": "mailto:x@y.com",
+"scheme": "mailto",
+"netloc": "",
+"path": "x@y.com",
+"query": "",
+"fragment": "",
+"hostname": null,
+"port": null,
+"params": "",
+"unparse": "mailto:x@y.com",
+"defrag": "mailto:x@y.com"
+},
+{
+"url": "//example.com/a",
+"scheme": "",
+"netloc": "example.com",
+"path": "/a",
+"query": "",
+"fragment": "",
+"hostname": "example.com",
+"port": null,
+"params": "",
+"unparse": "//example.com/a",
+"defrag": "//example.com/a"
+},
+{
+"url": "  \thttps://a.com/x\ny",
+"scheme": "https",
+"netloc": "a.com",
+"path": "/xy",
+"query": "",
+"fragment": "",
+"hostname": "a.com",
+"port": null,
+"params": "",
+"unparse": "https://a.com/xy",
+"defrag": "  \thttps://a.com/x\ny"
+},
+{
+"url": "\u0001https://a.com/",
+"scheme": "https",
+"netloc": "a.com",
+"path": "/",
+"query": "",
+"fragment": "",
+"hostname": "a.com",
+"port": null,
+"params": "",
+"unparse": "https://a.com/",
+"defrag": "\u0001https://a.com/"
+},
+{
+"url": "a b:c",
+"scheme": "",
+"netloc": "",
+"path": "a b:c",
+"query": "",
+"fragment": "",
+"hostname": null,
+"port": null,
+"params": "",
+"unparse": "a b:c",
+"defrag": "a b:c"
+},
+{
+"url": "2fa:x",
+"scheme": "",
+"netloc": "",
+"path": "2fa:x",
+"query": "",
+"fragment": "",
+"hostname": null,
+"port": null,
+"params": "",
+"unparse": "2fa:x",
+"defrag": "2fa:x"
+},
+{
+"url": "a/b:c",
+"scheme": "",
+"netloc": "",
+"path": "a/b:c",
+"query": "",
+"fragment": "",
+"hostname": null,
+"port": null,
+"params": "",
+"unparse": "a/b:c",
+"defrag": "a/b:c"
+},
+{
+"url": "https:x",
+"scheme": "https",
+"netloc": "",
+"path": "x",
+"query": "",
+"fragment": "",
+"hostname": null,
+"port": null,
+"params": "",
+"unparse": "https:x",
+"defrag": "https:x"
+},
+{
+"url": "https:/x",
+"scheme": "https",
+"netloc": "",
+"path": "/x",
+"query": "",
+"fragment": "",
+"hostname": null,
+"port": null,
+"params": "",
+"unparse": "https:///x",
+"defrag": "https:/x"
+},
+{
+"url": "https:///x",
+"scheme": "https",
+"netloc": "",
+"path": "/x",
+"query": "",
+"fragment": "",
+"hostname": null,
+"port": null,
+"params": "",
+"unparse": "https:///x",
+"defrag": "https:///x"
+},
+{
+"url": "javascript:alert(1)",
+"scheme": "javascript",
+"netloc": "",
+"path": "alert(1)",
+"query": "",
+"fragment": "",
+"hostname": null,
+"port": null,
+"params": "",
+"unparse": "javascript:alert(1)",
+"defrag": "javascript:alert(1)"
+},
+{
+"url": "data:text/html,<p>x</p>",
+"scheme": "data",
+"netloc": "",
+"path": "text/html,<p>x</p>",
+"query": "",
+"fragment": "",
+"hostname": null,
+"port": null,
+"params": "",
+"unparse": "data:text/html,<p>x</p>",
+"defrag": "data:text/html,<p>x</p>"
+},
+{
+"url": "https://a.com/x?#",
+"scheme": "https",
+"netloc": "a.com",
+"path": "/x",
+"query": "",
+"fragment": "",
+"hostname": "a.com",
+"port": null,
+"params": "",
+"unparse": "https://a.com/x",
+"defrag": "https://a.com/x"
+},
+{
+"url": "https://a.com/x#y?z",
+"scheme": "https",
+"netloc": "a.com",
+"path": "/x",
+"query": "",
+"fragment": "y?z",
+"hostname": "a.com",
+"port": null,
+"params": "",
+"unparse": "https://a.com/x#y?z",
+"defrag": "https://a.com/x"
+},
+{
+"url": "?q",
+"scheme": "",
+"netloc": "",
+"path": "",
+"query": "q",
+"fragment": "",
+"hostname": null,
+"port": null,
+"params": "",
+"unparse": "?q",
+"defrag": "?q"
+},
+{
+"url": "#f",
+"scheme": "",
+"netloc": "",
+"path": "",
+"query": "",
+"fragment": "f",
+"hostname": null,
+"port": null,
+"params": "",
+"unparse": "#f",
+"defrag": ""
+},
+{
+"url": "",
+"scheme": "",
+"netloc": "",
+"path": "",
+"query": "",
+"fragment": "",
+"hostname": null,
+"port": null,
+"params": "",
+"unparse": "",
+"defrag": ""
+},
+{
+"url": "HTTPS://EXAMPLE.com/X",
+"scheme": "https",
+"netloc": "EXAMPLE.com",
+"path": "/X",
+"query": "",
+"fragment": "",
+"hostname": "example.com",
+"port": null,
+"params": "",
+"unparse": "https://EXAMPLE.com/X",
+"defrag": "HTTPS://EXAMPLE.com/X"
+},
+{
+"url": "file:///etc/passwd",
+"scheme": "file",
+"netloc": "",
+"path": "/etc/passwd",
+"query": "",
+"fragment": "",
+"hostname": null,
+"port": null,
+"params": "",
+"unparse": "file:///etc/passwd",
+"defrag": "file:///etc/passwd"
+},
+{
+"url": "ftp://www.Example.com/X/",
+"scheme": "ftp",
+"netloc": "www.Example.com",
+"path": "/X/",
+"query": "",
+"fragment": "",
+"hostname": "www.example.com",
+"port": null,
+"params": "",
+"unparse": "ftp://www.Example.com/X/",
+"defrag": "ftp://www.Example.com/X/"
+},
+{
+"url": "http://a.com/b?c=%zz&d=%E9",
+"scheme": "http",
+"netloc": "a.com",
+"path": "/b",
+"query": "c=%zz&d=%E9",
+"fragment": "",
+"hostname": "a.com",
+"port": null,
+"params": "",
+"unparse": "http://a.com/b?c=%zz&d=%E9",
+"defrag": "http://a.com/b?c=%zz&d=%E9"
+},
+{
+"url": "tel:+33 1",
+"scheme": "tel",
+"netloc": "",
+"path": "+33 1",
+"query": "",
+"fragment": "",
+"hostname": null,
+"port": null,
+"params": "",
+"unparse": "tel:+33 1",
+"defrag": "tel:+33 1"
+},
+{
+"url": "https://user@[::ffff:1.2.3.4]:80/",
+"scheme": "https",
+"netloc": "user@[::ffff:1.2.3.4]:80",
+"path": "/",
+"query": "",
+"fragment": "",
+"hostname": "::ffff:1.2.3.4",
+"port": 80,
+"params": "",
+"unparse": "https://user@[::ffff:1.2.3.4]:80/",
+"defrag": "https://user@[::ffff:1.2.3.4]:80/"
+},
+{
+"url": "https://1.2.3.4.5/",
+"scheme": "https",
+"netloc": "1.2.3.4.5",
+"path": "/",
+"query": "",
+"fragment": "",
+"hostname": "1.2.3.4.5",
+"port": null,
+"params": "",
+"unparse": "https://1.2.3.4.5/",
+"defrag": "https://1.2.3.4.5/"
+},
+{
+"url": "https://İstanbul.com/",
+"scheme": "https",
+"netloc": "İstanbul.com",
+"path": "/",
+"query": "",
+"fragment": "",
+"hostname": "i̇stanbul.com",
+"port": null,
+"params": "",
+"unparse": "https://İstanbul.com/",
+"defrag": "https://İstanbul.com/"
+}
+],
+"join": [
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "#top",
+"out": "https://www.studio.example.com/careers/#top"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "#",
+"out": "https://www.studio.example.com/careers/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/",
+"out": "https://www.studio.example.com/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/a/b?x=1#f",
+"out": "https://www.studio.example.com/a/b?x=1#f"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/a/./b",
+"out": "https://www.studio.example.com/a/b"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/a/../b",
+"out": "https://www.studio.example.com/b"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/a?",
+"out": "https://www.studio.example.com/a"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/a?#f",
+"out": "https://www.studio.example.com/a#f"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "jobs/1",
+"out": "https://www.studio.example.com/careers/jobs/1"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "jobs/",
+"out": "https://www.studio.example.com/careers/jobs/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "jobs?x",
+"out": "https://www.studio.example.com/careers/jobs?x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "jobs?",
+"out": "https://www.studio.example.com/careers/jobs"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "./x",
+"out": "https://www.studio.example.com/careers/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "../x",
+"out": "https://www.studio.example.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "../../../../x",
+"out": "https://www.studio.example.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "a//b",
+"out": "https://www.studio.example.com/careers/a/b"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "?page=2",
+"out": "https://www.studio.example.com/careers/?page=2"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "?",
+"out": "https://www.studio.example.com/careers/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "?#x",
+"out": "https://www.studio.example.com/careers/#x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "//cdn.x.com/a",
+"out": "https://cdn.x.com/a"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "//cdn.x.com",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "//cdn.x.com?",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "///x",
+"out": "https://www.studio.example.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "//[::1]/a",
+"out": "https://[::1]/a"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "HTTPS://Upper.example.com/A",
+"out": "https://Upper.example.com/A"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a.com",
+"out": "https://a.com"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a.com?x=1",
+"out": "https://a.com?x=1"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a.com/p?",
+"out": "https://a.com/p"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a.com/p?#f",
+"out": "https://a.com/p#f"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "http://a.com/x#y",
+"out": "http://a.com/x#y"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "http://a.com/x",
+"out": "http://a.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "http://a.com/x?",
+"out": "http://a.com/x?"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "mailto:x@y.z",
+"out": "mailto:x@y.z"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "javascript:void(0)",
+"out": "javascript:void(0)"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "ftp://x/y",
+"out": "ftp://x/y"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "tel:+33",
+"out": "tel:+33"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "2fa:x",
+"out": "https://www.studio.example.com/careers/2fa:x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "a b:c",
+"out": "https://www.studio.example.com/careers/a b:c"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "a/b:c",
+"out": "https://www.studio.example.com/careers/a/b:c"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "c:\\x",
+"out": "c:\\x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https:x",
+"out": "https://www.studio.example.com/careers/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https:/x",
+"out": "https://www.studio.example.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://[::1]/x",
+"out": "https://[::1]/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a.com/x;p",
+"out": "https://a.com/x;p"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "x;y",
+"out": "https://www.studio.example.com/careers/x;y"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "..;y",
+"out": "https://www.studio.example.com/;y"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "wiki/A_(b)",
+"out": "https://www.studio.example.com/careers/wiki/A_(b)"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/wiki/Caf%C3%A9",
+"out": "https://www.studio.example.com/wiki/Caf%C3%A9"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/wiki/Café",
+"out": "https://www.studio.example.com/wiki/Café"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://ex.com/ü?k=v w",
+"out": "https://ex.com/ü?k=v w"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "data:text/html,x",
+"out": "data:text/html,x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a.com/x?#",
+"out": "https://a.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/a b",
+"out": "https://www.studio.example.com/a b"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "a\tb",
+"out": "https://www.studio.example.com/careers/ab"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/x\ny",
+"out": "https://www.studio.example.com/xy"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "é/x",
+"out": "https://www.studio.example.com/careers/é/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a／b.com/",
+"out": null
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "//a／b.com/",
+"out": null
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://exämple.com/",
+"out": "https://exämple.com/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "HTTP://X.COM/Y",
+"out": "HTTP://X.COM/Y"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "Http://x.com/#",
+"out": "Http://x.com/#"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https:///x",
+"out": "https://www.studio.example.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "http:///x",
+"out": "http:///x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": ".hidden",
+"out": "https://www.studio.example.com/careers/.hidden"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "...",
+"out": "https://www.studio.example.com/careers/..."
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "a/.",
+"out": "https://www.studio.example.com/careers/a/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "a/..",
+"out": "https://www.studio.example.com/careers/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/.",
+"out": "https://www.studio.example.com/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/..",
+"out": "https://www.studio.example.com/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "//",
+"out": "https://www.studio.example.com/careers/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "x?y?z#w#v",
+"out": "https://www.studio.example.com/careers/x?y?z#w#v"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/a%2Fb",
+"out": "https://www.studio.example.com/a%2Fb"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a.com:99999/",
+"out": "https://a.com:99999/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a.com:x/",
+"out": "https://a.com:x/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": " /x",
+"out": "https://www.studio.example.com/careers/ /x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/x ",
+"out": "https://www.studio.example.com/x "
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "#é",
+"out": "https://www.studio.example.com/careers/#é"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://[v1.a]/",
+"out": "https://[v1.a]/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://[bad/",
+"out": null
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "#top",
+"out": "https://en.wikipedia.org/wiki/Page#top"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "#",
+"out": "https://en.wikipedia.org/wiki/Page"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/",
+"out": "https://en.wikipedia.org/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/a/b?x=1#f",
+"out": "https://en.wikipedia.org/a/b?x=1#f"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/a/./b",
+"out": "https://en.wikipedia.org/a/b"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/a/../b",
+"out": "https://en.wikipedia.org/b"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/a?",
+"out": "https://en.wikipedia.org/a"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/a?#f",
+"out": "https://en.wikipedia.org/a#f"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "jobs/1",
+"out": "https://en.wikipedia.org/wiki/jobs/1"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "jobs/",
+"out": "https://en.wikipedia.org/wiki/jobs/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "jobs?x",
+"out": "https://en.wikipedia.org/wiki/jobs?x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "jobs?",
+"out": "https://en.wikipedia.org/wiki/jobs"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "./x",
+"out": "https://en.wikipedia.org/wiki/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "../x",
+"out": "https://en.wikipedia.org/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "../../../../x",
+"out": "https://en.wikipedia.org/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "a//b",
+"out": "https://en.wikipedia.org/wiki/a/b"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "?page=2",
+"out": "https://en.wikipedia.org/wiki/Page?page=2"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "?",
+"out": "https://en.wikipedia.org/wiki/Page"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "?#x",
+"out": "https://en.wikipedia.org/wiki/Page#x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "//cdn.x.com/a",
+"out": "https://cdn.x.com/a"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "//cdn.x.com",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "//cdn.x.com?",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "///x",
+"out": "https://en.wikipedia.org/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "//[::1]/a",
+"out": "https://[::1]/a"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "HTTPS://Upper.example.com/A",
+"out": "https://Upper.example.com/A"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a.com",
+"out": "https://a.com"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a.com?x=1",
+"out": "https://a.com?x=1"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a.com/p?",
+"out": "https://a.com/p"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a.com/p?#f",
+"out": "https://a.com/p#f"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "http://a.com/x#y",
+"out": "http://a.com/x#y"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "http://a.com/x",
+"out": "http://a.com/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "http://a.com/x?",
+"out": "http://a.com/x?"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "mailto:x@y.z",
+"out": "mailto:x@y.z"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "javascript:void(0)",
+"out": "javascript:void(0)"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "ftp://x/y",
+"out": "ftp://x/y"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "tel:+33",
+"out": "tel:+33"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "2fa:x",
+"out": "https://en.wikipedia.org/wiki/2fa:x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "a b:c",
+"out": "https://en.wikipedia.org/wiki/a b:c"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "a/b:c",
+"out": "https://en.wikipedia.org/wiki/a/b:c"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "c:\\x",
+"out": "c:\\x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https:x",
+"out": "https://en.wikipedia.org/wiki/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https:/x",
+"out": "https://en.wikipedia.org/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://[::1]/x",
+"out": "https://[::1]/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a.com/x;p",
+"out": "https://a.com/x;p"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "x;y",
+"out": "https://en.wikipedia.org/wiki/x;y"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "..;y",
+"out": "https://en.wikipedia.org/;y"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "wiki/A_(b)",
+"out": "https://en.wikipedia.org/wiki/wiki/A_(b)"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/wiki/Caf%C3%A9",
+"out": "https://en.wikipedia.org/wiki/Caf%C3%A9"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/wiki/Café",
+"out": "https://en.wikipedia.org/wiki/Café"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://ex.com/ü?k=v w",
+"out": "https://ex.com/ü?k=v w"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "data:text/html,x",
+"out": "data:text/html,x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a.com/x?#",
+"out": "https://a.com/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/a b",
+"out": "https://en.wikipedia.org/a b"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "a\tb",
+"out": "https://en.wikipedia.org/wiki/ab"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/x\ny",
+"out": "https://en.wikipedia.org/xy"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "é/x",
+"out": "https://en.wikipedia.org/wiki/é/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a／b.com/",
+"out": null
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "//a／b.com/",
+"out": null
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://exämple.com/",
+"out": "https://exämple.com/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "HTTP://X.COM/Y",
+"out": "HTTP://X.COM/Y"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "Http://x.com/#",
+"out": "Http://x.com/#"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https:///x",
+"out": "https://en.wikipedia.org/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "http:///x",
+"out": "http:///x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": ".hidden",
+"out": "https://en.wikipedia.org/wiki/.hidden"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "...",
+"out": "https://en.wikipedia.org/wiki/..."
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "a/.",
+"out": "https://en.wikipedia.org/wiki/a/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "a/..",
+"out": "https://en.wikipedia.org/wiki/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/.",
+"out": "https://en.wikipedia.org/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/..",
+"out": "https://en.wikipedia.org/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "//",
+"out": "https://en.wikipedia.org/wiki/Page"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "x?y?z#w#v",
+"out": "https://en.wikipedia.org/wiki/x?y?z#w#v"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/a%2Fb",
+"out": "https://en.wikipedia.org/a%2Fb"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a.com:99999/",
+"out": "https://a.com:99999/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a.com:x/",
+"out": "https://a.com:x/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": " /x",
+"out": "https://en.wikipedia.org/wiki/ /x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/x ",
+"out": "https://en.wikipedia.org/x "
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "#é",
+"out": "https://en.wikipedia.org/wiki/Page#é"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://[v1.a]/",
+"out": "https://[v1.a]/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://[bad/",
+"out": null
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "#top",
+"out": "https://studio.example.com/a//b/c;p?q=1#top"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "#",
+"out": "https://studio.example.com/a//b/c;p?q=1"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/",
+"out": "https://studio.example.com/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/a/b?x=1#f",
+"out": "https://studio.example.com/a/b?x=1#f"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/a/./b",
+"out": "https://studio.example.com/a/b"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/a/../b",
+"out": "https://studio.example.com/b"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/a?",
+"out": "https://studio.example.com/a"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/a?#f",
+"out": "https://studio.example.com/a#f"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "jobs/1",
+"out": "https://studio.example.com/a/b/jobs/1"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "jobs/",
+"out": "https://studio.example.com/a/b/jobs/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "jobs?x",
+"out": "https://studio.example.com/a/b/jobs?x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "jobs?",
+"out": "https://studio.example.com/a/b/jobs"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "./x",
+"out": "https://studio.example.com/a/b/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "../x",
+"out": "https://studio.example.com/a/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "../../../../x",
+"out": "https://studio.example.com/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "a//b",
+"out": "https://studio.example.com/a/b/a/b"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "?page=2",
+"out": "https://studio.example.com/a//b/c;p?page=2"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "?",
+"out": "https://studio.example.com/a//b/c;p?q=1"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "?#x",
+"out": "https://studio.example.com/a//b/c;p?q=1#x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "//cdn.x.com/a",
+"out": "https://cdn.x.com/a"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "//cdn.x.com",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "//cdn.x.com?",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "///x",
+"out": "https://studio.example.com/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "//[::1]/a",
+"out": "https://[::1]/a"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "HTTPS://Upper.example.com/A",
+"out": "https://Upper.example.com/A"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a.com",
+"out": "https://a.com"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a.com?x=1",
+"out": "https://a.com?x=1"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a.com/p?",
+"out": "https://a.com/p"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a.com/p?#f",
+"out": "https://a.com/p#f"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "http://a.com/x#y",
+"out": "http://a.com/x#y"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "http://a.com/x",
+"out": "http://a.com/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "http://a.com/x?",
+"out": "http://a.com/x?"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "mailto:x@y.z",
+"out": "mailto:x@y.z"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "javascript:void(0)",
+"out": "javascript:void(0)"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "ftp://x/y",
+"out": "ftp://x/y"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "tel:+33",
+"out": "tel:+33"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "2fa:x",
+"out": "https://studio.example.com/a/b/2fa:x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "a b:c",
+"out": "https://studio.example.com/a/b/a b:c"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "a/b:c",
+"out": "https://studio.example.com/a/b/a/b:c"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "c:\\x",
+"out": "c:\\x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https:x",
+"out": "https://studio.example.com/a/b/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https:/x",
+"out": "https://studio.example.com/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://[::1]/x",
+"out": "https://[::1]/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a.com/x;p",
+"out": "https://a.com/x;p"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "x;y",
+"out": "https://studio.example.com/a/b/x;y"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "..;y",
+"out": "https://studio.example.com/a/;y"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "wiki/A_(b)",
+"out": "https://studio.example.com/a/b/wiki/A_(b)"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/wiki/Caf%C3%A9",
+"out": "https://studio.example.com/wiki/Caf%C3%A9"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/wiki/Café",
+"out": "https://studio.example.com/wiki/Café"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://ex.com/ü?k=v w",
+"out": "https://ex.com/ü?k=v w"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "data:text/html,x",
+"out": "data:text/html,x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a.com/x?#",
+"out": "https://a.com/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/a b",
+"out": "https://studio.example.com/a b"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "a\tb",
+"out": "https://studio.example.com/a/b/ab"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/x\ny",
+"out": "https://studio.example.com/xy"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "é/x",
+"out": "https://studio.example.com/a/b/é/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a／b.com/",
+"out": null
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "//a／b.com/",
+"out": null
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://exämple.com/",
+"out": "https://exämple.com/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "HTTP://X.COM/Y",
+"out": "HTTP://X.COM/Y"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "Http://x.com/#",
+"out": "Http://x.com/#"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https:///x",
+"out": "https://studio.example.com/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "http:///x",
+"out": "http:///x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": ".hidden",
+"out": "https://studio.example.com/a/b/.hidden"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "...",
+"out": "https://studio.example.com/a/b/..."
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "a/.",
+"out": "https://studio.example.com/a/b/a/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "a/..",
+"out": "https://studio.example.com/a/b/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/.",
+"out": "https://studio.example.com/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/..",
+"out": "https://studio.example.com/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "//",
+"out": "https://studio.example.com/a//b/c;p?q=1"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "x?y?z#w#v",
+"out": "https://studio.example.com/a/b/x?y?z#w#v"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/a%2Fb",
+"out": "https://studio.example.com/a%2Fb"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a.com:99999/",
+"out": "https://a.com:99999/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a.com:x/",
+"out": "https://a.com:x/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": " /x",
+"out": "https://studio.example.com/a/b/ /x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/x ",
+"out": "https://studio.example.com/x "
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "#é",
+"out": "https://studio.example.com/a//b/c;p?q=1#é"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://[v1.a]/",
+"out": "https://[v1.a]/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://[bad/",
+"out": null
+},
+{
+"base": "http://x.com",
+"href": "#top",
+"out": "http://x.com#top"
+},
+{
+"base": "http://x.com",
+"href": "#",
+"out": "http://x.com"
+},
+{
+"base": "http://x.com",
+"href": "/",
+"out": "http://x.com/"
+},
+{
+"base": "http://x.com",
+"href": "/a/b?x=1#f",
+"out": "http://x.com/a/b?x=1#f"
+},
+{
+"base": "http://x.com",
+"href": "/a/./b",
+"out": "http://x.com/a/b"
+},
+{
+"base": "http://x.com",
+"href": "/a/../b",
+"out": "http://x.com/b"
+},
+{
+"base": "http://x.com",
+"href": "/a?",
+"out": "http://x.com/a"
+},
+{
+"base": "http://x.com",
+"href": "/a?#f",
+"out": "http://x.com/a#f"
+},
+{
+"base": "http://x.com",
+"href": "jobs/1",
+"out": "http://x.com/jobs/1"
+},
+{
+"base": "http://x.com",
+"href": "jobs/",
+"out": "http://x.com/jobs/"
+},
+{
+"base": "http://x.com",
+"href": "jobs?x",
+"out": "http://x.com/jobs?x"
+},
+{
+"base": "http://x.com",
+"href": "jobs?",
+"out": "http://x.com/jobs"
+},
+{
+"base": "http://x.com",
+"href": "./x",
+"out": "http://x.com/x"
+},
+{
+"base": "http://x.com",
+"href": "../x",
+"out": "http://x.com/x"
+},
+{
+"base": "http://x.com",
+"href": "../../../../x",
+"out": "http://x.com/x"
+},
+{
+"base": "http://x.com",
+"href": "a//b",
+"out": "http://x.com/a/b"
+},
+{
+"base": "http://x.com",
+"href": "?page=2",
+"out": "http://x.com?page=2"
+},
+{
+"base": "http://x.com",
+"href": "?",
+"out": "http://x.com"
+},
+{
+"base": "http://x.com",
+"href": "?#x",
+"out": "http://x.com#x"
+},
+{
+"base": "http://x.com",
+"href": "//cdn.x.com/a",
+"out": "http://cdn.x.com/a"
+},
+{
+"base": "http://x.com",
+"href": "//cdn.x.com",
+"out": "http://cdn.x.com"
+},
+{
+"base": "http://x.com",
+"href": "//cdn.x.com?",
+"out": "http://cdn.x.com"
+},
+{
+"base": "http://x.com",
+"href": "///x",
+"out": "http://x.com/x"
+},
+{
+"base": "http://x.com",
+"href": "//[::1]/a",
+"out": "http://[::1]/a"
+},
+{
+"base": "http://x.com",
+"href": "HTTPS://Upper.example.com/A",
+"out": "HTTPS://Upper.example.com/A"
+},
+{
+"base": "http://x.com",
+"href": "https://a.com",
+"out": "https://a.com"
+},
+{
+"base": "http://x.com",
+"href": "https://a.com?x=1",
+"out": "https://a.com?x=1"
+},
+{
+"base": "http://x.com",
+"href": "https://a.com/p?",
+"out": "https://a.com/p?"
+},
+{
+"base": "http://x.com",
+"href": "https://a.com/p?#f",
+"out": "https://a.com/p?#f"
+},
+{
+"base": "http://x.com",
+"href": "http://a.com/x#y",
+"out": "http://a.com/x#y"
+},
+{
+"base": "http://x.com",
+"href": "http://a.com/x",
+"out": "http://a.com/x"
+},
+{
+"base": "http://x.com",
+"href": "http://a.com/x?",
+"out": "http://a.com/x"
+},
+{
+"base": "http://x.com",
+"href": "mailto:x@y.z",
+"out": "mailto:x@y.z"
+},
+{
+"base": "http://x.com",
+"href": "javascript:void(0)",
+"out": "javascript:void(0)"
+},
+{
+"base": "http://x.com",
+"href": "ftp://x/y",
+"out": "ftp://x/y"
+},
+{
+"base": "http://x.com",
+"href": "tel:+33",
+"out": "tel:+33"
+},
+{
+"base": "http://x.com",
+"href": "2fa:x",
+"out": "http://x.com/2fa:x"
+},
+{
+"base": "http://x.com",
+"href": "a b:c",
+"out": "http://x.com/a b:c"
+},
+{
+"base": "http://x.com",
+"href": "a/b:c",
+"out": "http://x.com/a/b:c"
+},
+{
+"base": "http://x.com",
+"href": "c:\\x",
+"out": "c:\\x"
+},
+{
+"base": "http://x.com",
+"href": "https:x",
+"out": "https:x"
+},
+{
+"base": "http://x.com",
+"href": "https:/x",
+"out": "https:/x"
+},
+{
+"base": "http://x.com",
+"href": "https://[::1]/x",
+"out": "https://[::1]/x"
+},
+{
+"base": "http://x.com",
+"href": "https://a.com/x;p",
+"out": "https://a.com/x;p"
+},
+{
+"base": "http://x.com",
+"href": "x;y",
+"out": "http://x.com/x;y"
+},
+{
+"base": "http://x.com",
+"href": "..;y",
+"out": "http://x.com/;y"
+},
+{
+"base": "http://x.com",
+"href": "wiki/A_(b)",
+"out": "http://x.com/wiki/A_(b)"
+},
+{
+"base": "http://x.com",
+"href": "/wiki/Caf%C3%A9",
+"out": "http://x.com/wiki/Caf%C3%A9"
+},
+{
+"base": "http://x.com",
+"href": "/wiki/Café",
+"out": "http://x.com/wiki/Café"
+},
+{
+"base": "http://x.com",
+"href": "https://ex.com/ü?k=v w",
+"out": "https://ex.com/ü?k=v w"
+},
+{
+"base": "http://x.com",
+"href": "data:text/html,x",
+"out": "data:text/html,x"
+},
+{
+"base": "http://x.com",
+"href": "https://a.com/x?#",
+"out": "https://a.com/x?#"
+},
+{
+"base": "http://x.com",
+"href": "/a b",
+"out": "http://x.com/a b"
+},
+{
+"base": "http://x.com",
+"href": "a\tb",
+"out": "http://x.com/ab"
+},
+{
+"base": "http://x.com",
+"href": "/x\ny",
+"out": "http://x.com/xy"
+},
+{
+"base": "http://x.com",
+"href": "é/x",
+"out": "http://x.com/é/x"
+},
+{
+"base": "http://x.com",
+"href": "https://a／b.com/",
+"out": null
+},
+{
+"base": "http://x.com",
+"href": "//a／b.com/",
+"out": null
+},
+{
+"base": "http://x.com",
+"href": "https://exämple.com/",
+"out": "https://exämple.com/"
+},
+{
+"base": "http://x.com",
+"href": "HTTP://X.COM/Y",
+"out": "http://X.COM/Y"
+},
+{
+"base": "http://x.com",
+"href": "Http://x.com/#",
+"out": "http://x.com/"
+},
+{
+"base": "http://x.com",
+"href": "https:///x",
+"out": "https:///x"
+},
+{
+"base": "http://x.com",
+"href": "http:///x",
+"out": "http://x.com/x"
+},
+{
+"base": "http://x.com",
+"href": ".hidden",
+"out": "http://x.com/.hidden"
+},
+{
+"base": "http://x.com",
+"href": "...",
+"out": "http://x.com/..."
+},
+{
+"base": "http://x.com",
+"href": "a/.",
+"out": "http://x.com/a/"
+},
+{
+"base": "http://x.com",
+"href": "a/..",
+"out": "http://x.com/"
+},
+{
+"base": "http://x.com",
+"href": "/.",
+"out": "http://x.com/"
+},
+{
+"base": "http://x.com",
+"href": "/..",
+"out": "http://x.com/"
+},
+{
+"base": "http://x.com",
+"href": "//",
+"out": "http://x.com"
+},
+{
+"base": "http://x.com",
+"href": "x?y?z#w#v",
+"out": "http://x.com/x?y?z#w#v"
+},
+{
+"base": "http://x.com",
+"href": "/a%2Fb",
+"out": "http://x.com/a%2Fb"
+},
+{
+"base": "http://x.com",
+"href": "https://a.com:99999/",
+"out": "https://a.com:99999/"
+},
+{
+"base": "http://x.com",
+"href": "https://a.com:x/",
+"out": "https://a.com:x/"
+},
+{
+"base": "http://x.com",
+"href": " /x",
+"out": "http://x.com/ /x"
+},
+{
+"base": "http://x.com",
+"href": "/x ",
+"out": "http://x.com/x "
+},
+{
+"base": "http://x.com",
+"href": "#é",
+"out": "http://x.com#é"
+},
+{
+"base": "http://x.com",
+"href": "https://[v1.a]/",
+"out": "https://[v1.a]/"
+},
+{
+"base": "http://x.com",
+"href": "https://[bad/",
+"out": null
+},
+{
+"base": "https://x.com/dir/",
+"href": "#top",
+"out": "https://x.com/dir/#top"
+},
+{
+"base": "https://x.com/dir/",
+"href": "#",
+"out": "https://x.com/dir/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/",
+"out": "https://x.com/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/a/b?x=1#f",
+"out": "https://x.com/a/b?x=1#f"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/a/./b",
+"out": "https://x.com/a/b"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/a/../b",
+"out": "https://x.com/b"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/a?",
+"out": "https://x.com/a"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/a?#f",
+"out": "https://x.com/a#f"
+},
+{
+"base": "https://x.com/dir/",
+"href": "jobs/1",
+"out": "https://x.com/dir/jobs/1"
+},
+{
+"base": "https://x.com/dir/",
+"href": "jobs/",
+"out": "https://x.com/dir/jobs/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "jobs?x",
+"out": "https://x.com/dir/jobs?x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "jobs?",
+"out": "https://x.com/dir/jobs"
+},
+{
+"base": "https://x.com/dir/",
+"href": "./x",
+"out": "https://x.com/dir/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "../x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "../../../../x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "a//b",
+"out": "https://x.com/dir/a/b"
+},
+{
+"base": "https://x.com/dir/",
+"href": "?page=2",
+"out": "https://x.com/dir/?page=2"
+},
+{
+"base": "https://x.com/dir/",
+"href": "?",
+"out": "https://x.com/dir/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "?#x",
+"out": "https://x.com/dir/#x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "//cdn.x.com/a",
+"out": "https://cdn.x.com/a"
+},
+{
+"base": "https://x.com/dir/",
+"href": "//cdn.x.com",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://x.com/dir/",
+"href": "//cdn.x.com?",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://x.com/dir/",
+"href": "///x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "//[::1]/a",
+"out": "https://[::1]/a"
+},
+{
+"base": "https://x.com/dir/",
+"href": "HTTPS://Upper.example.com/A",
+"out": "https://Upper.example.com/A"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a.com",
+"out": "https://a.com"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a.com?x=1",
+"out": "https://a.com?x=1"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a.com/p?",
+"out": "https://a.com/p"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a.com/p?#f",
+"out": "https://a.com/p#f"
+},
+{
+"base": "https://x.com/dir/",
+"href": "http://a.com/x#y",
+"out": "http://a.com/x#y"
+},
+{
+"base": "https://x.com/dir/",
+"href": "http://a.com/x",
+"out": "http://a.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "http://a.com/x?",
+"out": "http://a.com/x?"
+},
+{
+"base": "https://x.com/dir/",
+"href": "mailto:x@y.z",
+"out": "mailto:x@y.z"
+},
+{
+"base": "https://x.com/dir/",
+"href": "javascript:void(0)",
+"out": "javascript:void(0)"
+},
+{
+"base": "https://x.com/dir/",
+"href": "ftp://x/y",
+"out": "ftp://x/y"
+},
+{
+"base": "https://x.com/dir/",
+"href": "tel:+33",
+"out": "tel:+33"
+},
+{
+"base": "https://x.com/dir/",
+"href": "2fa:x",
+"out": "https://x.com/dir/2fa:x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "a b:c",
+"out": "https://x.com/dir/a b:c"
+},
+{
+"base": "https://x.com/dir/",
+"href": "a/b:c",
+"out": "https://x.com/dir/a/b:c"
+},
+{
+"base": "https://x.com/dir/",
+"href": "c:\\x",
+"out": "c:\\x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https:x",
+"out": "https://x.com/dir/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https:/x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://[::1]/x",
+"out": "https://[::1]/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a.com/x;p",
+"out": "https://a.com/x;p"
+},
+{
+"base": "https://x.com/dir/",
+"href": "x;y",
+"out": "https://x.com/dir/x;y"
+},
+{
+"base": "https://x.com/dir/",
+"href": "..;y",
+"out": "https://x.com/;y"
+},
+{
+"base": "https://x.com/dir/",
+"href": "wiki/A_(b)",
+"out": "https://x.com/dir/wiki/A_(b)"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/wiki/Caf%C3%A9",
+"out": "https://x.com/wiki/Caf%C3%A9"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/wiki/Café",
+"out": "https://x.com/wiki/Café"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://ex.com/ü?k=v w",
+"out": "https://ex.com/ü?k=v w"
+},
+{
+"base": "https://x.com/dir/",
+"href": "data:text/html,x",
+"out": "data:text/html,x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a.com/x?#",
+"out": "https://a.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/a b",
+"out": "https://x.com/a b"
+},
+{
+"base": "https://x.com/dir/",
+"href": "a\tb",
+"out": "https://x.com/dir/ab"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/x\ny",
+"out": "https://x.com/xy"
+},
+{
+"base": "https://x.com/dir/",
+"href": "é/x",
+"out": "https://x.com/dir/é/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a／b.com/",
+"out": null
+},
+{
+"base": "https://x.com/dir/",
+"href": "//a／b.com/",
+"out": null
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://exämple.com/",
+"out": "https://exämple.com/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "HTTP://X.COM/Y",
+"out": "HTTP://X.COM/Y"
+},
+{
+"base": "https://x.com/dir/",
+"href": "Http://x.com/#",
+"out": "Http://x.com/#"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https:///x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "http:///x",
+"out": "http:///x"
+},
+{
+"base": "https://x.com/dir/",
+"href": ".hidden",
+"out": "https://x.com/dir/.hidden"
+},
+{
+"base": "https://x.com/dir/",
+"href": "...",
+"out": "https://x.com/dir/..."
+},
+{
+"base": "https://x.com/dir/",
+"href": "a/.",
+"out": "https://x.com/dir/a/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "a/..",
+"out": "https://x.com/dir/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/.",
+"out": "https://x.com/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/..",
+"out": "https://x.com/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "//",
+"out": "https://x.com/dir/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "x?y?z#w#v",
+"out": "https://x.com/dir/x?y?z#w#v"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/a%2Fb",
+"out": "https://x.com/a%2Fb"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a.com:99999/",
+"out": "https://a.com:99999/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a.com:x/",
+"out": "https://a.com:x/"
+},
+{
+"base": "https://x.com/dir/",
+"href": " /x",
+"out": "https://x.com/dir/ /x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/x ",
+"out": "https://x.com/x "
+},
+{
+"base": "https://x.com/dir/",
+"href": "#é",
+"out": "https://x.com/dir/#é"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://[v1.a]/",
+"out": "https://[v1.a]/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://[bad/",
+"out": null
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "#top",
+"out": "https://x.com/a/b;p?q#top"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "#",
+"out": "https://x.com/a/b;p?q"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/",
+"out": "https://x.com/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/a/b?x=1#f",
+"out": "https://x.com/a/b?x=1#f"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/a/./b",
+"out": "https://x.com/a/b"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/a/../b",
+"out": "https://x.com/b"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/a?",
+"out": "https://x.com/a"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/a?#f",
+"out": "https://x.com/a#f"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "jobs/1",
+"out": "https://x.com/a/jobs/1"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "jobs/",
+"out": "https://x.com/a/jobs/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "jobs?x",
+"out": "https://x.com/a/jobs?x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "jobs?",
+"out": "https://x.com/a/jobs"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "./x",
+"out": "https://x.com/a/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "../x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "../../../../x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "a//b",
+"out": "https://x.com/a/a/b"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "?page=2",
+"out": "https://x.com/a/b;p?page=2"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "?",
+"out": "https://x.com/a/b;p?q"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "?#x",
+"out": "https://x.com/a/b;p?q#x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "//cdn.x.com/a",
+"out": "https://cdn.x.com/a"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "//cdn.x.com",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "//cdn.x.com?",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "///x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "//[::1]/a",
+"out": "https://[::1]/a"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "HTTPS://Upper.example.com/A",
+"out": "https://Upper.example.com/A"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a.com",
+"out": "https://a.com"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a.com?x=1",
+"out": "https://a.com?x=1"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a.com/p?",
+"out": "https://a.com/p"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a.com/p?#f",
+"out": "https://a.com/p#f"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "http://a.com/x#y",
+"out": "http://a.com/x#y"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "http://a.com/x",
+"out": "http://a.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "http://a.com/x?",
+"out": "http://a.com/x?"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "mailto:x@y.z",
+"out": "mailto:x@y.z"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "javascript:void(0)",
+"out": "javascript:void(0)"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "ftp://x/y",
+"out": "ftp://x/y"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "tel:+33",
+"out": "tel:+33"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "2fa:x",
+"out": "https://x.com/a/2fa:x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "a b:c",
+"out": "https://x.com/a/a b:c"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "a/b:c",
+"out": "https://x.com/a/a/b:c"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "c:\\x",
+"out": "c:\\x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https:x",
+"out": "https://x.com/a/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https:/x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://[::1]/x",
+"out": "https://[::1]/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a.com/x;p",
+"out": "https://a.com/x;p"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "x;y",
+"out": "https://x.com/a/x;y"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "..;y",
+"out": "https://x.com/;y"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "wiki/A_(b)",
+"out": "https://x.com/a/wiki/A_(b)"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/wiki/Caf%C3%A9",
+"out": "https://x.com/wiki/Caf%C3%A9"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/wiki/Café",
+"out": "https://x.com/wiki/Café"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://ex.com/ü?k=v w",
+"out": "https://ex.com/ü?k=v w"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "data:text/html,x",
+"out": "data:text/html,x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a.com/x?#",
+"out": "https://a.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/a b",
+"out": "https://x.com/a b"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "a\tb",
+"out": "https://x.com/a/ab"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/x\ny",
+"out": "https://x.com/xy"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "é/x",
+"out": "https://x.com/a/é/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a／b.com/",
+"out": null
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "//a／b.com/",
+"out": null
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://exämple.com/",
+"out": "https://exämple.com/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "HTTP://X.COM/Y",
+"out": "HTTP://X.COM/Y"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "Http://x.com/#",
+"out": "Http://x.com/#"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https:///x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "http:///x",
+"out": "http:///x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": ".hidden",
+"out": "https://x.com/a/.hidden"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "...",
+"out": "https://x.com/a/..."
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "a/.",
+"out": "https://x.com/a/a/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "a/..",
+"out": "https://x.com/a/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/.",
+"out": "https://x.com/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/..",
+"out": "https://x.com/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "//",
+"out": "https://x.com/a/b;p?q"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "x?y?z#w#v",
+"out": "https://x.com/a/x?y?z#w#v"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/a%2Fb",
+"out": "https://x.com/a%2Fb"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a.com:99999/",
+"out": "https://a.com:99999/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a.com:x/",
+"out": "https://a.com:x/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": " /x",
+"out": "https://x.com/a/ /x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/x ",
+"out": "https://x.com/x "
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "#é",
+"out": "https://x.com/a/b;p?q#é"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://[v1.a]/",
+"out": "https://[v1.a]/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://[bad/",
+"out": null
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "#top",
+"out": "https://www.linkedin.com/posts/x#top"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "#",
+"out": "https://www.linkedin.com/posts/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/",
+"out": "https://www.linkedin.com/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/a/b?x=1#f",
+"out": "https://www.linkedin.com/a/b?x=1#f"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/a/./b",
+"out": "https://www.linkedin.com/a/b"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/a/../b",
+"out": "https://www.linkedin.com/b"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/a?",
+"out": "https://www.linkedin.com/a"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/a?#f",
+"out": "https://www.linkedin.com/a#f"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "jobs/1",
+"out": "https://www.linkedin.com/posts/jobs/1"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "jobs/",
+"out": "https://www.linkedin.com/posts/jobs/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "jobs?x",
+"out": "https://www.linkedin.com/posts/jobs?x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "jobs?",
+"out": "https://www.linkedin.com/posts/jobs"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "./x",
+"out": "https://www.linkedin.com/posts/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "../x",
+"out": "https://www.linkedin.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "../../../../x",
+"out": "https://www.linkedin.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "a//b",
+"out": "https://www.linkedin.com/posts/a/b"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "?page=2",
+"out": "https://www.linkedin.com/posts/x?page=2"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "?",
+"out": "https://www.linkedin.com/posts/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "?#x",
+"out": "https://www.linkedin.com/posts/x#x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "//cdn.x.com/a",
+"out": "https://cdn.x.com/a"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "//cdn.x.com",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "//cdn.x.com?",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "///x",
+"out": "https://www.linkedin.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "//[::1]/a",
+"out": "https://[::1]/a"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "HTTPS://Upper.example.com/A",
+"out": "https://Upper.example.com/A"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a.com",
+"out": "https://a.com"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a.com?x=1",
+"out": "https://a.com?x=1"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a.com/p?",
+"out": "https://a.com/p"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a.com/p?#f",
+"out": "https://a.com/p#f"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "http://a.com/x#y",
+"out": "http://a.com/x#y"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "http://a.com/x",
+"out": "http://a.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "http://a.com/x?",
+"out": "http://a.com/x?"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "mailto:x@y.z",
+"out": "mailto:x@y.z"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "javascript:void(0)",
+"out": "javascript:void(0)"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "ftp://x/y",
+"out": "ftp://x/y"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "tel:+33",
+"out": "tel:+33"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "2fa:x",
+"out": "https://www.linkedin.com/posts/2fa:x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "a b:c",
+"out": "https://www.linkedin.com/posts/a b:c"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "a/b:c",
+"out": "https://www.linkedin.com/posts/a/b:c"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "c:\\x",
+"out": "c:\\x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https:x",
+"out": "https://www.linkedin.com/posts/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https:/x",
+"out": "https://www.linkedin.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://[::1]/x",
+"out": "https://[::1]/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a.com/x;p",
+"out": "https://a.com/x;p"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "x;y",
+"out": "https://www.linkedin.com/posts/x;y"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "..;y",
+"out": "https://www.linkedin.com/;y"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "wiki/A_(b)",
+"out": "https://www.linkedin.com/posts/wiki/A_(b)"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/wiki/Caf%C3%A9",
+"out": "https://www.linkedin.com/wiki/Caf%C3%A9"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/wiki/Café",
+"out": "https://www.linkedin.com/wiki/Café"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://ex.com/ü?k=v w",
+"out": "https://ex.com/ü?k=v w"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "data:text/html,x",
+"out": "data:text/html,x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a.com/x?#",
+"out": "https://a.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/a b",
+"out": "https://www.linkedin.com/a b"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "a\tb",
+"out": "https://www.linkedin.com/posts/ab"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/x\ny",
+"out": "https://www.linkedin.com/xy"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "é/x",
+"out": "https://www.linkedin.com/posts/é/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a／b.com/",
+"out": null
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "//a／b.com/",
+"out": null
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://exämple.com/",
+"out": "https://exämple.com/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "HTTP://X.COM/Y",
+"out": "HTTP://X.COM/Y"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "Http://x.com/#",
+"out": "Http://x.com/#"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https:///x",
+"out": "https://www.linkedin.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "http:///x",
+"out": "http:///x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": ".hidden",
+"out": "https://www.linkedin.com/posts/.hidden"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "...",
+"out": "https://www.linkedin.com/posts/..."
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "a/.",
+"out": "https://www.linkedin.com/posts/a/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "a/..",
+"out": "https://www.linkedin.com/posts/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/.",
+"out": "https://www.linkedin.com/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/..",
+"out": "https://www.linkedin.com/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "//",
+"out": "https://www.linkedin.com/posts/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "x?y?z#w#v",
+"out": "https://www.linkedin.com/posts/x?y?z#w#v"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/a%2Fb",
+"out": "https://www.linkedin.com/a%2Fb"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a.com:99999/",
+"out": "https://a.com:99999/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a.com:x/",
+"out": "https://a.com:x/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": " /x",
+"out": "https://www.linkedin.com/posts/ /x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/x ",
+"out": "https://www.linkedin.com/x "
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "#é",
+"out": "https://www.linkedin.com/posts/x#é"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://[v1.a]/",
+"out": "https://[v1.a]/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://[bad/",
+"out": null
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "#top",
+"out": "https://a.com/%7Euser/file.html#top"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "#",
+"out": "https://a.com/%7Euser/file.html"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/",
+"out": "https://a.com/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/a/b?x=1#f",
+"out": "https://a.com/a/b?x=1#f"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/a/./b",
+"out": "https://a.com/a/b"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/a/../b",
+"out": "https://a.com/b"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/a?",
+"out": "https://a.com/a"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/a?#f",
+"out": "https://a.com/a#f"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "jobs/1",
+"out": "https://a.com/%7Euser/jobs/1"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "jobs/",
+"out": "https://a.com/%7Euser/jobs/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "jobs?x",
+"out": "https://a.com/%7Euser/jobs?x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "jobs?",
+"out": "https://a.com/%7Euser/jobs"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "./x",
+"out": "https://a.com/%7Euser/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "../x",
+"out": "https://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "../../../../x",
+"out": "https://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "a//b",
+"out": "https://a.com/%7Euser/a/b"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "?page=2",
+"out": "https://a.com/%7Euser/file.html?page=2"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "?",
+"out": "https://a.com/%7Euser/file.html"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "?#x",
+"out": "https://a.com/%7Euser/file.html#x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "//cdn.x.com/a",
+"out": "https://cdn.x.com/a"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "//cdn.x.com",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "//cdn.x.com?",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "///x",
+"out": "https://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "//[::1]/a",
+"out": "https://[::1]/a"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "HTTPS://Upper.example.com/A",
+"out": "https://Upper.example.com/A"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a.com",
+"out": "https://a.com"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a.com?x=1",
+"out": "https://a.com?x=1"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a.com/p?",
+"out": "https://a.com/p"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a.com/p?#f",
+"out": "https://a.com/p#f"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "http://a.com/x#y",
+"out": "http://a.com/x#y"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "http://a.com/x",
+"out": "http://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "http://a.com/x?",
+"out": "http://a.com/x?"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "mailto:x@y.z",
+"out": "mailto:x@y.z"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "javascript:void(0)",
+"out": "javascript:void(0)"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "ftp://x/y",
+"out": "ftp://x/y"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "tel:+33",
+"out": "tel:+33"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "2fa:x",
+"out": "https://a.com/%7Euser/2fa:x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "a b:c",
+"out": "https://a.com/%7Euser/a b:c"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "a/b:c",
+"out": "https://a.com/%7Euser/a/b:c"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "c:\\x",
+"out": "c:\\x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https:x",
+"out": "https://a.com/%7Euser/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https:/x",
+"out": "https://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://[::1]/x",
+"out": "https://[::1]/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a.com/x;p",
+"out": "https://a.com/x;p"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "x;y",
+"out": "https://a.com/%7Euser/x;y"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "..;y",
+"out": "https://a.com/;y"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "wiki/A_(b)",
+"out": "https://a.com/%7Euser/wiki/A_(b)"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/wiki/Caf%C3%A9",
+"out": "https://a.com/wiki/Caf%C3%A9"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/wiki/Café",
+"out": "https://a.com/wiki/Café"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://ex.com/ü?k=v w",
+"out": "https://ex.com/ü?k=v w"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "data:text/html,x",
+"out": "data:text/html,x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a.com/x?#",
+"out": "https://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/a b",
+"out": "https://a.com/a b"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "a\tb",
+"out": "https://a.com/%7Euser/ab"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/x\ny",
+"out": "https://a.com/xy"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "é/x",
+"out": "https://a.com/%7Euser/é/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a／b.com/",
+"out": null
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "//a／b.com/",
+"out": null
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://exämple.com/",
+"out": "https://exämple.com/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "HTTP://X.COM/Y",
+"out": "HTTP://X.COM/Y"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "Http://x.com/#",
+"out": "Http://x.com/#"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https:///x",
+"out": "https://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "http:///x",
+"out": "http:///x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": ".hidden",
+"out": "https://a.com/%7Euser/.hidden"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "...",
+"out": "https://a.com/%7Euser/..."
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "a/.",
+"out": "https://a.com/%7Euser/a/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "a/..",
+"out": "https://a.com/%7Euser/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/.",
+"out": "https://a.com/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/..",
+"out": "https://a.com/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "//",
+"out": "https://a.com/%7Euser/file.html"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "x?y?z#w#v",
+"out": "https://a.com/%7Euser/x?y?z#w#v"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/a%2Fb",
+"out": "https://a.com/a%2Fb"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a.com:99999/",
+"out": "https://a.com:99999/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a.com:x/",
+"out": "https://a.com:x/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": " /x",
+"out": "https://a.com/%7Euser/ /x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/x ",
+"out": "https://a.com/x "
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "#é",
+"out": "https://a.com/%7Euser/file.html#é"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://[v1.a]/",
+"out": "https://[v1.a]/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://[bad/",
+"out": null
+}
+],
+"absolute_link": [
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "#top",
+"out": "https://www.studio.example.com/careers/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "#",
+"out": "https://www.studio.example.com/careers/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/",
+"out": "https://www.studio.example.com/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/a/b?x=1#f",
+"out": "https://www.studio.example.com/a/b?x=1"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/a/./b",
+"out": "https://www.studio.example.com/a/b"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/a/../b",
+"out": "https://www.studio.example.com/b"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/a?",
+"out": "https://www.studio.example.com/a"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/a?#f",
+"out": "https://www.studio.example.com/a"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "jobs/1",
+"out": "https://www.studio.example.com/careers/jobs/1"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "jobs/",
+"out": "https://www.studio.example.com/careers/jobs/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "jobs?x",
+"out": "https://www.studio.example.com/careers/jobs?x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "jobs?",
+"out": "https://www.studio.example.com/careers/jobs"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "./x",
+"out": "https://www.studio.example.com/careers/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "../x",
+"out": "https://www.studio.example.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "../../../../x",
+"out": "https://www.studio.example.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "a//b",
+"out": "https://www.studio.example.com/careers/a/b"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "?page=2",
+"out": "https://www.studio.example.com/careers/?page=2"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "?",
+"out": "https://www.studio.example.com/careers/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "?#x",
+"out": "https://www.studio.example.com/careers/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "//cdn.x.com/a",
+"out": "https://cdn.x.com/a"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "//cdn.x.com",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "//cdn.x.com?",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "///x",
+"out": "https://www.studio.example.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "//[::1]/a",
+"out": "https://[::1]/a"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "HTTPS://Upper.example.com/A",
+"out": "https://Upper.example.com/A"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a.com",
+"out": "https://a.com"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a.com?x=1",
+"out": "https://a.com?x=1"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a.com/p?",
+"out": "https://a.com/p"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a.com/p?#f",
+"out": "https://a.com/p"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "http://a.com/x#y",
+"out": "http://a.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "http://a.com/x",
+"out": "http://a.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "http://a.com/x?",
+"out": "http://a.com/x?"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "mailto:x@y.z",
+"out": null
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "javascript:void(0)",
+"out": null
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "ftp://x/y",
+"out": null
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "tel:+33",
+"out": null
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "2fa:x",
+"out": "https://www.studio.example.com/careers/2fa:x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "a b:c",
+"out": "https://www.studio.example.com/careers/a b:c"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "a/b:c",
+"out": "https://www.studio.example.com/careers/a/b:c"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "c:\\x",
+"out": null
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https:x",
+"out": "https://www.studio.example.com/careers/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https:/x",
+"out": "https://www.studio.example.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://[::1]/x",
+"out": "https://[::1]/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a.com/x;p",
+"out": "https://a.com/x;p"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "x;y",
+"out": "https://www.studio.example.com/careers/x;y"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "..;y",
+"out": "https://www.studio.example.com/;y"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "wiki/A_(b)",
+"out": "https://www.studio.example.com/careers/wiki/A_(b)"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/wiki/Caf%C3%A9",
+"out": "https://www.studio.example.com/wiki/Caf%C3%A9"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/wiki/Café",
+"out": "https://www.studio.example.com/wiki/Café"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://ex.com/ü?k=v w",
+"out": "https://ex.com/ü?k=v w"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "data:text/html,x",
+"out": null
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a.com/x?#",
+"out": "https://a.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/a b",
+"out": "https://www.studio.example.com/a b"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "a\tb",
+"out": "https://www.studio.example.com/careers/ab"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/x\ny",
+"out": "https://www.studio.example.com/xy"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "é/x",
+"out": "https://www.studio.example.com/careers/é/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a／b.com/",
+"out": null
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "//a／b.com/",
+"out": null
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://exämple.com/",
+"out": "https://exämple.com/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "HTTP://X.COM/Y",
+"out": "HTTP://X.COM/Y"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "Http://x.com/#",
+"out": "http://x.com/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https:///x",
+"out": "https://www.studio.example.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "http:///x",
+"out": "http:///x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": ".hidden",
+"out": "https://www.studio.example.com/careers/.hidden"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "...",
+"out": "https://www.studio.example.com/careers/..."
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "a/.",
+"out": "https://www.studio.example.com/careers/a/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "a/..",
+"out": "https://www.studio.example.com/careers/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/.",
+"out": "https://www.studio.example.com/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/..",
+"out": "https://www.studio.example.com/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "//",
+"out": "https://www.studio.example.com/careers/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "x?y?z#w#v",
+"out": "https://www.studio.example.com/careers/x?y?z"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/a%2Fb",
+"out": "https://www.studio.example.com/a%2Fb"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a.com:99999/",
+"out": "https://a.com:99999/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://a.com:x/",
+"out": "https://a.com:x/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": " /x",
+"out": "https://www.studio.example.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "/x ",
+"out": "https://www.studio.example.com/x"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "#é",
+"out": "https://www.studio.example.com/careers/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://[v1.a]/",
+"out": "https://[v1.a]/"
+},
+{
+"base": "https://www.studio.example.com/careers/",
+"href": "https://[bad/",
+"out": null
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "#top",
+"out": "https://en.wikipedia.org/wiki/Page"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "#",
+"out": "https://en.wikipedia.org/wiki/Page"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/",
+"out": "https://en.wikipedia.org/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/a/b?x=1#f",
+"out": "https://en.wikipedia.org/a/b?x=1"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/a/./b",
+"out": "https://en.wikipedia.org/a/b"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/a/../b",
+"out": "https://en.wikipedia.org/b"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/a?",
+"out": "https://en.wikipedia.org/a"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/a?#f",
+"out": "https://en.wikipedia.org/a"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "jobs/1",
+"out": "https://en.wikipedia.org/wiki/jobs/1"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "jobs/",
+"out": "https://en.wikipedia.org/wiki/jobs/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "jobs?x",
+"out": "https://en.wikipedia.org/wiki/jobs?x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "jobs?",
+"out": "https://en.wikipedia.org/wiki/jobs"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "./x",
+"out": "https://en.wikipedia.org/wiki/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "../x",
+"out": "https://en.wikipedia.org/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "../../../../x",
+"out": "https://en.wikipedia.org/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "a//b",
+"out": "https://en.wikipedia.org/wiki/a/b"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "?page=2",
+"out": "https://en.wikipedia.org/wiki/Page?page=2"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "?",
+"out": "https://en.wikipedia.org/wiki/Page"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "?#x",
+"out": "https://en.wikipedia.org/wiki/Page"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "//cdn.x.com/a",
+"out": "https://cdn.x.com/a"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "//cdn.x.com",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "//cdn.x.com?",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "///x",
+"out": "https://en.wikipedia.org/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "//[::1]/a",
+"out": "https://[::1]/a"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "HTTPS://Upper.example.com/A",
+"out": "https://Upper.example.com/A"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a.com",
+"out": "https://a.com"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a.com?x=1",
+"out": "https://a.com?x=1"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a.com/p?",
+"out": "https://a.com/p"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a.com/p?#f",
+"out": "https://a.com/p"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "http://a.com/x#y",
+"out": "http://a.com/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "http://a.com/x",
+"out": "http://a.com/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "http://a.com/x?",
+"out": "http://a.com/x?"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "mailto:x@y.z",
+"out": null
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "javascript:void(0)",
+"out": null
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "ftp://x/y",
+"out": null
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "tel:+33",
+"out": null
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "2fa:x",
+"out": "https://en.wikipedia.org/wiki/2fa:x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "a b:c",
+"out": "https://en.wikipedia.org/wiki/a b:c"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "a/b:c",
+"out": "https://en.wikipedia.org/wiki/a/b:c"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "c:\\x",
+"out": null
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https:x",
+"out": "https://en.wikipedia.org/wiki/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https:/x",
+"out": "https://en.wikipedia.org/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://[::1]/x",
+"out": "https://[::1]/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a.com/x;p",
+"out": "https://a.com/x;p"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "x;y",
+"out": "https://en.wikipedia.org/wiki/x;y"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "..;y",
+"out": "https://en.wikipedia.org/;y"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "wiki/A_(b)",
+"out": "https://en.wikipedia.org/wiki/wiki/A_(b)"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/wiki/Caf%C3%A9",
+"out": "https://en.wikipedia.org/wiki/Caf%C3%A9"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/wiki/Café",
+"out": "https://en.wikipedia.org/wiki/Café"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://ex.com/ü?k=v w",
+"out": "https://ex.com/ü?k=v w"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "data:text/html,x",
+"out": null
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a.com/x?#",
+"out": "https://a.com/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/a b",
+"out": "https://en.wikipedia.org/a b"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "a\tb",
+"out": "https://en.wikipedia.org/wiki/ab"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/x\ny",
+"out": "https://en.wikipedia.org/xy"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "é/x",
+"out": "https://en.wikipedia.org/wiki/é/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a／b.com/",
+"out": null
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "//a／b.com/",
+"out": null
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://exämple.com/",
+"out": "https://exämple.com/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "HTTP://X.COM/Y",
+"out": "HTTP://X.COM/Y"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "Http://x.com/#",
+"out": "http://x.com/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https:///x",
+"out": "https://en.wikipedia.org/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "http:///x",
+"out": "http:///x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": ".hidden",
+"out": "https://en.wikipedia.org/wiki/.hidden"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "...",
+"out": "https://en.wikipedia.org/wiki/..."
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "a/.",
+"out": "https://en.wikipedia.org/wiki/a/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "a/..",
+"out": "https://en.wikipedia.org/wiki/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/.",
+"out": "https://en.wikipedia.org/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/..",
+"out": "https://en.wikipedia.org/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "//",
+"out": "https://en.wikipedia.org/wiki/Page"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "x?y?z#w#v",
+"out": "https://en.wikipedia.org/wiki/x?y?z"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/a%2Fb",
+"out": "https://en.wikipedia.org/a%2Fb"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a.com:99999/",
+"out": "https://a.com:99999/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://a.com:x/",
+"out": "https://a.com:x/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": " /x",
+"out": "https://en.wikipedia.org/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "/x ",
+"out": "https://en.wikipedia.org/x"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "#é",
+"out": "https://en.wikipedia.org/wiki/Page"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://[v1.a]/",
+"out": "https://[v1.a]/"
+},
+{
+"base": "https://en.wikipedia.org/wiki/Page",
+"href": "https://[bad/",
+"out": null
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "#top",
+"out": "https://studio.example.com/a//b/c;p?q=1"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "#",
+"out": "https://studio.example.com/a//b/c;p?q=1"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/",
+"out": "https://studio.example.com/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/a/b?x=1#f",
+"out": "https://studio.example.com/a/b?x=1"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/a/./b",
+"out": "https://studio.example.com/a/b"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/a/../b",
+"out": "https://studio.example.com/b"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/a?",
+"out": "https://studio.example.com/a"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/a?#f",
+"out": "https://studio.example.com/a"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "jobs/1",
+"out": "https://studio.example.com/a/b/jobs/1"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "jobs/",
+"out": "https://studio.example.com/a/b/jobs/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "jobs?x",
+"out": "https://studio.example.com/a/b/jobs?x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "jobs?",
+"out": "https://studio.example.com/a/b/jobs"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "./x",
+"out": "https://studio.example.com/a/b/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "../x",
+"out": "https://studio.example.com/a/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "../../../../x",
+"out": "https://studio.example.com/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "a//b",
+"out": "https://studio.example.com/a/b/a/b"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "?page=2",
+"out": "https://studio.example.com/a//b/c;p?page=2"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "?",
+"out": "https://studio.example.com/a//b/c;p?q=1"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "?#x",
+"out": "https://studio.example.com/a//b/c;p?q=1"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "//cdn.x.com/a",
+"out": "https://cdn.x.com/a"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "//cdn.x.com",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "//cdn.x.com?",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "///x",
+"out": "https://studio.example.com/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "//[::1]/a",
+"out": "https://[::1]/a"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "HTTPS://Upper.example.com/A",
+"out": "https://Upper.example.com/A"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a.com",
+"out": "https://a.com"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a.com?x=1",
+"out": "https://a.com?x=1"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a.com/p?",
+"out": "https://a.com/p"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a.com/p?#f",
+"out": "https://a.com/p"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "http://a.com/x#y",
+"out": "http://a.com/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "http://a.com/x",
+"out": "http://a.com/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "http://a.com/x?",
+"out": "http://a.com/x?"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "mailto:x@y.z",
+"out": null
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "javascript:void(0)",
+"out": null
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "ftp://x/y",
+"out": null
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "tel:+33",
+"out": null
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "2fa:x",
+"out": "https://studio.example.com/a/b/2fa:x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "a b:c",
+"out": "https://studio.example.com/a/b/a b:c"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "a/b:c",
+"out": "https://studio.example.com/a/b/a/b:c"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "c:\\x",
+"out": null
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https:x",
+"out": "https://studio.example.com/a/b/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https:/x",
+"out": "https://studio.example.com/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://[::1]/x",
+"out": "https://[::1]/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a.com/x;p",
+"out": "https://a.com/x;p"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "x;y",
+"out": "https://studio.example.com/a/b/x;y"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "..;y",
+"out": "https://studio.example.com/a/;y"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "wiki/A_(b)",
+"out": "https://studio.example.com/a/b/wiki/A_(b)"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/wiki/Caf%C3%A9",
+"out": "https://studio.example.com/wiki/Caf%C3%A9"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/wiki/Café",
+"out": "https://studio.example.com/wiki/Café"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://ex.com/ü?k=v w",
+"out": "https://ex.com/ü?k=v w"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "data:text/html,x",
+"out": null
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a.com/x?#",
+"out": "https://a.com/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/a b",
+"out": "https://studio.example.com/a b"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "a\tb",
+"out": "https://studio.example.com/a/b/ab"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/x\ny",
+"out": "https://studio.example.com/xy"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "é/x",
+"out": "https://studio.example.com/a/b/é/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a／b.com/",
+"out": null
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "//a／b.com/",
+"out": null
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://exämple.com/",
+"out": "https://exämple.com/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "HTTP://X.COM/Y",
+"out": "HTTP://X.COM/Y"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "Http://x.com/#",
+"out": "http://x.com/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https:///x",
+"out": "https://studio.example.com/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "http:///x",
+"out": "http:///x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": ".hidden",
+"out": "https://studio.example.com/a/b/.hidden"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "...",
+"out": "https://studio.example.com/a/b/..."
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "a/.",
+"out": "https://studio.example.com/a/b/a/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "a/..",
+"out": "https://studio.example.com/a/b/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/.",
+"out": "https://studio.example.com/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/..",
+"out": "https://studio.example.com/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "//",
+"out": "https://studio.example.com/a//b/c;p?q=1"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "x?y?z#w#v",
+"out": "https://studio.example.com/a/b/x?y?z"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/a%2Fb",
+"out": "https://studio.example.com/a%2Fb"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a.com:99999/",
+"out": "https://a.com:99999/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://a.com:x/",
+"out": "https://a.com:x/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": " /x",
+"out": "https://studio.example.com/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "/x ",
+"out": "https://studio.example.com/x"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "#é",
+"out": "https://studio.example.com/a//b/c;p?q=1"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://[v1.a]/",
+"out": "https://[v1.a]/"
+},
+{
+"base": "https://studio.example.com/a//b/c;p?q=1#f",
+"href": "https://[bad/",
+"out": null
+},
+{
+"base": "http://x.com",
+"href": "#top",
+"out": "http://x.com"
+},
+{
+"base": "http://x.com",
+"href": "#",
+"out": "http://x.com"
+},
+{
+"base": "http://x.com",
+"href": "/",
+"out": "http://x.com/"
+},
+{
+"base": "http://x.com",
+"href": "/a/b?x=1#f",
+"out": "http://x.com/a/b?x=1"
+},
+{
+"base": "http://x.com",
+"href": "/a/./b",
+"out": "http://x.com/a/b"
+},
+{
+"base": "http://x.com",
+"href": "/a/../b",
+"out": "http://x.com/b"
+},
+{
+"base": "http://x.com",
+"href": "/a?",
+"out": "http://x.com/a"
+},
+{
+"base": "http://x.com",
+"href": "/a?#f",
+"out": "http://x.com/a"
+},
+{
+"base": "http://x.com",
+"href": "jobs/1",
+"out": "http://x.com/jobs/1"
+},
+{
+"base": "http://x.com",
+"href": "jobs/",
+"out": "http://x.com/jobs/"
+},
+{
+"base": "http://x.com",
+"href": "jobs?x",
+"out": "http://x.com/jobs?x"
+},
+{
+"base": "http://x.com",
+"href": "jobs?",
+"out": "http://x.com/jobs"
+},
+{
+"base": "http://x.com",
+"href": "./x",
+"out": "http://x.com/x"
+},
+{
+"base": "http://x.com",
+"href": "../x",
+"out": "http://x.com/x"
+},
+{
+"base": "http://x.com",
+"href": "../../../../x",
+"out": "http://x.com/x"
+},
+{
+"base": "http://x.com",
+"href": "a//b",
+"out": "http://x.com/a/b"
+},
+{
+"base": "http://x.com",
+"href": "?page=2",
+"out": "http://x.com?page=2"
+},
+{
+"base": "http://x.com",
+"href": "?",
+"out": "http://x.com"
+},
+{
+"base": "http://x.com",
+"href": "?#x",
+"out": "http://x.com"
+},
+{
+"base": "http://x.com",
+"href": "//cdn.x.com/a",
+"out": "http://cdn.x.com/a"
+},
+{
+"base": "http://x.com",
+"href": "//cdn.x.com",
+"out": "http://cdn.x.com"
+},
+{
+"base": "http://x.com",
+"href": "//cdn.x.com?",
+"out": "http://cdn.x.com"
+},
+{
+"base": "http://x.com",
+"href": "///x",
+"out": "http://x.com/x"
+},
+{
+"base": "http://x.com",
+"href": "//[::1]/a",
+"out": "http://[::1]/a"
+},
+{
+"base": "http://x.com",
+"href": "HTTPS://Upper.example.com/A",
+"out": "HTTPS://Upper.example.com/A"
+},
+{
+"base": "http://x.com",
+"href": "https://a.com",
+"out": "https://a.com"
+},
+{
+"base": "http://x.com",
+"href": "https://a.com?x=1",
+"out": "https://a.com?x=1"
+},
+{
+"base": "http://x.com",
+"href": "https://a.com/p?",
+"out": "https://a.com/p?"
+},
+{
+"base": "http://x.com",
+"href": "https://a.com/p?#f",
+"out": "https://a.com/p"
+},
+{
+"base": "http://x.com",
+"href": "http://a.com/x#y",
+"out": "http://a.com/x"
+},
+{
+"base": "http://x.com",
+"href": "http://a.com/x",
+"out": "http://a.com/x"
+},
+{
+"base": "http://x.com",
+"href": "http://a.com/x?",
+"out": "http://a.com/x"
+},
+{
+"base": "http://x.com",
+"href": "mailto:x@y.z",
+"out": null
+},
+{
+"base": "http://x.com",
+"href": "javascript:void(0)",
+"out": null
+},
+{
+"base": "http://x.com",
+"href": "ftp://x/y",
+"out": null
+},
+{
+"base": "http://x.com",
+"href": "tel:+33",
+"out": null
+},
+{
+"base": "http://x.com",
+"href": "2fa:x",
+"out": "http://x.com/2fa:x"
+},
+{
+"base": "http://x.com",
+"href": "a b:c",
+"out": "http://x.com/a b:c"
+},
+{
+"base": "http://x.com",
+"href": "a/b:c",
+"out": "http://x.com/a/b:c"
+},
+{
+"base": "http://x.com",
+"href": "c:\\x",
+"out": null
+},
+{
+"base": "http://x.com",
+"href": "https:x",
+"out": null
+},
+{
+"base": "http://x.com",
+"href": "https:/x",
+"out": null
+},
+{
+"base": "http://x.com",
+"href": "https://[::1]/x",
+"out": "https://[::1]/x"
+},
+{
+"base": "http://x.com",
+"href": "https://a.com/x;p",
+"out": "https://a.com/x;p"
+},
+{
+"base": "http://x.com",
+"href": "x;y",
+"out": "http://x.com/x;y"
+},
+{
+"base": "http://x.com",
+"href": "..;y",
+"out": "http://x.com/;y"
+},
+{
+"base": "http://x.com",
+"href": "wiki/A_(b)",
+"out": "http://x.com/wiki/A_(b)"
+},
+{
+"base": "http://x.com",
+"href": "/wiki/Caf%C3%A9",
+"out": "http://x.com/wiki/Caf%C3%A9"
+},
+{
+"base": "http://x.com",
+"href": "/wiki/Café",
+"out": "http://x.com/wiki/Café"
+},
+{
+"base": "http://x.com",
+"href": "https://ex.com/ü?k=v w",
+"out": "https://ex.com/ü?k=v w"
+},
+{
+"base": "http://x.com",
+"href": "data:text/html,x",
+"out": null
+},
+{
+"base": "http://x.com",
+"href": "https://a.com/x?#",
+"out": "https://a.com/x"
+},
+{
+"base": "http://x.com",
+"href": "/a b",
+"out": "http://x.com/a b"
+},
+{
+"base": "http://x.com",
+"href": "a\tb",
+"out": "http://x.com/ab"
+},
+{
+"base": "http://x.com",
+"href": "/x\ny",
+"out": "http://x.com/xy"
+},
+{
+"base": "http://x.com",
+"href": "é/x",
+"out": "http://x.com/é/x"
+},
+{
+"base": "http://x.com",
+"href": "https://a／b.com/",
+"out": null
+},
+{
+"base": "http://x.com",
+"href": "//a／b.com/",
+"out": null
+},
+{
+"base": "http://x.com",
+"href": "https://exämple.com/",
+"out": "https://exämple.com/"
+},
+{
+"base": "http://x.com",
+"href": "HTTP://X.COM/Y",
+"out": "http://X.COM/Y"
+},
+{
+"base": "http://x.com",
+"href": "Http://x.com/#",
+"out": "http://x.com/"
+},
+{
+"base": "http://x.com",
+"href": "https:///x",
+"out": "https:///x"
+},
+{
+"base": "http://x.com",
+"href": "http:///x",
+"out": "http://x.com/x"
+},
+{
+"base": "http://x.com",
+"href": ".hidden",
+"out": "http://x.com/.hidden"
+},
+{
+"base": "http://x.com",
+"href": "...",
+"out": "http://x.com/..."
+},
+{
+"base": "http://x.com",
+"href": "a/.",
+"out": "http://x.com/a/"
+},
+{
+"base": "http://x.com",
+"href": "a/..",
+"out": "http://x.com/"
+},
+{
+"base": "http://x.com",
+"href": "/.",
+"out": "http://x.com/"
+},
+{
+"base": "http://x.com",
+"href": "/..",
+"out": "http://x.com/"
+},
+{
+"base": "http://x.com",
+"href": "//",
+"out": "http://x.com"
+},
+{
+"base": "http://x.com",
+"href": "x?y?z#w#v",
+"out": "http://x.com/x?y?z"
+},
+{
+"base": "http://x.com",
+"href": "/a%2Fb",
+"out": "http://x.com/a%2Fb"
+},
+{
+"base": "http://x.com",
+"href": "https://a.com:99999/",
+"out": "https://a.com:99999/"
+},
+{
+"base": "http://x.com",
+"href": "https://a.com:x/",
+"out": "https://a.com:x/"
+},
+{
+"base": "http://x.com",
+"href": " /x",
+"out": "http://x.com/x"
+},
+{
+"base": "http://x.com",
+"href": "/x ",
+"out": "http://x.com/x"
+},
+{
+"base": "http://x.com",
+"href": "#é",
+"out": "http://x.com"
+},
+{
+"base": "http://x.com",
+"href": "https://[v1.a]/",
+"out": "https://[v1.a]/"
+},
+{
+"base": "http://x.com",
+"href": "https://[bad/",
+"out": null
+},
+{
+"base": "https://x.com/dir/",
+"href": "#top",
+"out": "https://x.com/dir/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "#",
+"out": "https://x.com/dir/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/",
+"out": "https://x.com/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/a/b?x=1#f",
+"out": "https://x.com/a/b?x=1"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/a/./b",
+"out": "https://x.com/a/b"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/a/../b",
+"out": "https://x.com/b"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/a?",
+"out": "https://x.com/a"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/a?#f",
+"out": "https://x.com/a"
+},
+{
+"base": "https://x.com/dir/",
+"href": "jobs/1",
+"out": "https://x.com/dir/jobs/1"
+},
+{
+"base": "https://x.com/dir/",
+"href": "jobs/",
+"out": "https://x.com/dir/jobs/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "jobs?x",
+"out": "https://x.com/dir/jobs?x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "jobs?",
+"out": "https://x.com/dir/jobs"
+},
+{
+"base": "https://x.com/dir/",
+"href": "./x",
+"out": "https://x.com/dir/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "../x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "../../../../x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "a//b",
+"out": "https://x.com/dir/a/b"
+},
+{
+"base": "https://x.com/dir/",
+"href": "?page=2",
+"out": "https://x.com/dir/?page=2"
+},
+{
+"base": "https://x.com/dir/",
+"href": "?",
+"out": "https://x.com/dir/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "?#x",
+"out": "https://x.com/dir/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "//cdn.x.com/a",
+"out": "https://cdn.x.com/a"
+},
+{
+"base": "https://x.com/dir/",
+"href": "//cdn.x.com",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://x.com/dir/",
+"href": "//cdn.x.com?",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://x.com/dir/",
+"href": "///x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "//[::1]/a",
+"out": "https://[::1]/a"
+},
+{
+"base": "https://x.com/dir/",
+"href": "HTTPS://Upper.example.com/A",
+"out": "https://Upper.example.com/A"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a.com",
+"out": "https://a.com"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a.com?x=1",
+"out": "https://a.com?x=1"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a.com/p?",
+"out": "https://a.com/p"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a.com/p?#f",
+"out": "https://a.com/p"
+},
+{
+"base": "https://x.com/dir/",
+"href": "http://a.com/x#y",
+"out": "http://a.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "http://a.com/x",
+"out": "http://a.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "http://a.com/x?",
+"out": "http://a.com/x?"
+},
+{
+"base": "https://x.com/dir/",
+"href": "mailto:x@y.z",
+"out": null
+},
+{
+"base": "https://x.com/dir/",
+"href": "javascript:void(0)",
+"out": null
+},
+{
+"base": "https://x.com/dir/",
+"href": "ftp://x/y",
+"out": null
+},
+{
+"base": "https://x.com/dir/",
+"href": "tel:+33",
+"out": null
+},
+{
+"base": "https://x.com/dir/",
+"href": "2fa:x",
+"out": "https://x.com/dir/2fa:x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "a b:c",
+"out": "https://x.com/dir/a b:c"
+},
+{
+"base": "https://x.com/dir/",
+"href": "a/b:c",
+"out": "https://x.com/dir/a/b:c"
+},
+{
+"base": "https://x.com/dir/",
+"href": "c:\\x",
+"out": null
+},
+{
+"base": "https://x.com/dir/",
+"href": "https:x",
+"out": "https://x.com/dir/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https:/x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://[::1]/x",
+"out": "https://[::1]/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a.com/x;p",
+"out": "https://a.com/x;p"
+},
+{
+"base": "https://x.com/dir/",
+"href": "x;y",
+"out": "https://x.com/dir/x;y"
+},
+{
+"base": "https://x.com/dir/",
+"href": "..;y",
+"out": "https://x.com/;y"
+},
+{
+"base": "https://x.com/dir/",
+"href": "wiki/A_(b)",
+"out": "https://x.com/dir/wiki/A_(b)"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/wiki/Caf%C3%A9",
+"out": "https://x.com/wiki/Caf%C3%A9"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/wiki/Café",
+"out": "https://x.com/wiki/Café"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://ex.com/ü?k=v w",
+"out": "https://ex.com/ü?k=v w"
+},
+{
+"base": "https://x.com/dir/",
+"href": "data:text/html,x",
+"out": null
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a.com/x?#",
+"out": "https://a.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/a b",
+"out": "https://x.com/a b"
+},
+{
+"base": "https://x.com/dir/",
+"href": "a\tb",
+"out": "https://x.com/dir/ab"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/x\ny",
+"out": "https://x.com/xy"
+},
+{
+"base": "https://x.com/dir/",
+"href": "é/x",
+"out": "https://x.com/dir/é/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a／b.com/",
+"out": null
+},
+{
+"base": "https://x.com/dir/",
+"href": "//a／b.com/",
+"out": null
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://exämple.com/",
+"out": "https://exämple.com/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "HTTP://X.COM/Y",
+"out": "HTTP://X.COM/Y"
+},
+{
+"base": "https://x.com/dir/",
+"href": "Http://x.com/#",
+"out": "http://x.com/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https:///x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "http:///x",
+"out": "http:///x"
+},
+{
+"base": "https://x.com/dir/",
+"href": ".hidden",
+"out": "https://x.com/dir/.hidden"
+},
+{
+"base": "https://x.com/dir/",
+"href": "...",
+"out": "https://x.com/dir/..."
+},
+{
+"base": "https://x.com/dir/",
+"href": "a/.",
+"out": "https://x.com/dir/a/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "a/..",
+"out": "https://x.com/dir/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/.",
+"out": "https://x.com/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/..",
+"out": "https://x.com/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "//",
+"out": "https://x.com/dir/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "x?y?z#w#v",
+"out": "https://x.com/dir/x?y?z"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/a%2Fb",
+"out": "https://x.com/a%2Fb"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a.com:99999/",
+"out": "https://a.com:99999/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://a.com:x/",
+"out": "https://a.com:x/"
+},
+{
+"base": "https://x.com/dir/",
+"href": " /x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "/x ",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/dir/",
+"href": "#é",
+"out": "https://x.com/dir/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://[v1.a]/",
+"out": "https://[v1.a]/"
+},
+{
+"base": "https://x.com/dir/",
+"href": "https://[bad/",
+"out": null
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "#top",
+"out": "https://x.com/a/b;p?q"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "#",
+"out": "https://x.com/a/b;p?q"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/",
+"out": "https://x.com/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/a/b?x=1#f",
+"out": "https://x.com/a/b?x=1"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/a/./b",
+"out": "https://x.com/a/b"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/a/../b",
+"out": "https://x.com/b"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/a?",
+"out": "https://x.com/a"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/a?#f",
+"out": "https://x.com/a"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "jobs/1",
+"out": "https://x.com/a/jobs/1"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "jobs/",
+"out": "https://x.com/a/jobs/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "jobs?x",
+"out": "https://x.com/a/jobs?x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "jobs?",
+"out": "https://x.com/a/jobs"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "./x",
+"out": "https://x.com/a/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "../x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "../../../../x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "a//b",
+"out": "https://x.com/a/a/b"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "?page=2",
+"out": "https://x.com/a/b;p?page=2"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "?",
+"out": "https://x.com/a/b;p?q"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "?#x",
+"out": "https://x.com/a/b;p?q"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "//cdn.x.com/a",
+"out": "https://cdn.x.com/a"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "//cdn.x.com",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "//cdn.x.com?",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "///x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "//[::1]/a",
+"out": "https://[::1]/a"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "HTTPS://Upper.example.com/A",
+"out": "https://Upper.example.com/A"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a.com",
+"out": "https://a.com"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a.com?x=1",
+"out": "https://a.com?x=1"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a.com/p?",
+"out": "https://a.com/p"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a.com/p?#f",
+"out": "https://a.com/p"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "http://a.com/x#y",
+"out": "http://a.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "http://a.com/x",
+"out": "http://a.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "http://a.com/x?",
+"out": "http://a.com/x?"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "mailto:x@y.z",
+"out": null
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "javascript:void(0)",
+"out": null
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "ftp://x/y",
+"out": null
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "tel:+33",
+"out": null
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "2fa:x",
+"out": "https://x.com/a/2fa:x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "a b:c",
+"out": "https://x.com/a/a b:c"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "a/b:c",
+"out": "https://x.com/a/a/b:c"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "c:\\x",
+"out": null
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https:x",
+"out": "https://x.com/a/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https:/x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://[::1]/x",
+"out": "https://[::1]/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a.com/x;p",
+"out": "https://a.com/x;p"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "x;y",
+"out": "https://x.com/a/x;y"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "..;y",
+"out": "https://x.com/;y"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "wiki/A_(b)",
+"out": "https://x.com/a/wiki/A_(b)"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/wiki/Caf%C3%A9",
+"out": "https://x.com/wiki/Caf%C3%A9"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/wiki/Café",
+"out": "https://x.com/wiki/Café"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://ex.com/ü?k=v w",
+"out": "https://ex.com/ü?k=v w"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "data:text/html,x",
+"out": null
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a.com/x?#",
+"out": "https://a.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/a b",
+"out": "https://x.com/a b"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "a\tb",
+"out": "https://x.com/a/ab"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/x\ny",
+"out": "https://x.com/xy"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "é/x",
+"out": "https://x.com/a/é/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a／b.com/",
+"out": null
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "//a／b.com/",
+"out": null
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://exämple.com/",
+"out": "https://exämple.com/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "HTTP://X.COM/Y",
+"out": "HTTP://X.COM/Y"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "Http://x.com/#",
+"out": "http://x.com/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https:///x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "http:///x",
+"out": "http:///x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": ".hidden",
+"out": "https://x.com/a/.hidden"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "...",
+"out": "https://x.com/a/..."
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "a/.",
+"out": "https://x.com/a/a/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "a/..",
+"out": "https://x.com/a/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/.",
+"out": "https://x.com/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/..",
+"out": "https://x.com/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "//",
+"out": "https://x.com/a/b;p?q"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "x?y?z#w#v",
+"out": "https://x.com/a/x?y?z"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/a%2Fb",
+"out": "https://x.com/a%2Fb"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a.com:99999/",
+"out": "https://a.com:99999/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://a.com:x/",
+"out": "https://a.com:x/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": " /x",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "/x ",
+"out": "https://x.com/x"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "#é",
+"out": "https://x.com/a/b;p?q"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://[v1.a]/",
+"out": "https://[v1.a]/"
+},
+{
+"base": "https://x.com/a/b;p?q",
+"href": "https://[bad/",
+"out": null
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "#top",
+"out": "https://www.linkedin.com/posts/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "#",
+"out": "https://www.linkedin.com/posts/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/",
+"out": "https://www.linkedin.com/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/a/b?x=1#f",
+"out": "https://www.linkedin.com/a/b?x=1"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/a/./b",
+"out": "https://www.linkedin.com/a/b"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/a/../b",
+"out": "https://www.linkedin.com/b"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/a?",
+"out": "https://www.linkedin.com/a"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/a?#f",
+"out": "https://www.linkedin.com/a"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "jobs/1",
+"out": "https://www.linkedin.com/posts/jobs/1"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "jobs/",
+"out": "https://www.linkedin.com/posts/jobs/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "jobs?x",
+"out": "https://www.linkedin.com/posts/jobs?x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "jobs?",
+"out": "https://www.linkedin.com/posts/jobs"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "./x",
+"out": "https://www.linkedin.com/posts/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "../x",
+"out": "https://www.linkedin.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "../../../../x",
+"out": "https://www.linkedin.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "a//b",
+"out": "https://www.linkedin.com/posts/a/b"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "?page=2",
+"out": "https://www.linkedin.com/posts/x?page=2"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "?",
+"out": "https://www.linkedin.com/posts/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "?#x",
+"out": "https://www.linkedin.com/posts/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "//cdn.x.com/a",
+"out": "https://cdn.x.com/a"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "//cdn.x.com",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "//cdn.x.com?",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "///x",
+"out": "https://www.linkedin.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "//[::1]/a",
+"out": "https://[::1]/a"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "HTTPS://Upper.example.com/A",
+"out": "https://Upper.example.com/A"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a.com",
+"out": "https://a.com"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a.com?x=1",
+"out": "https://a.com?x=1"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a.com/p?",
+"out": "https://a.com/p"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a.com/p?#f",
+"out": "https://a.com/p"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "http://a.com/x#y",
+"out": "http://a.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "http://a.com/x",
+"out": "http://a.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "http://a.com/x?",
+"out": "http://a.com/x?"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "mailto:x@y.z",
+"out": null
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "javascript:void(0)",
+"out": null
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "ftp://x/y",
+"out": null
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "tel:+33",
+"out": null
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "2fa:x",
+"out": "https://www.linkedin.com/posts/2fa:x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "a b:c",
+"out": "https://www.linkedin.com/posts/a b:c"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "a/b:c",
+"out": "https://www.linkedin.com/posts/a/b:c"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "c:\\x",
+"out": null
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https:x",
+"out": "https://www.linkedin.com/posts/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https:/x",
+"out": "https://www.linkedin.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://[::1]/x",
+"out": "https://[::1]/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a.com/x;p",
+"out": "https://a.com/x;p"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "x;y",
+"out": "https://www.linkedin.com/posts/x;y"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "..;y",
+"out": "https://www.linkedin.com/;y"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "wiki/A_(b)",
+"out": "https://www.linkedin.com/posts/wiki/A_(b)"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/wiki/Caf%C3%A9",
+"out": "https://www.linkedin.com/wiki/Caf%C3%A9"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/wiki/Café",
+"out": "https://www.linkedin.com/wiki/Café"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://ex.com/ü?k=v w",
+"out": "https://ex.com/ü?k=v w"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "data:text/html,x",
+"out": null
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a.com/x?#",
+"out": "https://a.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/a b",
+"out": "https://www.linkedin.com/a b"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "a\tb",
+"out": "https://www.linkedin.com/posts/ab"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/x\ny",
+"out": "https://www.linkedin.com/xy"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "é/x",
+"out": "https://www.linkedin.com/posts/é/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a／b.com/",
+"out": null
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "//a／b.com/",
+"out": null
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://exämple.com/",
+"out": "https://exämple.com/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "HTTP://X.COM/Y",
+"out": "HTTP://X.COM/Y"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "Http://x.com/#",
+"out": "http://x.com/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https:///x",
+"out": "https://www.linkedin.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "http:///x",
+"out": "http:///x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": ".hidden",
+"out": "https://www.linkedin.com/posts/.hidden"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "...",
+"out": "https://www.linkedin.com/posts/..."
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "a/.",
+"out": "https://www.linkedin.com/posts/a/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "a/..",
+"out": "https://www.linkedin.com/posts/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/.",
+"out": "https://www.linkedin.com/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/..",
+"out": "https://www.linkedin.com/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "//",
+"out": "https://www.linkedin.com/posts/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "x?y?z#w#v",
+"out": "https://www.linkedin.com/posts/x?y?z"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/a%2Fb",
+"out": "https://www.linkedin.com/a%2Fb"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a.com:99999/",
+"out": "https://a.com:99999/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://a.com:x/",
+"out": "https://a.com:x/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": " /x",
+"out": "https://www.linkedin.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "/x ",
+"out": "https://www.linkedin.com/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "#é",
+"out": "https://www.linkedin.com/posts/x"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://[v1.a]/",
+"out": "https://[v1.a]/"
+},
+{
+"base": "https://www.linkedin.com/posts/x",
+"href": "https://[bad/",
+"out": null
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "#top",
+"out": "https://a.com/%7Euser/file.html"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "#",
+"out": "https://a.com/%7Euser/file.html"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/",
+"out": "https://a.com/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/a/b?x=1#f",
+"out": "https://a.com/a/b?x=1"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/a/./b",
+"out": "https://a.com/a/b"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/a/../b",
+"out": "https://a.com/b"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/a?",
+"out": "https://a.com/a"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/a?#f",
+"out": "https://a.com/a"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "jobs/1",
+"out": "https://a.com/%7Euser/jobs/1"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "jobs/",
+"out": "https://a.com/%7Euser/jobs/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "jobs?x",
+"out": "https://a.com/%7Euser/jobs?x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "jobs?",
+"out": "https://a.com/%7Euser/jobs"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "./x",
+"out": "https://a.com/%7Euser/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "../x",
+"out": "https://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "../../../../x",
+"out": "https://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "a//b",
+"out": "https://a.com/%7Euser/a/b"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "?page=2",
+"out": "https://a.com/%7Euser/file.html?page=2"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "?",
+"out": "https://a.com/%7Euser/file.html"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "?#x",
+"out": "https://a.com/%7Euser/file.html"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "//cdn.x.com/a",
+"out": "https://cdn.x.com/a"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "//cdn.x.com",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "//cdn.x.com?",
+"out": "https://cdn.x.com"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "///x",
+"out": "https://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "//[::1]/a",
+"out": "https://[::1]/a"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "HTTPS://Upper.example.com/A",
+"out": "https://Upper.example.com/A"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a.com",
+"out": "https://a.com"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a.com?x=1",
+"out": "https://a.com?x=1"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a.com/p?",
+"out": "https://a.com/p"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a.com/p?#f",
+"out": "https://a.com/p"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "http://a.com/x#y",
+"out": "http://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "http://a.com/x",
+"out": "http://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "http://a.com/x?",
+"out": "http://a.com/x?"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "mailto:x@y.z",
+"out": null
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "javascript:void(0)",
+"out": null
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "ftp://x/y",
+"out": null
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "tel:+33",
+"out": null
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "2fa:x",
+"out": "https://a.com/%7Euser/2fa:x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "a b:c",
+"out": "https://a.com/%7Euser/a b:c"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "a/b:c",
+"out": "https://a.com/%7Euser/a/b:c"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "c:\\x",
+"out": null
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https:x",
+"out": "https://a.com/%7Euser/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https:/x",
+"out": "https://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://[::1]/x",
+"out": "https://[::1]/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a.com/x;p",
+"out": "https://a.com/x;p"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "x;y",
+"out": "https://a.com/%7Euser/x;y"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "..;y",
+"out": "https://a.com/;y"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "wiki/A_(b)",
+"out": "https://a.com/%7Euser/wiki/A_(b)"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/wiki/Caf%C3%A9",
+"out": "https://a.com/wiki/Caf%C3%A9"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/wiki/Café",
+"out": "https://a.com/wiki/Café"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://ex.com/ü?k=v w",
+"out": "https://ex.com/ü?k=v w"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "data:text/html,x",
+"out": null
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a.com/x?#",
+"out": "https://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/a b",
+"out": "https://a.com/a b"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "a\tb",
+"out": "https://a.com/%7Euser/ab"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/x\ny",
+"out": "https://a.com/xy"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "é/x",
+"out": "https://a.com/%7Euser/é/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a／b.com/",
+"out": null
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "//a／b.com/",
+"out": null
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://exämple.com/",
+"out": "https://exämple.com/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "HTTP://X.COM/Y",
+"out": "HTTP://X.COM/Y"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "Http://x.com/#",
+"out": "http://x.com/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https:///x",
+"out": "https://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "http:///x",
+"out": "http:///x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": ".hidden",
+"out": "https://a.com/%7Euser/.hidden"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "...",
+"out": "https://a.com/%7Euser/..."
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "a/.",
+"out": "https://a.com/%7Euser/a/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "a/..",
+"out": "https://a.com/%7Euser/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/.",
+"out": "https://a.com/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/..",
+"out": "https://a.com/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "//",
+"out": "https://a.com/%7Euser/file.html"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "x?y?z#w#v",
+"out": "https://a.com/%7Euser/x?y?z"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/a%2Fb",
+"out": "https://a.com/a%2Fb"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a.com:99999/",
+"out": "https://a.com:99999/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://a.com:x/",
+"out": "https://a.com:x/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": " /x",
+"out": "https://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "/x ",
+"out": "https://a.com/x"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "#é",
+"out": "https://a.com/%7Euser/file.html"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://[v1.a]/",
+"out": "https://[v1.a]/"
+},
+{
+"base": "https://a.com/%7Euser/file.html",
+"href": "https://[bad/",
+"out": null
+}
+],
+"qsl": [
+{
+"in": "a=1&&b=&;c=%e2%9c%93&d=a+b&e=%zz&f=%E9",
+"blank": [
+[
+"a",
+"1"
+],
+[
+"b",
+""
+],
+[
+";c",
+"✓"
+],
+[
+"d",
+"a b"
+],
+[
+"e",
+"%zz"
+],
+[
+"f",
+"�"
+]
+],
+"noblank": [
+[
+"a",
+"1"
+],
+[
+";c",
+"✓"
+],
+[
+"d",
+"a b"
+],
+[
+"e",
+"%zz"
+],
+[
+"f",
+"�"
+]
+]
+},
+{
+"in": "a&b=",
+"blank": [
+[
+"a",
+""
+],
+[
+"b",
+""
+]
+],
+"noblank": []
+},
+{
+"in": "=x&y=",
+"blank": [
+[
+"",
+"x"
+],
+[
+"y",
+""
+]
+],
+"noblank": [
+[
+"",
+"x"
+]
+]
+},
+{
+"in": "%C3%A9t%C3",
+"blank": [
+[
+"ét�",
+""
+]
+],
+"noblank": []
+},
+{
+"in": "k=%2B+%20",
+"blank": [
+[
+"k",
+"+  "
+]
+],
+"noblank": [
+[
+"k",
+"+  "
+]
+]
+},
+{
+"in": "a=b=c",
+"blank": [
+[
+"a",
+"b=c"
+]
+],
+"noblank": [
+[
+"a",
+"b=c"
+]
+]
+},
+{
+"in": "é=%E9",
+"blank": [
+[
+"é",
+"�"
+]
+],
+"noblank": [
+[
+"é",
+"�"
+]
+]
+}
+],
+"quote_plus": [
+{
+"in": "a b/~*é",
+"out": "a+b%2F~%2A%C3%A9"
+},
+{
+"in": "~._-",
+"out": "~._-"
+},
+{
+"in": "x=1&y",
+"out": "x%3D1%26y"
+},
+{
+"in": "☃  ",
+"out": "%E2%98%83+%C2%A0"
+},
+{
+"in": "",
+"out": ""
+},
+{
+"in": "+%",
+"out": "%2B%25"
+}
+],
+"unquote": [
+{
+"in": "a=1&&b=&;c=%e2%9c%93&d=a+b&e=%zz&f=%E9",
+"out": "a=1&&b=&;c=✓&d=a+b&e=%zz&f=�",
+"plus": "a=1&&b=&;c=✓&d=a b&e=%zz&f=�"
+},
+{
+"in": "a&b=",
+"out": "a&b=",
+"plus": "a&b="
+},
+{
+"in": "=x&y=",
+"out": "=x&y=",
+"plus": "=x&y="
+},
+{
+"in": "%C3%A9t%C3",
+"out": "ét�",
+"plus": "ét�"
+},
+{
+"in": "k=%2B+%20",
+"out": "k=++ ",
+"plus": "k=+  "
+},
+{
+"in": "a=b=c",
+"out": "a=b=c",
+"plus": "a=b=c"
+},
+{
+"in": "é=%E9",
+"out": "é=�",
+"plus": "é=�"
+}
+],
+"urlencode": [
+{
+"in": [
+[
+"q",
+"a b"
+],
+[
+"z",
+"~._-*"
+],
+[
+"é",
+"&="
+]
+],
+"out": "q=a+b&z=~._-%2A&%C3%A9=%26%3D"
+}
+]
+}

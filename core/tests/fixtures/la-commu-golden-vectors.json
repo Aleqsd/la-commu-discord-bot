@@ -1,0 +1,1563 @@
+{
+ "normalize_url": [
+  {
+   "in": "HTTP://WWW.Example.COM/Jobs/42/?utm_source=x&b=2&a=1&trackingId=abc&refId=r&fbclid=f&gclid=g#apply",
+   "normalize_url": "https://example.com/Jobs/42?a=1&b=2",
+   "legacy_normalize_url": "http://www.example.com/jobs/42/?utm_source=x&b=2&a=1&trackingid=abc&refid=r&fbclid=f&gclid=g"
+  },
+  {
+   "in": "https://example.com/jobs/42/",
+   "normalize_url": "https://example.com/jobs/42",
+   "legacy_normalize_url": "https://example.com/jobs/42"
+  },
+  {
+   "in": "http://example.com/jobs/42",
+   "normalize_url": "https://example.com/jobs/42",
+   "legacy_normalize_url": "http://example.com/jobs/42"
+  },
+  {
+   "in": "https://www.example.com/jobs/42#top",
+   "normalize_url": "https://example.com/jobs/42",
+   "legacy_normalize_url": "https://www.example.com/jobs/42"
+  },
+  {
+   "in": "https://example.com/jobs?UTM_Campaign=x",
+   "normalize_url": "https://example.com/jobs",
+   "legacy_normalize_url": "https://example.com/jobs?utm_campaign=x"
+  },
+  {
+   "in": "https://example.com:8443/jobs",
+   "normalize_url": "https://example.com:8443/jobs",
+   "legacy_normalize_url": "https://example.com:8443/jobs"
+  },
+  {
+   "in": "https://example.com:443/jobs",
+   "normalize_url": "https://example.com/jobs",
+   "legacy_normalize_url": "https://example.com:443/jobs"
+  },
+  {
+   "in": "",
+   "normalize_url": "",
+   "legacy_normalize_url": ""
+  },
+  {
+   "in": null,
+   "normalize_url": "",
+   "legacy_normalize_url": ""
+  },
+  {
+   "in": "https://www.linkedin.com/jobs/view/123/?trackingId=abc%3D%3D&refId=xyz",
+   "normalize_url": "https://linkedin.com/jobs/view/123",
+   "legacy_normalize_url": "https://www.linkedin.com/jobs/view/123/?trackingid=abc%3d%3d&refid=xyz"
+  },
+  {
+   "in": "http://linkedin.com/jobs/view/123",
+   "normalize_url": "https://linkedin.com/jobs/view/123",
+   "legacy_normalize_url": "http://linkedin.com/jobs/view/123"
+  },
+  {
+   "in": "https://example.com/?a",
+   "normalize_url": "https://example.com?a=",
+   "legacy_normalize_url": "https://example.com/?a"
+  },
+  {
+   "in": "https://example.com/?b=2&a=1&a=0",
+   "normalize_url": "https://example.com?a=0&a=1&b=2",
+   "legacy_normalize_url": "https://example.com/?b=2&a=1&a=0"
+  },
+  {
+   "in": "https://example.com/p/?q=a b",
+   "normalize_url": "https://example.com/p?q=a+b",
+   "legacy_normalize_url": "https://example.com/p/?q=a b"
+  },
+  {
+   "in": "https://EXAMPLE.com:80/",
+   "normalize_url": "https://example.com",
+   "legacy_normalize_url": "https://example.com:80"
+  },
+  {
+   "in": "https://user:pw@www.Example.com:443/x/#y",
+   "normalize_url": "https://example.com/x",
+   "legacy_normalize_url": "https://user:pw@www.example.com:443/x"
+  },
+  {
+   "in": "HTTPS://[::1]:8080/a",
+   "normalize_url": "https://[::1]:8080/a",
+   "legacy_normalize_url": "https://[::1]:8080/a"
+  },
+  {
+   "in": "https://example.com/a%2fb/",
+   "normalize_url": "https://example.com/a%2fb",
+   "legacy_normalize_url": "https://example.com/a%2fb"
+  },
+  {
+   "in": "https://example.com/?q=%e2%9c%93",
+   "normalize_url": "https://example.com?q=%E2%9C%93",
+   "legacy_normalize_url": "https://example.com/?q=%e2%9c%93"
+  },
+  {
+   "in": "https://example.com/?q=a+b",
+   "normalize_url": "https://example.com?q=a+b",
+   "legacy_normalize_url": "https://example.com/?q=a+b"
+  },
+  {
+   "in": "https://example.com/?q=a%20b",
+   "normalize_url": "https://example.com?q=a+b",
+   "legacy_normalize_url": "https://example.com/?q=a%20b"
+  },
+  {
+   "in": "https://example.com:99999/x",
+   "normalize_url": "https://example.com:99999/x",
+   "legacy_normalize_url": "https://example.com:99999/x"
+  },
+  {
+   "in": "mailto:x@y.com",
+   "normalize_url": "mailto:x@y.com",
+   "legacy_normalize_url": "mailto:x@y.com"
+  },
+  {
+   "in": "//example.com/a",
+   "normalize_url": "//example.com/a",
+   "legacy_normalize_url": "//example.com/a"
+  },
+  {
+   "in": "https://example.com/?;a=1",
+   "normalize_url": "https://example.com?%3Ba=1",
+   "legacy_normalize_url": "https://example.com/?;a=1"
+  },
+  {
+   "in": "https://example.com/?a=1&&b=",
+   "normalize_url": "https://example.com?a=1&b=",
+   "legacy_normalize_url": "https://example.com/?a=1&&b="
+  },
+  {
+   "in": "ftp://www.Example.com/X/",
+   "normalize_url": "ftp://example.com/X",
+   "legacy_normalize_url": "ftp://www.example.com/x"
+  },
+  {
+   "in": "https://example.com///",
+   "normalize_url": "https://example.com",
+   "legacy_normalize_url": "https://example.com"
+  },
+  {
+   "in": "https://www.example.com",
+   "normalize_url": "https://example.com",
+   "legacy_normalize_url": "https://www.example.com"
+  },
+  {
+   "in": "https://example.com/?x=%2F&y=a/b&z=~._-*",
+   "normalize_url": "https://example.com?x=%2F&y=a%2Fb&z=~._-%2A",
+   "legacy_normalize_url": "https://example.com/?x=%2f&y=a/b&z=~._-*"
+  },
+  {
+   "in": "https://example.com/Path?UTM_source=1&Utm=2&refId=3&REFID=4&fbclid=5",
+   "normalize_url": "https://example.com/Path?Utm=2",
+   "legacy_normalize_url": "https://example.com/path?utm_source=1&utm=2&refid=3&refid=4&fbclid=5"
+  },
+  {
+   "in": "https://example.com/?q=é",
+   "normalize_url": "https://example.com?q=%C3%A9",
+   "legacy_normalize_url": "https://example.com/?q=é"
+  },
+  {
+   "in": "https://exämple.com/Ä",
+   "normalize_url": "https://exämple.com/Ä",
+   "legacy_normalize_url": "https://exämple.com/ä"
+  },
+  {
+   "in": "  https://example.com/x/  ",
+   "normalize_url": "https://example.com/x",
+   "legacy_normalize_url": "https://example.com/x"
+  },
+  {
+   "in": "https://example.com/#/route/",
+   "normalize_url": "https://example.com",
+   "legacy_normalize_url": "https://example.com"
+  },
+  {
+   "in": "http://example.com:443/x",
+   "normalize_url": "https://example.com/x",
+   "legacy_normalize_url": "http://example.com:443/x"
+  },
+  {
+   "in": "https://example.com:0/x",
+   "normalize_url": "https://example.com:0/x",
+   "legacy_normalize_url": "https://example.com:0/x"
+  },
+  {
+   "in": "https://example.com/x?b=1#frag?c=2",
+   "normalize_url": "https://example.com/x?b=1",
+   "legacy_normalize_url": "https://example.com/x?b=1"
+  },
+  {
+   "in": "https://example.com?x=1",
+   "normalize_url": "https://example.com?x=1",
+   "legacy_normalize_url": "https://example.com?x=1"
+  },
+  {
+   "in": "https://example.com/ü/?k=v w",
+   "normalize_url": "https://example.com/ü?k=v+w",
+   "legacy_normalize_url": "https://example.com/ü/?k=v w"
+  },
+  {
+   "in": "https://example.com/?=",
+   "normalize_url": "https://example.com?=",
+   "legacy_normalize_url": "https://example.com/?="
+  },
+  {
+   "in": "https://example.com/?%zz=1&k=%",
+   "normalize_url": "https://example.com?%25zz=1&k=%25",
+   "legacy_normalize_url": "https://example.com/?%zz=1&k=%"
+  },
+  {
+   "in": "https://example.com/a/./b/../c",
+   "normalize_url": "https://example.com/a/./b/../c",
+   "legacy_normalize_url": "https://example.com/a/./b/../c"
+  },
+  {
+   "in": "https://Example.com:/x",
+   "normalize_url": "https://example.com/x",
+   "legacy_normalize_url": "https://example.com:/x"
+  },
+  {
+   "in": "https://[::FFFF:1.2.3.4]/x",
+   "normalize_url": "https://[::ffff:1.2.3.4]/x",
+   "legacy_normalize_url": "https://[::ffff:1.2.3.4]/x"
+  },
+  {
+   "in": "https://example.com/?b=%C3%A9&a=%E9",
+   "normalize_url": "https://example.com?a=%EF%BF%BD&b=%C3%A9",
+   "legacy_normalize_url": "https://example.com/?b=%c3%a9&a=%e9"
+  },
+  {
+   "in": "https://cdn.example.com/poster.png",
+   "normalize_url": "https://cdn.example.com/poster.png",
+   "legacy_normalize_url": "https://cdn.example.com/poster.png"
+  },
+  {
+   "in": "https://ex.com/?utm_=1&xutm_a=2",
+   "normalize_url": "https://ex.com?xutm_a=2",
+   "legacy_normalize_url": "https://ex.com/?utm_=1&xutm_a=2"
+  }
+ ],
+ "job_keys": [
+  {
+   "job": {
+    "job_title": "Environment Artist",
+    "company_name": "Voxel Labs",
+    "job_url": "https://studio.com/jobs/7",
+    "source_url": "https://studio.com/careers",
+    "shared_link": false
+   },
+   "build_job_key": "https://studio.com/jobs/7",
+   "build_legacy_key": "https://studio.com/jobs/7"
+  },
+  {
+   "job": {
+    "job_title": "  Senior   3D Artist ",
+    "company_name": "Voxel LABS",
+    "job_url": "https://www.studio.com/careers/?utm_source=discord",
+    "source_url": "https://studio.com/careers",
+    "shared_link": true
+   },
+   "build_job_key": "https://studio.com/careers|voxel labs|senior 3d artist",
+   "build_legacy_key": ""
+  },
+  {
+   "job": {
+    "job_title": "Environment Artist",
+    "company_name": "Voxel Labs",
+    "job_url": "https://Jobs.Example.com/Env/#apply",
+    "source_url": null,
+    "shared_link": false
+   },
+   "build_job_key": "https://jobs.example.com/Env",
+   "build_legacy_key": "https://jobs.example.com/env"
+  },
+  {
+   "job": {
+    "job_title": "Environment Artist",
+    "company_name": "Voxel Labs",
+    "job_url": "https://studio.com/careers",
+    "source_url": null,
+    "shared_link": true
+   },
+   "build_job_key": "https://studio.com/careers|voxel labs|environment artist",
+   "build_legacy_key": ""
+  },
+  {
+   "job": {
+    "job_title": "Environment Artist",
+    "company_name": "Voxel Labs",
+    "job_url": "",
+    "source_url": null,
+    "shared_link": false
+   },
+   "build_job_key": "|voxel labs|environment artist",
+   "build_legacy_key": ""
+  },
+  {
+   "job": {
+    "job_title": "",
+    "company_name": "",
+    "job_url": "",
+    "source_url": null,
+    "shared_link": false
+   },
+   "build_job_key": "",
+   "build_legacy_key": ""
+  },
+  {
+   "job": {
+    "job_title": "Concept Artist",
+    "company_name": "Pixel Forge",
+    "job_url": "https://cdn.example.com/poster.png",
+    "source_url": null,
+    "shared_link": true
+   },
+   "build_job_key": "https://cdn.example.com/poster.png|pixel forge|concept artist",
+   "build_legacy_key": ""
+  },
+  {
+   "job": {
+    "job_title": "ﬁnal Ⅻ ΣΑΣ",
+    "company_name": "Straße GmbH",
+    "job_url": "https://x.com/a",
+    "source_url": null,
+    "shared_link": true
+   },
+   "build_job_key": "https://x.com/a|strasse gmbh|final ⅻ σασ",
+   "build_legacy_key": ""
+  },
+  {
+   "job": {
+    "job_title": "Lead\tDev\nOps",
+    "company_name": "A|B",
+    "job_url": "https://x.com/a",
+    "source_url": null,
+    "shared_link": true
+   },
+   "build_job_key": "https://x.com/a|a|b|lead dev ops",
+   "build_legacy_key": ""
+  }
+ ],
+ "reference_parsing": [
+  {
+   "reference": "Visit https://jobs.example.com and http://careers.example.org today!",
+   "max_urls": 20,
+   "extract_urls": [
+    "https://jobs.example.com",
+    "http://careers.example.org"
+   ],
+   "extract_image_urls": [],
+   "page_urls_in_processing_order": [
+    "https://jobs.example.com",
+    "http://careers.example.org"
+   ],
+   "image_urls_in_processing_order": [],
+   "cap_issue": null
+  },
+  {
+   "reference": "image: https://cdn.example.com/offer.png and IMAGE: https://foo.bar/poster.jpg",
+   "max_urls": 20,
+   "extract_urls": [
+    "https://cdn.example.com/offer.png",
+    "https://foo.bar/poster.jpg"
+   ],
+   "extract_image_urls": [
+    "https://cdn.example.com/offer.png",
+    "https://foo.bar/poster.jpg"
+   ],
+   "page_urls_in_processing_order": [],
+   "image_urls_in_processing_order": [
+    "https://cdn.example.com/offer.png",
+    "https://foo.bar/poster.jpg"
+   ],
+   "cap_issue": null
+  },
+  {
+   "reference": "see https://example.com/job. and (https://example.com/a) or <https://example.com/b> [x](https://example.com/c)",
+   "max_urls": 20,
+   "extract_urls": [
+    "https://example.com/job.",
+    "https://example.com/a)",
+    "https://example.com/b",
+    "https://example.com/c)"
+   ],
+   "extract_image_urls": [],
+   "page_urls_in_processing_order": [
+    "https://example.com/job.",
+    "https://example.com/a)",
+    "https://example.com/b",
+    "https://example.com/c)"
+   ],
+   "image_urls_in_processing_order": [],
+   "cap_issue": null
+  },
+  {
+   "reference": "HTTPS://EXAMPLE.com/X, http://e.com/y;",
+   "max_urls": 20,
+   "extract_urls": [
+    "HTTPS://EXAMPLE.com/X,",
+    "http://e.com/y;"
+   ],
+   "extract_image_urls": [],
+   "page_urls_in_processing_order": [
+    "HTTPS://EXAMPLE.com/X,",
+    "http://e.com/y;"
+   ],
+   "image_urls_in_processing_order": [],
+   "cap_issue": null
+  },
+  {
+   "reference": "foohttps://example.com/z",
+   "max_urls": 20,
+   "extract_urls": [
+    "https://example.com/z"
+   ],
+   "extract_image_urls": [],
+   "page_urls_in_processing_order": [
+    "https://example.com/z"
+   ],
+   "image_urls_in_processing_order": [],
+   "cap_issue": null
+  },
+  {
+   "reference": "image:https://cdn.example.com/a.png Image : https://cdn.example.com/b.png myimage: https://cdn.example.com/c.png",
+   "max_urls": 20,
+   "extract_urls": [
+    "https://cdn.example.com/a.png",
+    "https://cdn.example.com/b.png",
+    "https://cdn.example.com/c.png"
+   ],
+   "extract_image_urls": [
+    "https://cdn.example.com/a.png",
+    "https://cdn.example.com/b.png",
+    "https://cdn.example.com/c.png"
+   ],
+   "page_urls_in_processing_order": [],
+   "image_urls_in_processing_order": [
+    "https://cdn.example.com/a.png",
+    "https://cdn.example.com/b.png",
+    "https://cdn.example.com/c.png"
+   ],
+   "cap_issue": null
+  },
+  {
+   "reference": "https://a.com/image:https://b.com/x.png",
+   "max_urls": 20,
+   "extract_urls": [
+    "https://a.com/image:https://b.com/x.png"
+   ],
+   "extract_image_urls": [
+    "https://b.com/x.png"
+   ],
+   "page_urls_in_processing_order": [
+    "https://a.com/image:https://b.com/x.png"
+   ],
+   "image_urls_in_processing_order": [
+    "https://b.com/x.png"
+   ],
+   "cap_issue": null
+  },
+  {
+   "reference": "https://a.com/x https://a.com/x image: https://a.com/x",
+   "max_urls": 20,
+   "extract_urls": [
+    "https://a.com/x"
+   ],
+   "extract_image_urls": [
+    "https://a.com/x"
+   ],
+   "page_urls_in_processing_order": [],
+   "image_urls_in_processing_order": [
+    "https://a.com/x"
+   ],
+   "cap_issue": null
+  },
+  {
+   "reference": "image: https://c.com/p.png https://a.com/1 https://c.com/p.png https://b.com/2",
+   "max_urls": 20,
+   "extract_urls": [
+    "https://c.com/p.png",
+    "https://a.com/1",
+    "https://b.com/2"
+   ],
+   "extract_image_urls": [
+    "https://c.com/p.png"
+   ],
+   "page_urls_in_processing_order": [
+    "https://a.com/1",
+    "https://b.com/2"
+   ],
+   "image_urls_in_processing_order": [
+    "https://c.com/p.png"
+   ],
+   "cap_issue": null
+  },
+  {
+   "reference": "image: https://c.com/1.png https://a.com/1 https://a.com/2",
+   "max_urls": 2,
+   "extract_urls": [
+    "https://c.com/1.png",
+    "https://a.com/1",
+    "https://a.com/2"
+   ],
+   "extract_image_urls": [
+    "https://c.com/1.png"
+   ],
+   "page_urls_in_processing_order": [
+    "https://a.com/1"
+   ],
+   "image_urls_in_processing_order": [
+    "https://c.com/1.png"
+   ],
+   "cap_issue": "Only the first 2 URLs were processed; 1 extra URL(s) were ignored."
+  },
+  {
+   "reference": "https://exa mple.com/x",
+   "max_urls": 20,
+   "extract_urls": [
+    "https://exa"
+   ],
+   "extract_image_urls": [],
+   "page_urls_in_processing_order": [
+    "https://exa"
+   ],
+   "image_urls_in_processing_order": [],
+   "cap_issue": null
+  },
+  {
+   "reference": "no links here",
+   "max_urls": 20,
+   "extract_urls": [],
+   "extract_image_urls": [],
+   "page_urls_in_processing_order": [],
+   "image_urls_in_processing_order": [],
+   "cap_issue": null
+  },
+  {
+   "reference": "   ",
+   "max_urls": 20,
+   "extract_urls": [],
+   "extract_image_urls": [],
+   "page_urls_in_processing_order": [],
+   "image_urls_in_processing_order": [],
+   "cap_issue": null
+  }
+ ],
+ "https_url_validation": [
+  {
+   "in": "https://ok.example.com/x",
+   "out": "https://ok.example.com/x"
+  },
+  {
+   "in": " https://ok.example.com/x ",
+   "out": "https://ok.example.com/x"
+  },
+  {
+   "in": "https://ok.example.com:abc/",
+   "out": null
+  },
+  {
+   "in": "https://ok.example.com:70000/",
+   "out": null
+  },
+  {
+   "in": "https://@evil.net/x",
+   "out": null
+  },
+  {
+   "in": "https://a\\b.com/",
+   "out": null
+  },
+  {
+   "in": "https://a.com/ b",
+   "out": null
+  },
+  {
+   "in": "HTTPS://ok.example.com/x",
+   "out": "HTTPS://ok.example.com/x"
+  },
+  {
+   "in": "https:///path",
+   "out": null
+  },
+  {
+   "in": "https://[::1]/x",
+   "out": "https://[::1]/x"
+  },
+  {
+   "in": "https://[zz]/x",
+   "out": null
+  },
+  {
+   "in": 42,
+   "out": null
+  },
+  {
+   "in": null,
+   "out": null
+  },
+  {
+   "in": [
+    "https://x.com"
+   ],
+   "out": null
+  },
+  {
+   "in": "https://ok.example.com:0/x",
+   "out": "https://ok.example.com:0/x"
+  },
+  {
+   "in": "https://ok.example.com/ x",
+   "out": null
+  },
+  {
+   "in": "https://ok.example.com/​x",
+   "out": "https://ok.example.com/​x"
+  },
+  {
+   "in": "http://ok.example.com/x",
+   "out": null
+  },
+  {
+   "in": "mailto:jobs@studio.example.com",
+   "out": null
+  },
+  {
+   "in": "",
+   "out": null
+  },
+  {
+   "in": "javascript:alert(1)",
+   "out": null
+  },
+  {
+   "in": "https://user@ok.example.com/",
+   "out": null
+  },
+  {
+   "in": "//ok.example.com/x",
+   "out": null
+  }
+ ],
+ "resolve_page_job_url": [
+  {
+   "candidate": "https://studio.example.com/jobs/1",
+   "source_url": "https://www.studio.example.com/careers",
+   "page_links": [],
+   "out": "https://studio.example.com/jobs/1"
+  },
+  {
+   "candidate": "https://careers.studio.example.com/jobs/1",
+   "source_url": "https://www.studio.example.com/careers",
+   "page_links": [],
+   "out": "https://careers.studio.example.com/jobs/1"
+  },
+  {
+   "candidate": "https://evil.example.net/login",
+   "source_url": "https://www.studio.example.com/careers",
+   "page_links": [],
+   "out": "https://www.studio.example.com/careers"
+  },
+  {
+   "candidate": "https://studio.example.com.evil.net/x",
+   "source_url": "https://www.studio.example.com/careers",
+   "page_links": [],
+   "out": "https://www.studio.example.com/careers"
+  },
+  {
+   "candidate": "https://studio.example.com@evil.net/x",
+   "source_url": "https://www.studio.example.com/careers",
+   "page_links": [],
+   "out": "https://www.studio.example.com/careers"
+  },
+  {
+   "candidate": "http://studio.example.com/jobs/1",
+   "source_url": "https://www.studio.example.com/careers",
+   "page_links": [],
+   "out": "https://www.studio.example.com/careers"
+  },
+  {
+   "candidate": "studio.example.com/jobs/1",
+   "source_url": "https://www.studio.example.com/careers",
+   "page_links": [],
+   "out": "https://www.studio.example.com/careers"
+  },
+  {
+   "candidate": "/jobs/1",
+   "source_url": "https://www.studio.example.com/careers",
+   "page_links": [],
+   "out": "https://www.studio.example.com/careers"
+  },
+  {
+   "candidate": "javascript:alert(1)",
+   "source_url": "https://www.studio.example.com/careers",
+   "page_links": [],
+   "out": "https://www.studio.example.com/careers"
+  },
+  {
+   "candidate": [
+    "https://studio.example.com/jobs/1"
+   ],
+   "source_url": "https://www.studio.example.com/careers",
+   "page_links": [],
+   "out": "https://www.studio.example.com/careers"
+  },
+  {
+   "candidate": null,
+   "source_url": "https://www.studio.example.com/careers",
+   "page_links": [],
+   "out": "https://www.studio.example.com/careers"
+  },
+  {
+   "candidate": "https://jobs.lever.co/studio/123",
+   "source_url": "https://studio.example.com/careers",
+   "page_links": [
+    "https://jobs.lever.co/studio/123",
+    "http://boards.example.org/job/1"
+   ],
+   "out": "https://jobs.lever.co/studio/123"
+  },
+  {
+   "candidate": "https://jobs.lever.co/studio/123#apply",
+   "source_url": "https://studio.example.com/careers",
+   "page_links": [
+    "https://jobs.lever.co/studio/123",
+    "http://boards.example.org/job/1"
+   ],
+   "out": "https://jobs.lever.co/studio/123#apply"
+  },
+  {
+   "candidate": "https://jobs.lever.co/other/999",
+   "source_url": "https://studio.example.com/careers",
+   "page_links": [
+    "https://jobs.lever.co/studio/123",
+    "http://boards.example.org/job/1"
+   ],
+   "out": "https://studio.example.com/careers"
+  },
+  {
+   "candidate": "http://boards.example.org/job/1",
+   "source_url": "https://studio.example.com/careers",
+   "page_links": [
+    "https://jobs.lever.co/studio/123",
+    "http://boards.example.org/job/1"
+   ],
+   "out": "https://studio.example.com/careers"
+  },
+  {
+   "candidate": "https://jobs.lever.co/studio/123/",
+   "source_url": "https://studio.example.com/careers",
+   "page_links": [
+    "https://jobs.lever.co/studio/123"
+   ],
+   "out": "https://studio.example.com/careers"
+  },
+  {
+   "candidate": "https://STUDIO.example.com/x",
+   "source_url": "https://studio.example.com/careers",
+   "page_links": [],
+   "out": "https://STUDIO.example.com/x"
+  },
+  {
+   "candidate": "https://www.studio.example.com/x",
+   "source_url": "https://studio.example.com/careers",
+   "page_links": [],
+   "out": "https://www.studio.example.com/x"
+  },
+  {
+   "candidate": "https://studio.example.com:8443/x",
+   "source_url": "https://studio.example.com/careers",
+   "page_links": [],
+   "out": "https://studio.example.com:8443/x"
+  },
+  {
+   "candidate": "https://example.com/x",
+   "source_url": "http://studio.example.com/careers",
+   "page_links": [],
+   "out": "http://studio.example.com/careers"
+  }
+ ],
+ "resolve_image_job_url": [
+  {
+   "candidate": "https://jobs.anywhere.example/apply",
+   "source_ref": "https://cdn.example.com/poster.png",
+   "out": "https://jobs.anywhere.example/apply"
+  },
+  {
+   "candidate": "http://jobs.anywhere.example/apply",
+   "source_ref": "https://cdn.example.com/poster.png",
+   "out": "https://cdn.example.com/poster.png"
+  },
+  {
+   "candidate": "jobs.anywhere.example/apply",
+   "source_ref": "https://cdn.example.com/poster.png",
+   "out": "https://cdn.example.com/poster.png"
+  },
+  {
+   "candidate": "mailto:jobs@studio.example.com",
+   "source_ref": "https://cdn.example.com/poster.png",
+   "out": "https://cdn.example.com/poster.png"
+  },
+  {
+   "candidate": "",
+   "source_ref": "https://cdn.example.com/poster.png",
+   "out": "https://cdn.example.com/poster.png"
+  }
+ ],
+ "sanitize_team": [
+  {
+   "in": "art",
+   "out": "art"
+  },
+  {
+   "in": "aart",
+   "out": "art"
+  },
+  {
+   "in": "AArt",
+   "out": "art"
+  },
+  {
+   "in": "visual_art",
+   "out": "art"
+  },
+  {
+   "in": "Visual Art",
+   "out": "art"
+  },
+  {
+   "in": "artistic",
+   "out": "art"
+  },
+  {
+   "in": "concept_art",
+   "out": "art"
+  },
+  {
+   "in": "Concept Art",
+   "out": "art"
+  },
+  {
+   "in": "game_design",
+   "out": "game_design"
+  },
+  {
+   "in": "Game Design",
+   "out": "game_design"
+  },
+  {
+   "in": "design",
+   "out": "game_design"
+  },
+  {
+   "in": "gameplay_design",
+   "out": "game_design"
+  },
+  {
+   "in": "level_design",
+   "out": "game_design"
+  },
+  {
+   "in": "systems_design",
+   "out": "game_design"
+  },
+  {
+   "in": "dev",
+   "out": "dev"
+  },
+  {
+   "in": "Dev",
+   "out": "dev"
+  },
+  {
+   "in": "development",
+   "out": "dev"
+  },
+  {
+   "in": "programming",
+   "out": "dev"
+  },
+  {
+   "in": "engineering",
+   "out": "dev"
+  },
+  {
+   "in": "code",
+   "out": "dev"
+  },
+  {
+   "in": "software",
+   "out": "dev"
+  },
+  {
+   "in": "others",
+   "out": "others"
+  },
+  {
+   "in": "qa",
+   "out": "others"
+  },
+  {
+   "in": "QA",
+   "out": "others"
+  },
+  {
+   "in": "production",
+   "out": "others"
+  },
+  {
+   "in": "producer",
+   "out": "others"
+  },
+  {
+   "in": "biz",
+   "out": "others"
+  },
+  {
+   "in": "marketing",
+   "out": "others"
+  },
+  {
+   "in": "community",
+   "out": "others"
+  },
+  {
+   "in": "support",
+   "out": "others"
+  },
+  {
+   "in": "",
+   "out": "others"
+  },
+  {
+   "in": "audio",
+   "out": "others"
+  },
+  {
+   "in": "3",
+   "out": "others"
+  },
+  {
+   "in": "game-design",
+   "out": "others"
+  },
+  {
+   "in": "  art  ",
+   "out": "others"
+  }
+ ],
+ "job_from_dict": [
+  {
+   "in": {
+    "job_title": "Senior Programmer",
+    "company_name": "Space Cats",
+    "job_url": "https://jobs.example.com/123",
+    "team": "Dev",
+    "skills": [
+     "C++",
+     "UE5"
+    ],
+    "known_titles": "Space Quest, Astro Cats"
+   },
+   "out": {
+    "job_title": "Senior Programmer",
+    "company_name": "Space Cats",
+    "job_url": "https://jobs.example.com/123",
+    "team": "dev",
+    "location": null,
+    "work_model": null,
+    "seniority": null,
+    "contract_type": null,
+    "remote_friendly": null,
+    "compensation": null,
+    "description_summary": null,
+    "skills": [
+     "C++",
+     "UE5"
+    ],
+    "known_titles": [
+     "Space Quest",
+     "Astro Cats"
+    ],
+    "source_url": null,
+    "shared_link": false
+   }
+  },
+  {
+   "in": {},
+   "out": {
+    "job_title": "Unknown Role",
+    "company_name": "Unknown Studio",
+    "job_url": "",
+    "team": "dev",
+    "location": null,
+    "work_model": null,
+    "seniority": null,
+    "contract_type": null,
+    "remote_friendly": null,
+    "compensation": null,
+    "description_summary": null,
+    "skills": [],
+    "known_titles": [],
+    "source_url": null,
+    "shared_link": false
+   }
+  },
+  {
+   "in": {
+    "job_title": "  Technical Artist  ",
+    "company_name": 42,
+    "team": [
+     "Art",
+     "dev"
+    ],
+    "location": [
+     "Paris",
+     " Remote "
+    ],
+    "compensation": {
+     "min": 40000,
+     "max": 50000
+    },
+    "remote_friendly": "yes",
+    "skills": [
+     "Houdini",
+     3,
+     {
+      "nested": true
+     },
+     [
+      "x"
+     ],
+     "  "
+    ],
+    "known_titles": 7,
+    "description_summary": true,
+    "job_url": null,
+    "source_url": " https://studio.example.com/careers "
+   },
+   "out": {
+    "job_title": "Technical Artist",
+    "company_name": "42",
+    "job_url": "https://studio.example.com/careers",
+    "team": "art",
+    "location": "Paris, Remote",
+    "work_model": null,
+    "seniority": null,
+    "contract_type": null,
+    "remote_friendly": true,
+    "compensation": null,
+    "description_summary": null,
+    "skills": [
+     "Houdini",
+     "3"
+    ],
+    "known_titles": [
+     "7"
+    ],
+    "source_url": "https://studio.example.com/careers",
+    "shared_link": false
+   }
+  },
+  {
+   "in": {
+    "team": 3,
+    "remote_friendly": "No",
+    "job_title": ""
+   },
+   "out": {
+    "job_title": "Unknown Role",
+    "company_name": "Unknown Studio",
+    "job_url": "",
+    "team": "3",
+    "location": null,
+    "work_model": null,
+    "seniority": null,
+    "contract_type": null,
+    "remote_friendly": false,
+    "compensation": null,
+    "description_summary": null,
+    "skills": [],
+    "known_titles": [],
+    "source_url": null,
+    "shared_link": false
+   }
+  },
+  {
+   "in": {
+    "job_title": "X",
+    "salary": "40k",
+    "highlights": "Great team",
+    "portfolio_titles": [
+     "Game A"
+    ],
+    "team": "Game Design"
+   },
+   "out": {
+    "job_title": "X",
+    "company_name": "Unknown Studio",
+    "job_url": "",
+    "team": "game_design",
+    "location": null,
+    "work_model": null,
+    "seniority": null,
+    "contract_type": null,
+    "remote_friendly": null,
+    "compensation": "40k",
+    "description_summary": "Great team",
+    "skills": [],
+    "known_titles": [
+     "Game A"
+    ],
+    "source_url": null,
+    "shared_link": false
+   }
+  },
+  {
+   "in": {
+    "job_title": "X",
+    "compensation": 45000.0,
+    "remote_friendly": 0,
+    "team": [
+     3,
+     "  ",
+     "qa"
+    ],
+    "known_titles": 0,
+    "portfolio_titles": "B, C"
+   },
+   "out": {
+    "job_title": "X",
+    "company_name": "Unknown Studio",
+    "job_url": "",
+    "team": "qa",
+    "location": null,
+    "work_model": null,
+    "seniority": null,
+    "contract_type": null,
+    "remote_friendly": false,
+    "compensation": "45000.0",
+    "description_summary": null,
+    "skills": [],
+    "known_titles": [
+     "B",
+     "C"
+    ],
+    "source_url": null,
+    "shared_link": false
+   }
+  },
+  {
+   "in": {
+    "job_title": "X",
+    "compensation": 45000,
+    "remote_friendly": 2.5,
+    "team": {
+     "a": 1
+    },
+    "skills": "a, ,b,",
+    "shared_link": "true"
+   },
+   "out": {
+    "job_title": "X",
+    "company_name": "Unknown Studio",
+    "job_url": "",
+    "team": "dev",
+    "location": null,
+    "work_model": null,
+    "seniority": null,
+    "contract_type": null,
+    "remote_friendly": true,
+    "compensation": "45000",
+    "description_summary": null,
+    "skills": [
+     "a",
+     "b"
+    ],
+    "known_titles": [],
+    "source_url": null,
+    "shared_link": false
+   }
+  },
+  {
+   "in": {
+    "job_title": "X",
+    "remote_friendly": "maybe",
+    "team": true,
+    "skills": true,
+    "shared_link": true,
+    "work_model": [
+     "Remote",
+     true,
+     null,
+     1.5
+    ]
+   },
+   "out": {
+    "job_title": "X",
+    "company_name": "Unknown Studio",
+    "job_url": "",
+    "team": "dev",
+    "location": null,
+    "work_model": "Remote, 1.5",
+    "seniority": null,
+    "contract_type": null,
+    "remote_friendly": null,
+    "compensation": null,
+    "description_summary": null,
+    "skills": [],
+    "known_titles": [],
+    "source_url": null,
+    "shared_link": true
+   }
+  }
+ ],
+ "extract_jobs": [
+  {
+   "in": "[{\"job_title\": \"Producer\", \"team\": \"others\"}, {\"job_title\": \"Gameplay Programmer\", \"team\": \"dev\"}]",
+   "out": [
+    {
+     "job_title": "Producer",
+     "team": "others"
+    },
+    {
+     "job_title": "Gameplay Programmer",
+     "team": "dev"
+    }
+   ]
+  },
+  {
+   "in": "{\"job_title\": \"Designer\", \"team\": \"game_design\"}",
+   "out": [
+    {
+     "job_title": "Designer",
+     "team": "game_design"
+    }
+   ]
+  },
+  {
+   "in": "{not valid json}",
+   "out": []
+  },
+  {
+   "in": "[\"not\", \"objects\"]",
+   "out": []
+  },
+  {
+   "in": "{\"jobs\": [{\"job_title\": \"Producer\"}, {\"job_title\": \"Animator\"}]}",
+   "out": [
+    {
+     "job_title": "Producer"
+    },
+    {
+     "job_title": "Animator"
+    }
+   ]
+  },
+  {
+   "in": "{\"job_title\": \"Tech Artist\", \"skills\": [\"Houdini\", \"Python\"]}",
+   "out": [
+    {
+     "job_title": "Tech Artist",
+     "skills": [
+      "Houdini",
+      "Python"
+     ]
+    }
+   ]
+  },
+  {
+   "in": "Here is what I found [see note 1]:\n{\"jobs\": [{\"job_title\": \"Level Designer\", \"skills\": [\"Unreal\"]}]}\nLet me know if you need more.",
+   "out": [
+    {
+     "job_title": "Level Designer",
+     "skills": [
+      "Unreal"
+     ]
+    }
+   ]
+  },
+  {
+   "in": "```json\n{\"jobs\": [{\"job_title\": \"QA Lead\"}]}\n```",
+   "out": [
+    {
+     "job_title": "QA Lead"
+    }
+   ]
+  },
+  {
+   "in": "{\"jobs\": []}",
+   "out": []
+  },
+  {
+   "in": "{\"jobs\": [{\"job_title\": \"A\"}, {\"job_title\": \"B\"}, {\"job_tit",
+   "out": []
+  },
+  {
+   "in": "Here you go: [{\"job_title\": \"A\"}, {\"job_title\": \"B\"",
+   "out": []
+  },
+  {
+   "in": "{\"jobs\": [{\"job_title\": \"A\", \"skills\": [\"x\"]}",
+   "out": []
+  },
+  {
+   "in": "Result [1]: {\"jobs\": [{\"job_title\": \"Artist [Senior] }\", \"company_name\": \"Say \\\"hi\\\" {\"}]}",
+   "out": [
+    {
+     "job_title": "Artist [Senior] }",
+     "company_name": "Say \"hi\" {"
+    }
+   ]
+  },
+  {
+   "in": "{\"jobs\": {\"job_title\": \"Solo\"}}",
+   "out": [
+    {
+     "job_title": "Solo"
+    }
+   ]
+  },
+  {
+   "in": "{\"jobs\": \"none\"}",
+   "out": []
+  },
+  {
+   "in": "{\"foo\": 1}",
+   "out": []
+  },
+  {
+   "in": "{\"foo\": 1} {\"jobs\": [{\"job_title\": \"Second\"}]}",
+   "out": [
+    {
+     "job_title": "Second"
+    }
+   ]
+  },
+  {
+   "in": "{\"jobs\": []} {\"jobs\": [{\"job_title\": \"After empty\"}]}",
+   "out": [
+    {
+     "job_title": "After empty"
+    }
+   ]
+  },
+  {
+   "in": "[]",
+   "out": []
+  },
+  {
+   "in": "[1, {\"job_title\": \"Mixed\"}]",
+   "out": [
+    {
+     "job_title": "Mixed"
+    }
+   ]
+  },
+  {
+   "in": "```\n{\"jobs\": [{\"job_title\": \"Fence no lang\"}]}\n```",
+   "out": [
+    {
+     "job_title": "Fence no lang"
+    }
+   ]
+  },
+  {
+   "in": "```json\n{\"jobs\": [{\"job_title\": \"Fence\"}]}\n``` trailing",
+   "out": [
+    {
+     "job_title": "Fence"
+    }
+   ]
+  },
+  {
+   "in": "text ```json {\"jobs\": [{\"job_title\": \"Inline fence\"}]} ```",
+   "out": [
+    {
+     "job_title": "Inline fence"
+    }
+   ]
+  },
+  {
+   "in": "{\"job_title\": \"dup\", \"job_title\": \"dup2\"}",
+   "out": [
+    {
+     "job_title": "dup2"
+    }
+   ]
+  },
+  {
+   "in": "{\"jobs\": [{\"title\": \"no known keys\"}]}",
+   "out": [
+    {
+     "title": "no known keys"
+    }
+   ]
+  },
+  {
+   "in": "[{\"title\": \"no known keys in list\"}]",
+   "out": [
+    {
+     "title": "no known keys in list"
+    }
+   ]
+  },
+  {
+   "in": "{\"title\": \"no known keys\"}",
+   "out": []
+  },
+  {
+   "in": "",
+   "out": []
+  },
+  {
+   "in": "   ",
+   "out": []
+  },
+  {
+   "in": "\"just a string\"",
+   "out": []
+  },
+  {
+   "in": "{\"jobs\": [1, 2]}",
+   "out": []
+  },
+  {
+   "in": "{\"jobs\": null}",
+   "out": []
+  },
+  {
+   "in": "prefix \"quote [ignored] {\"jobs\": [{\"job_title\": \"after stray quote\"}]}",
+   "out": [
+    {
+     "job_title": "after stray quote"
+    }
+   ]
+  }
+ ],
+ "build_links_section": [
+  {
+   "links": [
+    "https://www.studio.example.com/about",
+    "https://www.studio.example.com/blog/post",
+    "https://jobs.lever.co/studio/42",
+    "https://studio.example.com/careers/senior-artist",
+    "https://studio.example.com/contact",
+    "https://studio.example.com/en/open-positions/7",
+    "https://studio.example.com/apply?id=3",
+    "https://studio.example.com/team/vacancies"
+   ],
+   "source_url": "https://www.studio.example.com/careers",
+   "labels": {},
+   "out": "\nLinks found on the page, each followed by its link text when it has one. For each job, set job_url to the exact link from this list whose text or address shows that it is that specific posting. Never give the same job_url to two different jobs, and never use links to other offers (similar or recommended jobs), social profiles or generic pages: omit job_url if no link clearly matches.\n- https://jobs.lever.co/studio/42\n- https://studio.example.com/careers/senior-artist\n- https://studio.example.com/en/open-positions/7\n- https://studio.example.com/apply?id=3\n- https://studio.example.com/team/vacancies\n- https://www.studio.example.com/about\n- https://www.studio.example.com/blog/post\n- https://studio.example.com/contact\n"
+  },
+  {
+   "links": [
+    "https://jobs.lever.co/studio/42",
+    "https://www.linkedin.com/company/studio",
+    "https://jobs.lever.co/studio/43",
+    "mailto:a@b.c",
+    " https://jobs.lever.co/studio/42 ",
+    "HTTPS://Jobs.Lever.co/studio/44",
+    "https://studio.example.com/x?job=1"
+   ],
+   "source_url": "https://studio.example.com/careers",
+   "labels": {
+    "https://jobs.lever.co/studio/42": "Senior\n  Game Designer",
+    "https://www.linkedin.com/company/studio": "Follow us",
+    "https://jobs.lever.co/studio/43": "   "
+   },
+   "out": "\nLinks found on the page, each followed by its link text when it has one. For each job, set job_url to the exact link from this list whose text or address shows that it is that specific posting. Never give the same job_url to two different jobs, and never use links to other offers (similar or recommended jobs), social profiles or generic pages: omit job_url if no link clearly matches.\n- https://jobs.lever.co/studio/42 | link text: Senior Game Designer\n- https://www.linkedin.com/company/studio | link text: Follow us\n- https://jobs.lever.co/studio/43\n- HTTPS://Jobs.Lever.co/studio/44\n- https://studio.example.com/x?job=1\n"
+  },
+  {
+   "links": [],
+   "source_url": "https://studio.example.com/careers",
+   "labels": {},
+   "out": ""
+  }
+ ],
+ "trim": [
+  {
+   "value": "abcdef",
+   "limit": 10,
+   "out": "abcdef"
+  },
+  {
+   "value": "abcdef",
+   "limit": 4,
+   "out": "abc…"
+  },
+  {
+   "value": null,
+   "limit": 5,
+   "out": ""
+  },
+  {
+   "value": "abcdef",
+   "limit": 1,
+   "out": "a"
+  },
+  {
+   "value": "abcdef",
+   "limit": 0,
+   "out": ""
+  },
+  {
+   "value": 123,
+   "limit": 2,
+   "out": "1…"
+  },
+  {
+   "value": "éééé",
+   "limit": 3,
+   "out": "éé…"
+  },
+  {
+   "value": "abc",
+   "limit": 3,
+   "out": "abc"
+  }
+ ],
+ "extract_page": [
+  {
+   "media_type": "text/html",
+   "base_url": "https://www.studio.example.com/careers/",
+   "body": "<!DOCTYPE html><html><head><title>Senior Artist &amp; Co - Studio</title><meta charset=\"utf-8\">\n<!-- a comment --><template><p>tpl text</p></template></head>\n<body><header>Top banner <a href=\"/home\">Home</a></header>\n<p>Hello <b>world</b>!&nbsp;</p><p>Line two   spaced</p>\n<article><header><h1>Job title in article header</h1></header><footer>Article footer kept</footer></article>\n<section><div><footer>Section footer kept</footer></div></section>\n<div class=\"related-posts\">Related block</div>\n<a href=\"https://jobs.example.com/1#frag\" title=\"T1\"></a>\n<a href=\"  /rel/path?x=1  \">  Rel   link  </a>\n<a href=\"HTTPS://Upper.example.com/A\">Upper</a>\n<a href=\"ftp://x/y\">ftp</a>\n<a href=\"#top\">Top</a>\n<a href=\"?page=2\">Next</a>\n<img alt=\"logo\" src=\"x.png\"><svg><text>svg text</text></svg><noscript>ns</noscript>\n<nav>navtext <a href=\"/nav-link\">Nav</a></nav>\n<footer>Page footer</footer>\n<textarea>ta text</textarea><select><option>opt</option></select>\n<p>Caf&#233; &lt;tag&gt;</p>\n</body></html>",
+   "text": "Senior Artist & Co - Studio\nHello\nworld\n!\nLine two   spaced\nJob title in article header\nArticle footer kept\nSection footer kept\nRelated block\nRel   link\nUpper\nftp\nTop\nNext\nta text\nopt\nCafé <tag>",
+   "links": [
+    "https://jobs.example.com/1",
+    "https://www.studio.example.com/rel/path?x=1",
+    "https://Upper.example.com/A",
+    "https://www.studio.example.com/careers/",
+    "https://www.studio.example.com/careers/?page=2"
+   ],
+   "link_labels": {
+    "https://jobs.example.com/1": "T1",
+    "https://www.studio.example.com/rel/path?x=1": "Rel link",
+    "https://Upper.example.com/A": "Upper",
+    "https://www.studio.example.com/careers/": "Top",
+    "https://www.studio.example.com/careers/?page=2": "Next"
+   }
+  },
+  {
+   "media_type": "text/html",
+   "base_url": "https://fr.linkedin.com/posts/x",
+   "body": "<p>x</p><div class='related-posts'>Other post <a href='https://ats.example.com/1'>Apply</a></div>",
+   "text": "x",
+   "links": [],
+   "link_labels": {}
+  },
+  {
+   "media_type": "text/plain",
+   "base_url": "https://x.com",
+   "body": "  a \r\n\r\n b \f c\u001c d   ",
+   "text": "a\nb\nc\nd",
+   "links": [],
+   "link_labels": {}
+  }
+ ]
+}

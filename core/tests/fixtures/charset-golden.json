@@ -1,0 +1,3327 @@
+{
+"labels": [
+{
+"label": "l1",
+"module": "latin_1"
+},
+{
+"label": "l2",
+"module": "iso8859_2"
+},
+{
+"label": "l3",
+"module": "iso8859_3"
+},
+{
+"label": "l4",
+"module": "iso8859_4"
+},
+{
+"label": "l5",
+"module": "iso8859_9"
+},
+{
+"label": "l6",
+"module": "iso8859_10"
+},
+{
+"label": "l9",
+"module": "iso8859_15"
+},
+{
+"label": "866",
+"module": "cp866"
+},
+{
+"label": "mac",
+"module": null
+},
+{
+"label": "koi",
+"module": null
+},
+{
+"label": "gbk",
+"module": "gbk"
+},
+{
+"label": "big5",
+"module": "big5"
+},
+{
+"label": "utf8",
+"module": "utf_8"
+},
+{
+"label": "koi8",
+"module": null
+},
+{
+"label": "sjis",
+"module": "shift_jis"
+},
+{
+"label": "ucs-2",
+"module": null
+},
+{
+"label": "ms932",
+"module": "cp932"
+},
+{
+"label": "cp866",
+"module": "cp866"
+},
+{
+"label": "utf-8",
+"module": "utf_8"
+},
+{
+"label": "cp819",
+"module": "latin_1"
+},
+{
+"label": "ascii",
+"module": "ascii"
+},
+{
+"label": "x-gbk",
+"module": null
+},
+{
+"label": "greek",
+"module": "iso8859_7"
+},
+{
+"label": "cp1250",
+"module": "cp1250"
+},
+{
+"label": "cp1251",
+"module": "cp1251"
+},
+{
+"label": "latin1",
+"module": "latin_1"
+},
+{
+"label": "gb2312",
+"module": "gb2312"
+},
+{
+"label": "cp1252",
+"module": "cp1252"
+},
+{
+"label": "latin2",
+"module": "iso8859_2"
+},
+{
+"label": "cp1253",
+"module": "cp1253"
+},
+{
+"label": "latin3",
+"module": "iso8859_3"
+},
+{
+"label": "cp1254",
+"module": "cp1254"
+},
+{
+"label": "latin4",
+"module": "iso8859_4"
+},
+{
+"label": "cp1255",
+"module": "cp1255"
+},
+{
+"label": "csbig5",
+"module": "big5"
+},
+{
+"label": "latin5",
+"module": "iso8859_9"
+},
+{
+"label": "utf-16",
+"module": "utf_16"
+},
+{
+"label": "cp1256",
+"module": "cp1256"
+},
+{
+"label": "ibm866",
+"module": "cp866"
+},
+{
+"label": "latin6",
+"module": "iso8859_10"
+},
+{
+"label": "cp1257",
+"module": "cp1257"
+},
+{
+"label": "cp1258",
+"module": "cp1258"
+},
+{
+"label": "greek8",
+"module": "iso8859_7"
+},
+{
+"label": "ibm819",
+"module": "latin_1"
+},
+{
+"label": "arabic",
+"module": "iso8859_6"
+},
+{
+"label": "visual",
+"module": null
+},
+{
+"label": "korean",
+"module": "euc_kr"
+},
+{
+"label": "euc-jp",
+"module": "euc_jp"
+},
+{
+"label": "koi8-r",
+"module": "koi8_r"
+},
+{
+"label": "koi8_r",
+"module": "koi8_r"
+},
+{
+"label": "euc-kr",
+"module": "euc_kr"
+},
+{
+"label": "x-sjis",
+"module": null
+},
+{
+"label": "koi8-u",
+"module": "koi8_u"
+},
+{
+"label": "hebrew",
+"module": "iso8859_8"
+},
+{
+"label": "tis-620",
+"module": "tis_620"
+},
+{
+"label": "gb18030",
+"module": "gb18030"
+},
+{
+"label": "ksc5601",
+"module": "euc_kr"
+},
+{
+"label": "gb_2312",
+"module": null
+},
+{
+"label": "dos-874",
+"module": null
+},
+{
+"label": "cn-big5",
+"module": null
+},
+{
+"label": "unicode",
+"module": null
+},
+{
+"label": "chinese",
+"module": "gb2312"
+},
+{
+"label": "logical",
+"module": null
+},
+{
+"label": "cskoi8r",
+"module": "koi8_r"
+},
+{
+"label": "cseuckr",
+"module": null
+},
+{
+"label": "koi8-ru",
+"module": null
+},
+{
+"label": "x-cp1250",
+"module": null
+},
+{
+"label": "ksc_5601",
+"module": null
+},
+{
+"label": "x-cp1251",
+"module": null
+},
+{
+"label": "iso88591",
+"module": null
+},
+{
+"label": "csgb2312",
+"module": null
+},
+{
+"label": "x-cp1252",
+"module": null
+},
+{
+"label": "iso88592",
+"module": null
+},
+{
+"label": "x-cp1253",
+"module": null
+},
+{
+"label": "iso88593",
+"module": null
+},
+{
+"label": "ecma-114",
+"module": "iso8859_6"
+},
+{
+"label": "x-cp1254",
+"module": null
+},
+{
+"label": "iso88594",
+"module": null
+},
+{
+"label": "x-cp1255",
+"module": null
+},
+{
+"label": "iso88595",
+"module": null
+},
+{
+"label": "x-x-big5",
+"module": null
+},
+{
+"label": "x-cp1256",
+"module": null
+},
+{
+"label": "csibm866",
+"module": "cp866"
+},
+{
+"label": "iso88596",
+"module": null
+},
+{
+"label": "x-cp1257",
+"module": null
+},
+{
+"label": "iso88597",
+"module": null
+},
+{
+"label": "asmo-708",
+"module": "iso8859_6"
+},
+{
+"label": "ecma-118",
+"module": "iso8859_7"
+},
+{
+"label": "elot_928",
+"module": "iso8859_7"
+},
+{
+"label": "x-cp1258",
+"module": null
+},
+{
+"label": "iso88598",
+"module": null
+},
+{
+"label": "iso88599",
+"module": null
+},
+{
+"label": "cyrillic",
+"module": "iso8859_5"
+},
+{
+"label": "utf-16be",
+"module": "utf_16_be"
+},
+{
+"label": "utf-16le",
+"module": "utf_16_le"
+},
+{
+"label": "us-ascii",
+"module": "ascii"
+},
+{
+"label": "ms_kanji",
+"module": "cp932"
+},
+{
+"label": "x-euc-jp",
+"module": null
+},
+{
+"label": "iso885910",
+"module": null
+},
+{
+"label": "iso8859-1",
+"module": "latin_1"
+},
+{
+"label": "iso885911",
+"module": null
+},
+{
+"label": "iso8859-2",
+"module": "iso8859_2"
+},
+{
+"label": "iso8859-3",
+"module": "iso8859_3"
+},
+{
+"label": "iso885913",
+"module": null
+},
+{
+"label": "iso8859-4",
+"module": "iso8859_4"
+},
+{
+"label": "iso885914",
+"module": null
+},
+{
+"label": "iso8859-5",
+"module": "iso8859_5"
+},
+{
+"label": "iso885915",
+"module": null
+},
+{
+"label": "iso8859-6",
+"module": "iso8859_6"
+},
+{
+"label": "iso8859-7",
+"module": "iso8859_7"
+},
+{
+"label": "iso8859-8",
+"module": "iso8859_8"
+},
+{
+"label": "iso-ir-58",
+"module": "gb2312"
+},
+{
+"label": "iso8859-9",
+"module": "iso8859_9"
+},
+{
+"label": "csunicode",
+"module": null
+},
+{
+"label": "macintosh",
+"module": "mac_roman"
+},
+{
+"label": "shift-jis",
+"module": "shift_jis"
+},
+{
+"label": "shift_jis",
+"module": "shift_jis"
+},
+{
+"label": "iso-ir-100",
+"module": "latin_1"
+},
+{
+"label": "iso8859-10",
+"module": "iso8859_10"
+},
+{
+"label": "iso-ir-110",
+"module": "iso8859_4"
+},
+{
+"label": "gb_2312-80",
+"module": null
+},
+{
+"label": "iso-8859-1",
+"module": "latin_1"
+},
+{
+"label": "iso_8859-1",
+"module": "latin_1"
+},
+{
+"label": "iso-ir-101",
+"module": "iso8859_2"
+},
+{
+"label": "iso8859-11",
+"module": "iso8859_11"
+},
+{
+"label": "iso-8859-2",
+"module": "iso8859_2"
+},
+{
+"label": "iso_8859-2",
+"module": "iso8859_2"
+},
+{
+"label": "hz-gb-2312",
+"module": "hz"
+},
+{
+"label": "iso-8859-3",
+"module": "iso8859_3"
+},
+{
+"label": "iso_8859-3",
+"module": "iso8859_3"
+},
+{
+"label": "iso8859-13",
+"module": "iso8859_13"
+},
+{
+"label": "iso-8859-4",
+"module": "iso8859_4"
+},
+{
+"label": "iso_8859-4",
+"module": "iso8859_4"
+},
+{
+"label": "iso8859-14",
+"module": "iso8859_14"
+},
+{
+"label": "iso-ir-144",
+"module": "iso8859_5"
+},
+{
+"label": "iso-8859-5",
+"module": "iso8859_5"
+},
+{
+"label": "iso_8859-5",
+"module": "iso8859_5"
+},
+{
+"label": "iso8859-15",
+"module": "iso8859_15"
+},
+{
+"label": "iso-8859-6",
+"module": "iso8859_6"
+},
+{
+"label": "iso_8859-6",
+"module": "iso8859_6"
+},
+{
+"label": "iso-ir-126",
+"module": "iso8859_7"
+},
+{
+"label": "iso-8859-7",
+"module": "iso8859_7"
+},
+{
+"label": "iso_8859-7",
+"module": "iso8859_7"
+},
+{
+"label": "iso-ir-127",
+"module": "iso8859_6"
+},
+{
+"label": "iso-ir-157",
+"module": "iso8859_10"
+},
+{
+"label": "iso-8859-8",
+"module": "iso8859_8"
+},
+{
+"label": "iso_8859-8",
+"module": "iso8859_8"
+},
+{
+"label": "iso-ir-138",
+"module": "iso8859_8"
+},
+{
+"label": "iso-ir-148",
+"module": "iso8859_9"
+},
+{
+"label": "iso-8859-9",
+"module": "iso8859_9"
+},
+{
+"label": "iso_8859-9",
+"module": "iso8859_9"
+},
+{
+"label": "iso-ir-109",
+"module": "iso8859_3"
+},
+{
+"label": "iso-ir-149",
+"module": null
+},
+{
+"label": "big5-hkscs",
+"module": "big5hkscs"
+},
+{
+"label": "csshiftjis",
+"module": "shift_jis"
+},
+{
+"label": "iso-8859-10",
+"module": "iso8859_10"
+},
+{
+"label": "iso-8859-11",
+"module": "iso8859_11"
+},
+{
+"label": "csisolatin1",
+"module": "latin_1"
+},
+{
+"label": "csisolatin2",
+"module": "iso8859_2"
+},
+{
+"label": "iso-8859-13",
+"module": "iso8859_13"
+},
+{
+"label": "csisolatin3",
+"module": "iso8859_3"
+},
+{
+"label": "iso-8859-14",
+"module": "iso8859_14"
+},
+{
+"label": "windows-874",
+"module": null
+},
+{
+"label": "csisolatin4",
+"module": "iso8859_4"
+},
+{
+"label": "iso-8859-15",
+"module": "iso8859_15"
+},
+{
+"label": "iso_8859-15",
+"module": "iso8859_15"
+},
+{
+"label": "csisolatin5",
+"module": "iso8859_9"
+},
+{
+"label": "iso-8859-16",
+"module": "iso8859_16"
+},
+{
+"label": "csisolatin6",
+"module": "iso8859_10"
+},
+{
+"label": "windows-949",
+"module": null
+},
+{
+"label": "csisolatin9",
+"module": null
+},
+{
+"label": "csiso88596e",
+"module": null
+},
+{
+"label": "csiso88598e",
+"module": null
+},
+{
+"label": "unicodefffe",
+"module": null
+},
+{
+"label": "unicodefeff",
+"module": null
+},
+{
+"label": "csmacintosh",
+"module": null
+},
+{
+"label": "csiso88596i",
+"module": null
+},
+{
+"label": "csiso88598i",
+"module": null
+},
+{
+"label": "windows-31j",
+"module": "cp932"
+},
+{
+"label": "x-mac-roman",
+"module": null
+},
+{
+"label": "iso-2022-cn",
+"module": null
+},
+{
+"label": "iso-2022-jp",
+"module": "iso2022_jp"
+},
+{
+"label": "csiso2022jp",
+"module": "iso2022_jp"
+},
+{
+"label": "iso-2022-kr",
+"module": "iso2022_kr"
+},
+{
+"label": "csiso2022kr",
+"module": "iso2022_kr"
+},
+{
+"label": "replacement",
+"module": null
+},
+{
+"label": "windows-1250",
+"module": "cp1250"
+},
+{
+"label": "windows-1251",
+"module": "cp1251"
+},
+{
+"label": "windows-1252",
+"module": "cp1252"
+},
+{
+"label": "windows-1253",
+"module": "cp1253"
+},
+{
+"label": "windows-1254",
+"module": "cp1254"
+},
+{
+"label": "windows-1255",
+"module": "cp1255"
+},
+{
+"label": "windows-1256",
+"module": "cp1256"
+},
+{
+"label": "windows-1257",
+"module": "cp1257"
+},
+{
+"label": "windows-1258",
+"module": "cp1258"
+},
+{
+"label": "iso-8859-6-e",
+"module": null
+},
+{
+"label": "iso-8859-8-e",
+"module": null
+},
+{
+"label": "iso-8859-6-i",
+"module": null
+},
+{
+"label": "iso-8859-8-i",
+"module": null
+},
+{
+"label": "sun_eu_greek",
+"module": null
+},
+{
+"label": "csksc56011987",
+"module": null
+},
+{
+"label": "unicode20utf8",
+"module": null
+},
+{
+"label": "unicode11utf8",
+"module": null
+},
+{
+"label": "ks_c_5601-1987",
+"module": "euc_kr"
+},
+{
+"label": "ansi_x3.4-1968",
+"module": "ascii"
+},
+{
+"label": "ks_c_5601-1989",
+"module": null
+},
+{
+"label": "x-mac-cyrillic",
+"module": null
+},
+{
+"label": "x-user-defined",
+"module": null
+},
+{
+"label": "csiso58gb231280",
+"module": "gb2312"
+},
+{
+"label": "iso-10646-ucs-2",
+"module": null
+},
+{
+"label": "iso_8859-1:1987",
+"module": "latin_1"
+},
+{
+"label": "iso_8859-2:1987",
+"module": "iso8859_2"
+},
+{
+"label": "iso_8859-6:1987",
+"module": "iso8859_6"
+},
+{
+"label": "iso_8859-7:1987",
+"module": "iso8859_7"
+},
+{
+"label": "iso_8859-3:1988",
+"module": "iso8859_3"
+},
+{
+"label": "iso_8859-4:1988",
+"module": "iso8859_4"
+},
+{
+"label": "iso_8859-5:1988",
+"module": "iso8859_5"
+},
+{
+"label": "iso_8859-8:1988",
+"module": "iso8859_8"
+},
+{
+"label": "x-unicode20utf8",
+"module": null
+},
+{
+"label": "iso_8859-9:1989",
+"module": "iso8859_9"
+},
+{
+"label": "csisolatingreek",
+"module": "iso8859_7"
+},
+{
+"label": "x-mac-ukrainian",
+"module": null
+},
+{
+"label": "iso-2022-cn-ext",
+"module": null
+},
+{
+"label": "csisolatinarabic",
+"module": "iso8859_6"
+},
+{
+"label": "csisolatinhebrew",
+"module": "iso8859_8"
+},
+{
+"label": "unicode-1-1-utf-8",
+"module": null
+},
+{
+"label": "csisolatincyrillic",
+"module": "iso8859_5"
+},
+{
+"label": "cseucpkdfmtjapanese",
+"module": null
+},
+{
+"label": "037",
+"module": "cp037"
+},
+{
+"label": "1026",
+"module": "cp1026"
+},
+{
+"label": "1125",
+"module": "cp1125"
+},
+{
+"label": "1140",
+"module": "cp1140"
+},
+{
+"label": "1250",
+"module": "cp1250"
+},
+{
+"label": "1251",
+"module": "cp1251"
+},
+{
+"label": "1252",
+"module": "cp1252"
+},
+{
+"label": "1253",
+"module": "cp1253"
+},
+{
+"label": "1254",
+"module": "cp1254"
+},
+{
+"label": "1255",
+"module": "cp1255"
+},
+{
+"label": "1256",
+"module": "cp1256"
+},
+{
+"label": "1257",
+"module": "cp1257"
+},
+{
+"label": "1258",
+"module": "cp1258"
+},
+{
+"label": "273",
+"module": "cp273"
+},
+{
+"label": "424",
+"module": "cp424"
+},
+{
+"label": "437",
+"module": "cp437"
+},
+{
+"label": "500",
+"module": "cp500"
+},
+{
+"label": "646",
+"module": "ascii"
+},
+{
+"label": "775",
+"module": "cp775"
+},
+{
+"label": "850",
+"module": "cp850"
+},
+{
+"label": "852",
+"module": "cp852"
+},
+{
+"label": "855",
+"module": "cp855"
+},
+{
+"label": "857",
+"module": "cp857"
+},
+{
+"label": "858",
+"module": "cp858"
+},
+{
+"label": "860",
+"module": "cp860"
+},
+{
+"label": "861",
+"module": "cp861"
+},
+{
+"label": "862",
+"module": "cp862"
+},
+{
+"label": "863",
+"module": "cp863"
+},
+{
+"label": "864",
+"module": "cp864"
+},
+{
+"label": "865",
+"module": "cp865"
+},
+{
+"label": "869",
+"module": "cp869"
+},
+{
+"label": "8859",
+"module": "latin_1"
+},
+{
+"label": "932",
+"module": "cp932"
+},
+{
+"label": "936",
+"module": "gbk"
+},
+{
+"label": "949",
+"module": "cp949"
+},
+{
+"label": "950",
+"module": "cp950"
+},
+{
+"label": "ansi",
+"module": null
+},
+{
+"label": "ansi_x3.4_1968",
+"module": "ascii"
+},
+{
+"label": "ansi_x3.4_1986",
+"module": "ascii"
+},
+{
+"label": "ansi_x3_4_1968",
+"module": "ascii"
+},
+{
+"label": "asmo_708",
+"module": "iso8859_6"
+},
+{
+"label": "base64",
+"module": "base64_codec"
+},
+{
+"label": "base_64",
+"module": "base64_codec"
+},
+{
+"label": "big5_hkscs",
+"module": "big5hkscs"
+},
+{
+"label": "big5_tw",
+"module": "big5"
+},
+{
+"label": "bz2",
+"module": "bz2_codec"
+},
+{
+"label": "cp1051",
+"module": "hp_roman8"
+},
+{
+"label": "cp1361",
+"module": "johab"
+},
+{
+"label": "cp154",
+"module": "ptcp154"
+},
+{
+"label": "cp367",
+"module": "ascii"
+},
+{
+"label": "cp65001",
+"module": "utf_8"
+},
+{
+"label": "cp866u",
+"module": "cp1125"
+},
+{
+"label": "cp936",
+"module": "gbk"
+},
+{
+"label": "cp_gr",
+"module": "cp869"
+},
+{
+"label": "cp_is",
+"module": "cp861"
+},
+{
+"label": "csHPRoman8",
+"module": null
+},
+{
+"label": "csascii",
+"module": "ascii"
+},
+{
+"label": "csibm037",
+"module": "cp037"
+},
+{
+"label": "csibm1026",
+"module": "cp1026"
+},
+{
+"label": "csibm273",
+"module": "cp273"
+},
+{
+"label": "csibm424",
+"module": "cp424"
+},
+{
+"label": "csibm500",
+"module": "cp500"
+},
+{
+"label": "csibm855",
+"module": "cp855"
+},
+{
+"label": "csibm857",
+"module": "cp857"
+},
+{
+"label": "csibm858",
+"module": "cp858"
+},
+{
+"label": "csibm860",
+"module": "cp860"
+},
+{
+"label": "csibm861",
+"module": "cp861"
+},
+{
+"label": "csibm863",
+"module": "cp863"
+},
+{
+"label": "csibm864",
+"module": "cp864"
+},
+{
+"label": "csibm865",
+"module": "cp865"
+},
+{
+"label": "csibm869",
+"module": "cp869"
+},
+{
+"label": "cspc775baltic",
+"module": "cp775"
+},
+{
+"label": "cspc850multilingual",
+"module": "cp850"
+},
+{
+"label": "cspc862latinhebrew",
+"module": "cp862"
+},
+{
+"label": "cspc8codepage437",
+"module": "cp437"
+},
+{
+"label": "cspcp852",
+"module": "cp852"
+},
+{
+"label": "csptcp154",
+"module": "ptcp154"
+},
+{
+"label": "cyrillic_asian",
+"module": "ptcp154"
+},
+{
+"label": "dbcs",
+"module": null
+},
+{
+"label": "ebcdic_cp_be",
+"module": "cp500"
+},
+{
+"label": "ebcdic_cp_ca",
+"module": "cp037"
+},
+{
+"label": "ebcdic_cp_ch",
+"module": "cp500"
+},
+{
+"label": "ebcdic_cp_he",
+"module": "cp424"
+},
+{
+"label": "ebcdic_cp_nl",
+"module": "cp037"
+},
+{
+"label": "ebcdic_cp_us",
+"module": "cp037"
+},
+{
+"label": "ebcdic_cp_wt",
+"module": "cp037"
+},
+{
+"label": "ecma_114",
+"module": "iso8859_6"
+},
+{
+"label": "ecma_118",
+"module": "iso8859_7"
+},
+{
+"label": "euc_cn",
+"module": "gb2312"
+},
+{
+"label": "euc_jis2004",
+"module": "euc_jis_2004"
+},
+{
+"label": "euccn",
+"module": "gb2312"
+},
+{
+"label": "eucgb2312_cn",
+"module": "gb2312"
+},
+{
+"label": "eucjis2004",
+"module": "euc_jis_2004"
+},
+{
+"label": "eucjisx0213",
+"module": "euc_jisx0213"
+},
+{
+"label": "eucjp",
+"module": "euc_jp"
+},
+{
+"label": "euckr",
+"module": "euc_kr"
+},
+{
+"label": "gb18030_2000",
+"module": "gb18030"
+},
+{
+"label": "gb2312_1980",
+"module": "gb2312"
+},
+{
+"label": "gb2312_80",
+"module": "gb2312"
+},
+{
+"label": "hex",
+"module": "hex_codec"
+},
+{
+"label": "hkscs",
+"module": "big5hkscs"
+},
+{
+"label": "hz_gb",
+"module": "hz"
+},
+{
+"label": "hz_gb_2312",
+"module": "hz"
+},
+{
+"label": "hzgb",
+"module": "hz"
+},
+{
+"label": "ibm037",
+"module": "cp037"
+},
+{
+"label": "ibm039",
+"module": "cp037"
+},
+{
+"label": "ibm1026",
+"module": "cp1026"
+},
+{
+"label": "ibm1051",
+"module": "hp_roman8"
+},
+{
+"label": "ibm1125",
+"module": "cp1125"
+},
+{
+"label": "ibm1140",
+"module": "cp1140"
+},
+{
+"label": "ibm273",
+"module": "cp273"
+},
+{
+"label": "ibm367",
+"module": "ascii"
+},
+{
+"label": "ibm424",
+"module": "cp424"
+},
+{
+"label": "ibm437",
+"module": "cp437"
+},
+{
+"label": "ibm500",
+"module": "cp500"
+},
+{
+"label": "ibm775",
+"module": "cp775"
+},
+{
+"label": "ibm850",
+"module": "cp850"
+},
+{
+"label": "ibm852",
+"module": "cp852"
+},
+{
+"label": "ibm855",
+"module": "cp855"
+},
+{
+"label": "ibm857",
+"module": "cp857"
+},
+{
+"label": "ibm858",
+"module": "cp858"
+},
+{
+"label": "ibm860",
+"module": "cp860"
+},
+{
+"label": "ibm861",
+"module": "cp861"
+},
+{
+"label": "ibm862",
+"module": "cp862"
+},
+{
+"label": "ibm863",
+"module": "cp863"
+},
+{
+"label": "ibm864",
+"module": "cp864"
+},
+{
+"label": "ibm865",
+"module": "cp865"
+},
+{
+"label": "ibm869",
+"module": "cp869"
+},
+{
+"label": "iso2022jp",
+"module": "iso2022_jp"
+},
+{
+"label": "iso2022jp_1",
+"module": "iso2022_jp_1"
+},
+{
+"label": "iso2022jp_2",
+"module": "iso2022_jp_2"
+},
+{
+"label": "iso2022jp_2004",
+"module": "iso2022_jp_2004"
+},
+{
+"label": "iso2022jp_3",
+"module": "iso2022_jp_3"
+},
+{
+"label": "iso2022jp_ext",
+"module": "iso2022_jp_ext"
+},
+{
+"label": "iso2022kr",
+"module": "iso2022_kr"
+},
+{
+"label": "iso646_us",
+"module": "ascii"
+},
+{
+"label": "iso8859",
+"module": "latin_1"
+},
+{
+"label": "iso8859_1",
+"module": "latin_1"
+},
+{
+"label": "iso_2022_jp",
+"module": "iso2022_jp"
+},
+{
+"label": "iso_2022_jp_1",
+"module": "iso2022_jp_1"
+},
+{
+"label": "iso_2022_jp_2",
+"module": "iso2022_jp_2"
+},
+{
+"label": "iso_2022_jp_2004",
+"module": "iso2022_jp_2004"
+},
+{
+"label": "iso_2022_jp_3",
+"module": "iso2022_jp_3"
+},
+{
+"label": "iso_2022_jp_ext",
+"module": "iso2022_jp_ext"
+},
+{
+"label": "iso_2022_kr",
+"module": "iso2022_kr"
+},
+{
+"label": "iso_646.irv_1991",
+"module": "ascii"
+},
+{
+"label": "iso_8859_1",
+"module": "latin_1"
+},
+{
+"label": "iso_8859_10",
+"module": "iso8859_10"
+},
+{
+"label": "iso_8859_10_1992",
+"module": "iso8859_10"
+},
+{
+"label": "iso_8859_11",
+"module": "iso8859_11"
+},
+{
+"label": "iso_8859_11_2001",
+"module": "iso8859_11"
+},
+{
+"label": "iso_8859_13",
+"module": "iso8859_13"
+},
+{
+"label": "iso_8859_14",
+"module": "iso8859_14"
+},
+{
+"label": "iso_8859_14_1998",
+"module": "iso8859_14"
+},
+{
+"label": "iso_8859_15",
+"module": "iso8859_15"
+},
+{
+"label": "iso_8859_16",
+"module": "iso8859_16"
+},
+{
+"label": "iso_8859_16_2001",
+"module": "iso8859_16"
+},
+{
+"label": "iso_8859_1_1987",
+"module": "latin_1"
+},
+{
+"label": "iso_8859_2",
+"module": "iso8859_2"
+},
+{
+"label": "iso_8859_2_1987",
+"module": "iso8859_2"
+},
+{
+"label": "iso_8859_3",
+"module": "iso8859_3"
+},
+{
+"label": "iso_8859_3_1988",
+"module": "iso8859_3"
+},
+{
+"label": "iso_8859_4",
+"module": "iso8859_4"
+},
+{
+"label": "iso_8859_4_1988",
+"module": "iso8859_4"
+},
+{
+"label": "iso_8859_5",
+"module": "iso8859_5"
+},
+{
+"label": "iso_8859_5_1988",
+"module": "iso8859_5"
+},
+{
+"label": "iso_8859_6",
+"module": "iso8859_6"
+},
+{
+"label": "iso_8859_6_1987",
+"module": "iso8859_6"
+},
+{
+"label": "iso_8859_7",
+"module": "iso8859_7"
+},
+{
+"label": "iso_8859_7_1987",
+"module": "iso8859_7"
+},
+{
+"label": "iso_8859_8",
+"module": "iso8859_8"
+},
+{
+"label": "iso_8859_8_1988",
+"module": "iso8859_8"
+},
+{
+"label": "iso_8859_9",
+"module": "iso8859_9"
+},
+{
+"label": "iso_8859_9_1989",
+"module": "iso8859_9"
+},
+{
+"label": "iso_celtic",
+"module": "iso8859_14"
+},
+{
+"label": "iso_ir_100",
+"module": "latin_1"
+},
+{
+"label": "iso_ir_101",
+"module": "iso8859_2"
+},
+{
+"label": "iso_ir_109",
+"module": "iso8859_3"
+},
+{
+"label": "iso_ir_110",
+"module": "iso8859_4"
+},
+{
+"label": "iso_ir_126",
+"module": "iso8859_7"
+},
+{
+"label": "iso_ir_127",
+"module": "iso8859_6"
+},
+{
+"label": "iso_ir_138",
+"module": "iso8859_8"
+},
+{
+"label": "iso_ir_144",
+"module": "iso8859_5"
+},
+{
+"label": "iso_ir_148",
+"module": "iso8859_9"
+},
+{
+"label": "iso_ir_157",
+"module": "iso8859_10"
+},
+{
+"label": "iso_ir_166",
+"module": "tis_620"
+},
+{
+"label": "iso_ir_199",
+"module": "iso8859_14"
+},
+{
+"label": "iso_ir_226",
+"module": "iso8859_16"
+},
+{
+"label": "iso_ir_58",
+"module": "gb2312"
+},
+{
+"label": "iso_ir_6",
+"module": "ascii"
+},
+{
+"label": "jisx0213",
+"module": "euc_jis_2004"
+},
+{
+"label": "ks_c_5601",
+"module": "euc_kr"
+},
+{
+"label": "ks_c_5601_1987",
+"module": "euc_kr"
+},
+{
+"label": "ks_x_1001",
+"module": "euc_kr"
+},
+{
+"label": "ksx1001",
+"module": "euc_kr"
+},
+{
+"label": "kz_1048",
+"module": "kz1048"
+},
+{
+"label": "l10",
+"module": "iso8859_16"
+},
+{
+"label": "l7",
+"module": "iso8859_13"
+},
+{
+"label": "l8",
+"module": "iso8859_14"
+},
+{
+"label": "latin",
+"module": "latin_1"
+},
+{
+"label": "latin10",
+"module": "iso8859_16"
+},
+{
+"label": "latin7",
+"module": "iso8859_13"
+},
+{
+"label": "latin8",
+"module": "iso8859_14"
+},
+{
+"label": "latin9",
+"module": "iso8859_15"
+},
+{
+"label": "mac_centeuro",
+"module": "mac_latin2"
+},
+{
+"label": "maccentraleurope",
+"module": "mac_latin2"
+},
+{
+"label": "maccyrillic",
+"module": "mac_cyrillic"
+},
+{
+"label": "macgreek",
+"module": "mac_greek"
+},
+{
+"label": "maciceland",
+"module": "mac_iceland"
+},
+{
+"label": "maclatin2",
+"module": "mac_latin2"
+},
+{
+"label": "macroman",
+"module": "mac_roman"
+},
+{
+"label": "macturkish",
+"module": "mac_turkish"
+},
+{
+"label": "ms1361",
+"module": "johab"
+},
+{
+"label": "ms936",
+"module": "gbk"
+},
+{
+"label": "ms949",
+"module": "cp949"
+},
+{
+"label": "ms950",
+"module": "cp950"
+},
+{
+"label": "mskanji",
+"module": "cp932"
+},
+{
+"label": "pt154",
+"module": "ptcp154"
+},
+{
+"label": "quopri",
+"module": "quopri_codec"
+},
+{
+"label": "quoted_printable",
+"module": "quopri_codec"
+},
+{
+"label": "quotedprintable",
+"module": "quopri_codec"
+},
+{
+"label": "r8",
+"module": "hp_roman8"
+},
+{
+"label": "rk1048",
+"module": "kz1048"
+},
+{
+"label": "roman8",
+"module": "hp_roman8"
+},
+{
+"label": "rot13",
+"module": "rot_13"
+},
+{
+"label": "ruscii",
+"module": "cp1125"
+},
+{
+"label": "s_jis",
+"module": "shift_jis"
+},
+{
+"label": "s_jis_2004",
+"module": "shift_jis_2004"
+},
+{
+"label": "s_jisx0213",
+"module": "shift_jisx0213"
+},
+{
+"label": "shiftjis",
+"module": "shift_jis"
+},
+{
+"label": "shiftjis2004",
+"module": "shift_jis_2004"
+},
+{
+"label": "shiftjisx0213",
+"module": "shift_jisx0213"
+},
+{
+"label": "sjis_2004",
+"module": "shift_jis_2004"
+},
+{
+"label": "sjisx0213",
+"module": "shift_jisx0213"
+},
+{
+"label": "strk1048_2002",
+"module": "kz1048"
+},
+{
+"label": "thai",
+"module": "iso8859_11"
+},
+{
+"label": "tis620",
+"module": "tis_620"
+},
+{
+"label": "tis_620_0",
+"module": "tis_620"
+},
+{
+"label": "tis_620_2529_0",
+"module": "tis_620"
+},
+{
+"label": "tis_620_2529_1",
+"module": "tis_620"
+},
+{
+"label": "u16",
+"module": "utf_16"
+},
+{
+"label": "u32",
+"module": "utf_32"
+},
+{
+"label": "u7",
+"module": "utf_7"
+},
+{
+"label": "u8",
+"module": "utf_8"
+},
+{
+"label": "u_jis",
+"module": "euc_jp"
+},
+{
+"label": "uhc",
+"module": "cp949"
+},
+{
+"label": "ujis",
+"module": "euc_jp"
+},
+{
+"label": "unicode_1_1_utf_7",
+"module": "utf_7"
+},
+{
+"label": "unicodebigunmarked",
+"module": "utf_16_be"
+},
+{
+"label": "unicodelittleunmarked",
+"module": "utf_16_le"
+},
+{
+"label": "us",
+"module": "ascii"
+},
+{
+"label": "us_ascii",
+"module": "ascii"
+},
+{
+"label": "utf",
+"module": "utf_8"
+},
+{
+"label": "utf16",
+"module": "utf_16"
+},
+{
+"label": "utf32",
+"module": "utf_32"
+},
+{
+"label": "utf7",
+"module": "utf_7"
+},
+{
+"label": "utf8_ucs2",
+"module": "utf_8"
+},
+{
+"label": "utf8_ucs4",
+"module": "utf_8"
+},
+{
+"label": "utf_16be",
+"module": "utf_16_be"
+},
+{
+"label": "utf_16le",
+"module": "utf_16_le"
+},
+{
+"label": "utf_32be",
+"module": "utf_32_be"
+},
+{
+"label": "utf_32le",
+"module": "utf_32_le"
+},
+{
+"label": "uu",
+"module": "uu_codec"
+},
+{
+"label": "windows_1250",
+"module": "cp1250"
+},
+{
+"label": "windows_1251",
+"module": "cp1251"
+},
+{
+"label": "windows_1252",
+"module": "cp1252"
+},
+{
+"label": "windows_1253",
+"module": "cp1253"
+},
+{
+"label": "windows_1254",
+"module": "cp1254"
+},
+{
+"label": "windows_1255",
+"module": "cp1255"
+},
+{
+"label": "windows_1256",
+"module": "cp1256"
+},
+{
+"label": "windows_1257",
+"module": "cp1257"
+},
+{
+"label": "windows_1258",
+"module": "cp1258"
+},
+{
+"label": "windows_31j",
+"module": "cp932"
+},
+{
+"label": "x_mac_japanese",
+"module": "shift_jis"
+},
+{
+"label": "x_mac_korean",
+"module": "euc_kr"
+},
+{
+"label": "x_mac_simp_chinese",
+"module": "gb2312"
+},
+{
+"label": "x_mac_trad_chinese",
+"module": "big5"
+},
+{
+"label": "zip",
+"module": "zlib_codec"
+},
+{
+"label": "zlib",
+"module": "zlib_codec"
+},
+{
+"label": "aliases",
+"module": null
+},
+{
+"label": "base64_codec",
+"module": "base64_codec"
+},
+{
+"label": "big5hkscs",
+"module": "big5hkscs"
+},
+{
+"label": "bz2_codec",
+"module": "bz2_codec"
+},
+{
+"label": "charmap",
+"module": "charmap"
+},
+{
+"label": "cp037",
+"module": "cp037"
+},
+{
+"label": "cp1006",
+"module": "cp1006"
+},
+{
+"label": "cp1026",
+"module": "cp1026"
+},
+{
+"label": "cp1125",
+"module": "cp1125"
+},
+{
+"label": "cp1140",
+"module": "cp1140"
+},
+{
+"label": "cp273",
+"module": "cp273"
+},
+{
+"label": "cp424",
+"module": "cp424"
+},
+{
+"label": "cp437",
+"module": "cp437"
+},
+{
+"label": "cp500",
+"module": "cp500"
+},
+{
+"label": "cp720",
+"module": "cp720"
+},
+{
+"label": "cp737",
+"module": "cp737"
+},
+{
+"label": "cp775",
+"module": "cp775"
+},
+{
+"label": "cp850",
+"module": "cp850"
+},
+{
+"label": "cp852",
+"module": "cp852"
+},
+{
+"label": "cp855",
+"module": "cp855"
+},
+{
+"label": "cp856",
+"module": "cp856"
+},
+{
+"label": "cp857",
+"module": "cp857"
+},
+{
+"label": "cp858",
+"module": "cp858"
+},
+{
+"label": "cp860",
+"module": "cp860"
+},
+{
+"label": "cp861",
+"module": "cp861"
+},
+{
+"label": "cp862",
+"module": "cp862"
+},
+{
+"label": "cp863",
+"module": "cp863"
+},
+{
+"label": "cp864",
+"module": "cp864"
+},
+{
+"label": "cp865",
+"module": "cp865"
+},
+{
+"label": "cp869",
+"module": "cp869"
+},
+{
+"label": "cp874",
+"module": "cp874"
+},
+{
+"label": "cp875",
+"module": "cp875"
+},
+{
+"label": "cp932",
+"module": "cp932"
+},
+{
+"label": "cp949",
+"module": "cp949"
+},
+{
+"label": "cp950",
+"module": "cp950"
+},
+{
+"label": "euc_jis_2004",
+"module": "euc_jis_2004"
+},
+{
+"label": "euc_jisx0213",
+"module": "euc_jisx0213"
+},
+{
+"label": "euc_jp",
+"module": "euc_jp"
+},
+{
+"label": "euc_kr",
+"module": "euc_kr"
+},
+{
+"label": "hex_codec",
+"module": "hex_codec"
+},
+{
+"label": "hp_roman8",
+"module": "hp_roman8"
+},
+{
+"label": "hz",
+"module": "hz"
+},
+{
+"label": "idna",
+"module": "idna"
+},
+{
+"label": "iso2022_jp",
+"module": "iso2022_jp"
+},
+{
+"label": "iso2022_jp_1",
+"module": "iso2022_jp_1"
+},
+{
+"label": "iso2022_jp_2",
+"module": "iso2022_jp_2"
+},
+{
+"label": "iso2022_jp_2004",
+"module": "iso2022_jp_2004"
+},
+{
+"label": "iso2022_jp_3",
+"module": "iso2022_jp_3"
+},
+{
+"label": "iso2022_jp_ext",
+"module": "iso2022_jp_ext"
+},
+{
+"label": "iso2022_kr",
+"module": "iso2022_kr"
+},
+{
+"label": "iso8859_10",
+"module": "iso8859_10"
+},
+{
+"label": "iso8859_11",
+"module": "iso8859_11"
+},
+{
+"label": "iso8859_13",
+"module": "iso8859_13"
+},
+{
+"label": "iso8859_14",
+"module": "iso8859_14"
+},
+{
+"label": "iso8859_15",
+"module": "iso8859_15"
+},
+{
+"label": "iso8859_16",
+"module": "iso8859_16"
+},
+{
+"label": "iso8859_2",
+"module": "iso8859_2"
+},
+{
+"label": "iso8859_3",
+"module": "iso8859_3"
+},
+{
+"label": "iso8859_4",
+"module": "iso8859_4"
+},
+{
+"label": "iso8859_5",
+"module": "iso8859_5"
+},
+{
+"label": "iso8859_6",
+"module": "iso8859_6"
+},
+{
+"label": "iso8859_7",
+"module": "iso8859_7"
+},
+{
+"label": "iso8859_8",
+"module": "iso8859_8"
+},
+{
+"label": "iso8859_9",
+"module": "iso8859_9"
+},
+{
+"label": "johab",
+"module": "johab"
+},
+{
+"label": "koi8_t",
+"module": "koi8_t"
+},
+{
+"label": "koi8_u",
+"module": "koi8_u"
+},
+{
+"label": "kz1048",
+"module": "kz1048"
+},
+{
+"label": "latin_1",
+"module": "latin_1"
+},
+{
+"label": "mac_arabic",
+"module": "mac_arabic"
+},
+{
+"label": "mac_croatian",
+"module": "mac_croatian"
+},
+{
+"label": "mac_cyrillic",
+"module": "mac_cyrillic"
+},
+{
+"label": "mac_farsi",
+"module": "mac_farsi"
+},
+{
+"label": "mac_greek",
+"module": "mac_greek"
+},
+{
+"label": "mac_iceland",
+"module": "mac_iceland"
+},
+{
+"label": "mac_latin2",
+"module": "mac_latin2"
+},
+{
+"label": "mac_roman",
+"module": "mac_roman"
+},
+{
+"label": "mac_romanian",
+"module": "mac_romanian"
+},
+{
+"label": "mac_turkish",
+"module": "mac_turkish"
+},
+{
+"label": "mbcs",
+"module": null
+},
+{
+"label": "oem",
+"module": null
+},
+{
+"label": "palmos",
+"module": "palmos"
+},
+{
+"label": "ptcp154",
+"module": "ptcp154"
+},
+{
+"label": "punycode",
+"module": "punycode"
+},
+{
+"label": "quopri_codec",
+"module": "quopri_codec"
+},
+{
+"label": "raw_unicode_escape",
+"module": "raw_unicode_escape"
+},
+{
+"label": "rot_13",
+"module": "rot_13"
+},
+{
+"label": "shift_jis_2004",
+"module": "shift_jis_2004"
+},
+{
+"label": "shift_jisx0213",
+"module": "shift_jisx0213"
+},
+{
+"label": "tis_620",
+"module": "tis_620"
+},
+{
+"label": "undefined",
+"module": "undefined"
+},
+{
+"label": "unicode_escape",
+"module": "unicode_escape"
+},
+{
+"label": "utf_16",
+"module": "utf_16"
+},
+{
+"label": "utf_16_be",
+"module": "utf_16_be"
+},
+{
+"label": "utf_16_le",
+"module": "utf_16_le"
+},
+{
+"label": "utf_32",
+"module": "utf_32"
+},
+{
+"label": "utf_32_be",
+"module": "utf_32_be"
+},
+{
+"label": "utf_32_le",
+"module": "utf_32_le"
+},
+{
+"label": "utf_7",
+"module": "utf_7"
+},
+{
+"label": "utf_8",
+"module": "utf_8"
+},
+{
+"label": "utf_8_sig",
+"module": "utf_8_sig"
+},
+{
+"label": "uu_codec",
+"module": "uu_codec"
+},
+{
+"label": "zlib_codec",
+"module": "zlib_codec"
+},
+{
+"label": "UTF-8",
+"module": "utf_8"
+},
+{
+"label": "Utf8",
+"module": "utf_8"
+},
+{
+"label": " utf-8 ",
+"module": "utf_8"
+},
+{
+"label": "utf--8",
+"module": "utf_8"
+},
+{
+"label": "ISO8859-1",
+"module": "latin_1"
+},
+{
+"label": "iso8859.1",
+"module": "latin_1"
+},
+{
+"label": "iso.8859.1",
+"module": "latin_1"
+},
+{
+"label": "latin-1",
+"module": "latin_1"
+},
+{
+"label": "LATIN_1",
+"module": "latin_1"
+},
+{
+"label": "x-unknown",
+"module": null
+},
+{
+"label": "",
+"module": null
+},
+{
+"label": "_",
+"module": null
+},
+{
+"label": "utf_8;",
+"module": "utf_8"
+},
+{
+"label": "ibm-819",
+"module": null
+},
+{
+"label": "ANSI_X3.4-1968",
+"module": "ascii"
+},
+{
+"label": "ANSI_X3_4_1968",
+"module": "ascii"
+},
+{
+"label": "cp-1252",
+"module": null
+},
+{
+"label": "éutf8",
+"module": "utf_8"
+},
+{
+"label": "utf8é",
+"module": "utf_8"
+},
+{
+"label": "utf-8-sig",
+"module": "utf_8_sig"
+}
+],
+"decoded": {
+"latin_1": [
+"<p>CafÃ© &amp; â¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA A¤A¨A¬A°A´A¸A¼AÀAÄAÈAÌAÐAÔAØAÜAàAäAèAìAðAôAøAüA",
+"ÿþ<\u0000p\u0000>\u0000åe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso8859_2": [
+"<p>CafĂŠ &amp; âŹ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ Ą˘Ł¤ĽŚ§¨ŠŞŤŹ­ŽŻ°ą˛ł´ľśˇ¸šşťź˝žżŔÁÂĂÄĹĆÇČÉĘËĚÍÎĎĐŃŇÓÔŐÖ×ŘŮÚŰÜÝŢßŕáâăäĺćçčéęëěíîďđńňóôőö÷řůúűüýţ˙",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA A¤A¨AŹA°A´A¸AźAŔAÄAČAĚAĐAÔAŘAÜAŕAäAčAěAđAôAřAüA",
+"˙ţ<\u0000p\u0000>\u0000ĺe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso8859_3": [
+"<p>Caf�İ &amp; âĴ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ Ħ˘£¤�Ĥ§¨İŞĞĴ­�Ż°ħ²³´µĥ·¸ışğĵ½�żÀÁÂ�ÄĊĈÇÈÉÊËÌÍÎÏ�ÑÒÓÔĠÖ×ĜÙÚÛÜŬŜßàáâ�äċĉçèéêëìíîï�ñòóôġö÷ĝùúûüŭŝ˙",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA A¤A¨AĴA°A´A¸AĵAÀAÄAÈAÌA�AÔAĜAÜAàAäAèAìA�AôAĝAüA",
+"˙ŝ<\u0000p\u0000>\u0000ċe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso8859_4": [
+"<p>CafÃŠ &amp; âŦ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ĄĸŖ¤ĨĻ§¨ŠĒĢŦ­Ž¯°ą˛ŗ´ĩļˇ¸šēģŧŊžŋĀÁÂÃÄÅÆĮČÉĘËĖÍÎĪĐŅŌĶÔÕÖ×ØŲÚÛÜŨŪßāáâãäåæįčéęëėíîīđņōķôõö÷øųúûüũū˙",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA A¤A¨AŦA°A´A¸AŧAĀAÄAČAĖAĐAÔAØAÜAāAäAčAėAđAôAøAüA",
+"˙ū<\u0000p\u0000>\u0000åe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso8859_9": [
+"<p>CafÃ© &amp; â¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏĞÑÒÓÔÕÖ×ØÙÚÛÜİŞßàáâãäåæçèéêëìíîïğñòóôõö÷øùúûüışÿ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA A¤A¨A¬A°A´A¸A¼AÀAÄAÈAÌAĞAÔAØAÜAàAäAèAìAğAôAøAüA",
+"ÿş<\u0000p\u0000>\u0000åe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso8859_10": [
+"<p>CafÃĐ &amp; âŽ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ĄĒĢĪĨĶ§ĻĐŠŦŽ­ŪŊ°ąēģīĩķ·ļđšŧž―ūŋĀÁÂÃÄÅÆĮČÉĘËĖÍÎÏÐŅŌÓÔÕÖŨØŲÚÛÜÝÞßāáâãäåæįčéęëėíîïðņōóôõöũøųúûüýþĸ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA AĪAĻAŽA°AīAļAžAĀAÄAČAĖAÐAÔAØAÜAāAäAčAėAðAôAøAüA",
+"ĸþ<\u0000p\u0000>\u0000åe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso8859_15": [
+"<p>CafÃ© &amp; â¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ¡¢£€¥Š§š©ª«¬­®¯°±²³Žµ¶·ž¹º»ŒœŸ¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA A€AšA¬A°AŽAžAŒAÀAÄAÈAÌAÐAÔAØAÜAàAäAèAìAðAôAøAüA",
+"ÿþ<\u0000p\u0000>\u0000åe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp866": [
+"<p>Caf├й &amp; тВм</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмноп░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀рстуфхцчшщъыьэюяЁёЄєЇїЎў°∙·√№¤■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AАAДAИAМAРAФAШAЬAаAдAиAмA░A┤A╕A╝A└A─A╚A╠A╨A╘A╪A▄AрAфAшAьAЁAЇA°A№A",
+" ■<\u0000p\u0000>\u0000хe,g \u0000щ\u0000t\u0000щ\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"": [
+"<p>Café &amp; €</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"gbk": [
+"<p>Caf茅 &amp; 鈧�</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~�亗儎厗噲墛媽崕彁憭摂晼棙櫄洔潪煚、￥ウЖ┆�����氨渤吹斗腹夯冀究懒旅呐魄壬仕掏蜗醒矣哉肿刭谯茌捱噌忏溴骁栝觌祉铒瘃蝮趱鲼��������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A凙圓孉怉擜楢淎燗�Aˋ珹癆碅窤糀繟腁華藺蠥訟谹蹵郃銩鐰霢餉鬉鳤麬",
+"��<\u0000p\u0000>\u0000錯,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"big5": [
+"<p>Caf矇 &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~���������������������������������﹜ㄓ它夾帚型陋秣捲陷絮溢劃遞蝨螃謝藥齪а圴佮迓玿旂衲欶趹欹詘棰葮摵蜠樉賥濋錎膼瀔嚦黀蘜蠲�������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A乙杗括蚊媚睪劈錦顛�A坽竑酏釷軦觠裬踒鋾瓀嚳讎�A",
+"��<\u0000p\u0000>\u0000嶒,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"utf_8": [
+"<p>Café &amp; €</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"shift_jis": [
+"<p>Cafﾃｩ &amp; 竄ｬ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~�≠ヤ����炎旧克署葬灯楓利劒屆撼泛｡｢｣､･ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝﾞﾟ珮粤蒟跚韜����������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�AБ�A窟植尿連廣�A､AｨAｬAｰAｴAｸAｼAﾀAﾄAﾈAﾌAﾐAﾔAﾘAﾜA漓腆錢�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000蘰,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp932": [
+"<p>Cafﾃｩ &amp; 竄ｬ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~≠ヤ��㊧炎旧克署葬灯楓利劒屆撼泛｡｢｣､･ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝﾞﾟ珮粤蒟跚韜���濵�涇�",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAБ�A窟植尿連廣A､AｨAｬAｰAｴAｸAｼAﾀAﾄAﾈAﾌAﾐAﾔAﾘAﾜA漓腆錢�A魵",
+"<\u0000p\u0000>\u0000蘰,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"ascii": [
+"<p>Caf�� &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso8859_7": [
+"<p>CafΓ© &amp; β¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ‘’£€₯¦§¨©ͺ«¬­�―°±²³΄΅Ά·ΈΉΊ»Ό½ΎΏΐΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡ�ΣΤΥΦΧΨΩΪΫάέήίΰαβγδεζηθικλμνξοπρςστυφχψωϊϋόύώ�",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA A€A¨A¬A°A΄AΈAΌAΐAΔAΘAΜAΠAΤAΨAάAΰAδAθAμAπAτAψAόA",
+"�ώ<\u0000p\u0000>\u0000εe,g \u0000ι\u0000t\u0000ι\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp1250": [
+"<p>CafĂ© &amp; â‚¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~€�‚�„…†‡�‰Š‹ŚŤŽŹ�‘’“”•–—�™š›śťžź ˇ˘Ł¤Ą¦§¨©Ş«¬­®Ż°±˛ł´µ¶·¸ąş»Ľ˝ľżŔÁÂĂÄĹĆÇČÉĘËĚÍÎĎĐŃŇÓÔŐÖ×ŘŮÚŰÜÝŢßŕáâăäĺćçčéęëěíîďđńňóôőö÷řůúűüýţ˙",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A€A„A�AŚA�A”A�AśA A¤A¨A¬A°A´A¸AĽAŔAÄAČAĚAĐAÔAŘAÜAŕAäAčAěAđAôAřAüA",
+"˙ţ<\u0000p\u0000>\u0000ĺe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp1251": [
+"<p>CafГ© &amp; в‚¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—�™љ›њќћџ ЎўЈ¤Ґ¦§Ё©Є«¬­®Ї°±Ііґµ¶·ё№є»јЅѕїАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AЂA„A€AЊAђA”A�AњA A¤AЁA¬A°AґAёAјAАAДAИAМAРAФAШAЬAаAдAиAмAрAфAшAьA",
+"яю<\u0000p\u0000>\u0000еe,g \u0000й\u0000t\u0000й\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"gb2312": [
+"<p>Caf茅 &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~���������������������������������、￥ウЖ┆�����氨渤吹斗腹夯冀究懒旅呐魄壬仕掏蜗醒矣哉肿刭谯茌捱噌忏溴骁栝觌祉铒瘃蝮趱鲼��������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp1252": [
+"<p>CafÃ© &amp; â‚¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~€�‚ƒ„…†‡ˆ‰Š‹Œ�Ž��‘’“”•–—˜™š›œ�žŸ ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A€A„AˆAŒA�A”A˜AœA A¤A¨A¬A°A´A¸A¼AÀAÄAÈAÌAÐAÔAØAÜAàAäAèAìAðAôAøAüA",
+"ÿþ<\u0000p\u0000>\u0000åe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp1253": [
+"<p>CafΓ© &amp; β‚¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~€�‚ƒ„…†‡�‰�‹�����‘’“”•–—�™�›���� ΅Ά£¤¥¦§¨©�«¬­®―°±²³΄µ¶·ΈΉΊ»Ό½ΎΏΐΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡ�ΣΤΥΦΧΨΩΪΫάέήίΰαβγδεζηθικλμνξοπρςστυφχψωϊϋόύώ�",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A€A„A�A�A�A”A�A�A A¤A¨A¬A°A΄AΈAΌAΐAΔAΘAΜAΠAΤAΨAάAΰAδAθAμAπAτAψAόA",
+"�ώ<\u0000p\u0000>\u0000εe,g \u0000ι\u0000t\u0000ι\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp1254": [
+"<p>CafÃ© &amp; â‚¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~€�‚ƒ„…†‡ˆ‰Š‹Œ����‘’“”•–—˜™š›œ��Ÿ ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏĞÑÒÓÔÕÖ×ØÙÚÛÜİŞßàáâãäåæçèéêëìíîïğñòóôõö÷øùúûüışÿ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A€A„AˆAŒA�A”A˜AœA A¤A¨A¬A°A´A¸A¼AÀAÄAÈAÌAĞAÔAØAÜAàAäAèAìAğAôAøAüA",
+"ÿş<\u0000p\u0000>\u0000åe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp1255": [
+"<p>Cafֳ© &amp; ג‚¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~€�‚ƒ„…†‡ˆ‰�‹�����‘’“”•–—˜™�›���� ¡¢£₪¥¦§¨©×«¬­®¯°±²³´µ¶·¸¹÷»¼½¾¿ְֱֲֳִֵֶַָֹ�ֻּֽ־ֿ׀ׁׂ׃װױײ׳״�������אבגדהוזחטיךכלםמןנסעףפץצקרשת��‎‏�",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A€A„AˆA�A�A”A˜A�A A₪A¨A¬A°A´A¸A¼AְAִAָAּA׀AװA״A�AאAהAטAלAנAפAרA�A",
+"�‏<\u0000p\u0000>\u0000וe,g \u0000י\u0000t\u0000י\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"utf_16": [
+"瀼䌾晡꧃☠浡㭰겂⼼㹰",
+"Ā̂Ԅ܆ईଊഌ༎ᄐጒᔔ᜖ᤘᬚᴜ἞℠⌢┤✦⤨⬪⴬⼮㄰㌲㔴㜶㤸㬺㴼㼾䅀䍂䕄䝆䥈䭊䵌低児卒啔坖奘孚嵜彞慠换敤杦楨歪浬潮煰獲畴睶祸筺絼罾膀莂薄螆覈變趌辎醐鎒閔鞖馘鮚鶜龞ꆠꎢꖤꞦꦨꮪ궬꾮놰뎲떴랶릸뮺붼뾾쇀쏂엄쟆질쯊췌쿎퇐폒헔ퟖ�􆧜�笠ﯺ﷼￾",
+"䄀䄄䄈䄌䄐䄔䄘䄜䄠䄤䄨䄬䄰䄴䄸䄼䅀䅄䅈䅌䅐䅔䅘䅜䅠䅤䅨䅬䅰䅴䅸䅼䆀䆄䆈䆌䆐䆔䆘䆜䆠䆤䆨䆬䆰䆴䆸䆼䇀䇄䇈䇌䇐䇔䇘䇜䇠䇤䇨䇬䇰䇴䇸䇼",
+"<p>日本 été</p>"
+],
+"cp1256": [
+"<p>Cafأ© &amp; â‚¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~€پ‚ƒ„…†‡ˆ‰ٹ‹Œچژڈگ‘’“”•–—ک™ڑ›œ‌‍ں ،¢£¤¥¦§¨©ھ«¬­®¯°±²³´µ¶·¸¹؛»¼½¾؟ہءآأؤإئابةتثجحخدذرزسشصض×طظعغـفقكàلâمنهوçèéêëىيîïًٌٍَôُِ÷ّùْûü‎‏ے",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A€A„AˆAŒAگA”AکAœA A¤A¨A¬A°A´A¸A¼AہAؤAبAجAذAشAطAـAàAنAèAىAًAôAّAüA",
+"ے‏<\u0000p\u0000>\u0000هe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp1257": [
+"<p>CafĆ© &amp; ā‚¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~€�‚�„…†‡�‰�‹�¨ˇ¸�‘’“”•–—�™�›�¯˛� �¢£¤�¦§Ø©Ŗ«¬­®Æ°±²³´µ¶·ø¹ŗ»¼½¾æĄĮĀĆÄÅĘĒČÉŹĖĢĶĪĻŠŃŅÓŌÕÖ×ŲŁŚŪÜŻŽßąįāćäåęēčéźėģķīļšńņóōõö÷ųłśūüżž˙",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A€A„A�A�A�A”A�A�A A¤AØA¬A°A´AøA¼AĄAÄAČAĢAŠAŌAŲAÜAąAäAčAģAšAōAųAüA",
+"˙ž<\u0000p\u0000>\u0000åe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp1258": [
+"<p>CafĂ© &amp; â‚¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~€�‚ƒ„…†‡ˆ‰�‹Œ����‘’“”•–—˜™�›œ��Ÿ ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂĂÄÅÆÇÈÉÊË̀ÍÎÏĐÑ̉ÓÔƠÖ×ØÙÚÛÜỮßàáâăäåæçèéêë́íîïđṇ̃óôơö÷øùúûüư₫ÿ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A€A„AˆAŒA�A”A˜AœA A¤A¨A¬A°A´A¸A¼AÀAÄAÈÀAĐAÔAØAÜAàAäAèÁAđAôAøAüA",
+"ÿ₫<\u0000p\u0000>\u0000åe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso8859_6": [
+"<p>Cafأ� &amp; ق،</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ���¤�������،­�������������؛���؟�ءآأؤإئابةتثجحخدذرزسشصضطظعغ�����ـفقكلمنهوىيًٌٍَُِّْ�������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA A¤A�A،A�A�A�A�A�AؤAبAجAذAشAظA�AـAلAوAٌAِA�A�A�A",
+"��<\u0000p\u0000>\u0000مe,g \u0000ى\u0000t\u0000ى\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"euc_kr": [
+"<p>Caf챕 &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~���������������������������������、＄ⅵ㎤øガ���갚껙뉘떱많본섹씩읒쩠컵판훔墾勁卦今錄桐虜妹膊覆泗褻栒鴨鉛僥幽日全猝膣逮擢票亨涍��",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"euc_jp": [
+"<p>Caf辿 &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~���������������������������������、�ぅΗ┤������葦桶患況弦沙悉梢請唾津毒班碧麺力佰厶壞嶐慵无槿渤珀矣粤肄蓍裨跋鈿韵鴦������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"koi8_r": [
+"<p>Cafц╘ &amp; Б┌╛</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~─│┌┐└┘├┤┬┴┼▀▄█▌▐░▒▓⌠■∙√≈≤≥ ⌡°²·÷═║╒ё╓╔╕╖╗╘╙╚╛╜╝╞╟╠╡Ё╢╣╤╥╦╧╨╩╪╫╬©юабцдефгхийклмнопярстужвьызшэщчъЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A─A└A┬A▄A░A■A≤A°A═A╓A╗A╛A╟A╢A╦A╪AюAдAхAлAпAтAьAэAЮAДAХAЛAПAТAЬAЭA",
+"ЪЧ<\u0000p\u0000>\u0000Еe,g \u0000И\u0000t\u0000И\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"koi8_u": [
+"<p>Cafц╘ &amp; Б┌╛</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~─│┌┐└┘├┤┬┴┼▀▄█▌▐░▒▓⌠■∙√≈≤≥ ⌡°²·÷═║╒ёє╔ії╗╘╙╚╛ґ╝╞╟╠╡ЁЄ╣ІЇ╦╧╨╩╪Ґ╬©юабцдефгхийклмнопярстужвьызшэщчъЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A─A└A┬A▄A░A■A≤A°A═AєA╗A╛A╟AЄA╦A╪AюAдAхAлAпAтAьAэAЮAДAХAЛAПAТAЬAЭA",
+"ЪЧ<\u0000p\u0000>\u0000Еe,g \u0000И\u0000t\u0000И\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso8859_8": [
+"<p>Caf�© &amp; ג¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ �¢£¤¥¦§¨©×«¬­®¯°±²³´µ¶·¸¹÷»¼½¾��������������������������������‗אבגדהוזחטיךכלםמןנסעףפץצקרשת��‎‏�",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA A¤A¨A¬A°A´A¸A¼A�A�A�A�A�A�A�A�AאAהAטAלAנAפAרA�A",
+"�‏<\u0000p\u0000>\u0000וe,g \u0000י\u0000t\u0000י\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"tis_620": [
+"<p>Cafรฉ &amp; โฌ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~�กขฃคฅฆงจฉชซฌญฎฏฐฑฒณดตถทธนบปผฝพฟภมยรฤลฦวศษสหฬอฮฯะัาำิีึืฺุู����฿เแโใไๅๆ็่้๊๋์ํ๎๏๐๑๒๓๔๕๖๗๘๙๚๛����",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA�AคAจAฌAฐAดAธAผAภAฤAศAฬAะAิAุA�AเAไA่A์A๐A๔A๘A�A",
+"��<\u0000p\u0000>\u0000ๅe,g \u0000้\u0000t\u0000้\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"gb18030": [
+"<p>Caf茅 &amp; 鈧�</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~�亗儎厗噲墛媽崕彁憭摂晼棙櫄洔潪煚、￥ウЖ┆辈炒刀犯购患骄坷谅媚牌侨墒颂臀闲岩釉罩棕仝圮蒉哙徕沅彐玷殛腱眍镳耱篝貊鼬�",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A凙圓孉怉擜楢淎燗ˋ珹癆碅窤糀繟腁華藺蠥訟谹蹵郃銩鐰霢餉鬉鳤麬",
+"��<\u0000p\u0000>\u0000錯,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso8859_5": [
+"<p>CafУЉ &amp; тЌ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ЁЂЃЄЅІЇЈЉЊЋЌ­ЎЏАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя№ёђѓєѕіїјљњћќ§ўџ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA AЄAЈAЌAАAДAИAМAРAФAШAЬAаAдAиAмAрAфAшAьA№AєAјAќA",
+"џў<\u0000p\u0000>\u0000хe,g \u0000щ\u0000t\u0000щ\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"utf_16_be": [
+"㱰㹃慦쎩…慭瀻⃢芬㰯瀾",
+"\u0001ȃЅ؇ࠉ਋఍ฏထሓᐕᘗ᠙ᨛᰝḟ‡∣␥☧⠩⨫Ⱝⸯ〱㈳㐵㘷㠹㨻㰽㸿䁁䉃䑅䙇䡉䩋䱍乏偑剓呕噗塙婛屝幟恡扣摥晧桩橫汭湯灱牳瑵癷硹穻籽繿肁芃蒅蚇袉誋貍躏邑銓钕隗颙骛鲝麟ꂡꊣ꒥ꚧꢩꪫ겭꺯낱늳뒵뚷뢹못벽뺿상싃쓅웇죉쫋쳍컏탑틓퓕훗�󆳝�﫻ﳽ﻿",
+"Aсࡁు၁ᑁᡁ᱁⁁⑁⡁ⱁぁ㑁㡁㱁䁁䑁䡁䱁偁呁塁屁恁摁桁汁灁瑁硁籁聁葁衁豁遁鑁顁鱁ꁁꑁꡁ걁끁둁롁뱁쁁쑁졁챁큁푁𠑁ﱁ",
+"￾㰀瀀㸀Ⱨ 琀㰀⼀瀀㸀"
+],
+"utf_16_le": [
+"瀼䌾晡꧃☠浡㭰겂⼼㹰",
+"Ā̂Ԅ܆ईଊഌ༎ᄐጒᔔ᜖ᤘᬚᴜ἞℠⌢┤✦⤨⬪⴬⼮㄰㌲㔴㜶㤸㬺㴼㼾䅀䍂䕄䝆䥈䭊䵌低児卒啔坖奘孚嵜彞慠换敤杦楨歪浬潮煰獲畴睶祸筺絼罾膀莂薄螆覈變趌辎醐鎒閔鞖馘鮚鶜龞ꆠꎢꖤꞦꦨꮪ궬꾮놰뎲떴랶릸뮺붼뾾쇀쏂엄쟆질쯊췌쿎퇐폒헔ퟖ�􆧜�笠ﯺ﷼￾",
+"䄀䄄䄈䄌䄐䄔䄘䄜䄠䄤䄨䄬䄰䄴䄸䄼䅀䅄䅈䅌䅐䅔䅘䅜䅠䅤䅨䅬䅰䅴䅸䅼䆀䆄䆈䆌䆐䆔䆘䆜䆠䆤䆨䆬䆰䆴䆸䆼䇀䇄䇈䇌䇐䇔䇘䇜䇠䇤䇨䇬䇰䇴䇸䇼",
+"﻿<p>日本 été</p>"
+],
+"mac_roman": [
+"<p>Caf√© &amp; ‚Ç¨</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»… ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›ﬁﬂ‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÄAÑAàAåAêAîAòAúA†A§A®A¨A∞A¥A∏AºA¿AƒA»AÃA–A‘AÿA‹A‡A‰AËAÏAAÙA¯A¸A",
+"ˇ˛<\u0000p\u0000>\u0000Âe,g \u0000È\u0000t\u0000È\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso8859_11": [
+"<p>Cafรฉ &amp; โฌ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ กขฃคฅฆงจฉชซฌญฎฏฐฑฒณดตถทธนบปผฝพฟภมยรฤลฦวศษสหฬอฮฯะัาำิีึืฺุู����฿เแโใไๅๆ็่้๊๋์ํ๎๏๐๑๒๓๔๕๖๗๘๙๚๛����",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA AคAจAฌAฐAดAธAผAภAฤAศAฬAะAิAุA�AเAไA่A์A๐A๔A๘A�A",
+"��<\u0000p\u0000>\u0000ๅe,g \u0000้\u0000t\u0000้\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"hz": [
+"<p>Caf�� &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}���������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso8859_13": [
+"<p>CafĆ© &amp; ā¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ”¢£¤„¦§Ø©Ŗ«¬­®Æ°±²³“µ¶·ø¹ŗ»¼½¾æĄĮĀĆÄÅĘĒČÉŹĖĢĶĪĻŠŃŅÓŌÕÖ×ŲŁŚŪÜŻŽßąįāćäåęēčéźėģķīļšńņóōõö÷ųłśūüżž’",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA A¤AØA¬A°A“AøA¼AĄAÄAČAĢAŠAŌAŲAÜAąAäAčAģAšAōAųAüA",
+"’ž<\u0000p\u0000>\u0000åe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso8859_14": [
+"<p>CafÃ© &amp; âỲ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ Ḃḃ£ĊċḊ§Ẁ©ẂḋỲ­®ŸḞḟĠġṀṁ¶ṖẁṗẃṠỳẄẅṡÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏŴÑÒÓÔÕÖṪØÙÚÛÜÝŶßàáâãäåæçèéêëìíîïŵñòóôõöṫøùúûüýŷÿ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA AĊAẀAỲAḞAṀAẁAỳAÀAÄAÈAÌAŴAÔAØAÜAàAäAèAìAŵAôAøAüA",
+"ÿŷ<\u0000p\u0000>\u0000åe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"big5hkscs": [
+"<p>Caf矇 &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������嵗╯丰戍貝物洎悖停眾斯須號獄播噶擱藏霰匸�圴佮迓玿旂衲欶趹欹詘棰葮摵蜠樉賥濋錎膼瀔嚦黀蘜蠲╭帉爎�",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A㇁淾𨀂𨀞𦵑𦯷鼦乙杗括蚊媚睪劈錦顛М坽竑酏釷軦觠裬踒鋾瓀嚳讎廻",
+"��<\u0000p\u0000>\u0000嶒,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso8859_16": [
+"<p>CafĂ© &amp; âŹ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ĄąŁ€„Š§š©Ș«Ź­źŻ°±ČłŽ”¶·žčș»ŒœŸżÀÁÂĂÄĆÆÇÈÉÊËÌÍÎÏĐŃÒÓÔŐÖŚŰÙÚÛÜĘȚßàáâăäćæçèéêëìíîïđńòóôőöśűùúûüęțÿ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA A€AšAŹA°AŽAžAŒAÀAÄAÈAÌAĐAÔAŰAÜAàAäAèAìAđAôAűAüA",
+"ÿț<\u0000p\u0000>\u0000će,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso2022_jp": [
+"<p>Caf�� &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso2022_kr": [
+"<p>Caf�� &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp037": [
+"\u0014øä/ÃCz\u0017/_øSbÐ\u0014\u0007ø",
+"\u0000\u0001\u0002\u0003\t\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\b\u0018\u0019\u001c\u001d\u001e\u001f\n\u0017\u001b\u0005\u0006\u0007\u0016\u0004\u0014\u0015\u001a  âäàáãåçñ¢.<(+|&éêëèíîïìß!$*);¬-/ÂÄÀÁÃÅÇÑ¦,%_>?øÉÊËÈÍÎÏÌ`:#@'=\"Øabcdefghi«»ðýþ±°jklmnopqrªºæ¸Æ¤µ~stuvwxyz¡¿ÐÝÞ®^£¥·©§¶¼½¾[]¯¨´×{ABCDEFGHI­ôöòóõ}JKLMNOPQR¹ûüùúÿ\\÷STUVWXYZ²ÔÖÒÓÕ0123456789³ÛÜÙÚ",
+"\u0000   \f \u0010  \u0018 \u001c        \u0014   à ç < & è ì * - À Ç % ø È Ì @ Ø d h ð ° m q æ µ u y Ð ^ © ½ ¯ { D H ö } M Q ü \\ U Y Ö 0 4 8 Ü ",
+"Ú\u0014\u0000ø\u0000\u0000VÁÅ\u0000Z\u0000È\u0000Z\u0000\u0014\u0000\u0007\u0000ø\u0000\u0000"
+],
+"cp1026": [
+"\u0014øä/ÃCz\u0017/_øSb]\u0014\u0007ø",
+"\u0000\u0001\u0002\u0003\t\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\b\u0018\u0019\u001c\u001d\u001e\u001f\n\u0017\u001b\u0005\u0006\u0007\u0016\u0004\u0014\u0015\u001a  âäàáãå{ñÇ.<(+!&éêëèíîïìßĞİ*);^-/ÂÄÀÁÃÅ[Ñş,%_>?øÉÊËÈÍÎÏÌı:ÖŞ'=ÜØabcdefghi«»}`¦±°jklmnopqrªºæ¸Æ¤µöstuvwxyz¡¿]$@®¢£¥·©§¶¼½¾¬|¯¨´×çABCDEFGHI­ô~òóõğJKLMNOPQR¹û\\ùúÿü÷STUVWXYZ²Ô#ÒÓÕ0123456789³Û\"ÙÚ",
+"\u0000   \f \u0010  \u0018 \u001c        \u0014   à { < & è ì * - À [ % ø È Ì Ş Ø d h } ° m q æ µ u y ] ¢ © ½ ¯ ç D H ~ ğ M Q \\ ü U Y # 0 4 8 \" ",
+"Ú\u0014\u0000ø\u0000\u0000VÁÅ\u0000Z\u0000È\u0000Z\u0000\u0014\u0000\u0007\u0000ø\u0000\u0000"
+],
+"cp1125": [
+"<p>Caf├й &amp; тВм</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмноп░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀рстуфхцчшщъыьэюяЁёҐґЄєІіЇї·√№¤■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AАAДAИAМAРAФAШAЬAаAдAиAмA░A┤A╕A╝A└A─A╚A╠A╨A╘A╪A▄AрAфAшAьAЁAЄAЇA№A",
+" ■<\u0000p\u0000>\u0000хe,g \u0000щ\u0000t\u0000щ\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp1140": [
+"\u0014øä/ÃCz\u0017/_øSbÐ\u0014\u0007ø",
+"\u0000\u0001\u0002\u0003\t\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\b\u0018\u0019\u001c\u001d\u001e\u001f\n\u0017\u001b\u0005\u0006\u0007\u0016\u0004\u0014\u0015\u001a  âäàáãåçñ¢.<(+|&éêëèíîïìß!$*);¬-/ÂÄÀÁÃÅÇÑ¦,%_>?øÉÊËÈÍÎÏÌ`:#@'=\"Øabcdefghi«»ðýþ±°jklmnopqrªºæ¸Æ€µ~stuvwxyz¡¿ÐÝÞ®^£¥·©§¶¼½¾[]¯¨´×{ABCDEFGHI­ôöòóõ}JKLMNOPQR¹ûüùúÿ\\÷STUVWXYZ²ÔÖÒÓÕ0123456789³ÛÜÙÚ",
+"\u0000   \f \u0010  \u0018 \u001c        \u0014   à ç < & è ì * - À Ç % ø È Ì @ Ø d h ð ° m q æ µ u y Ð ^ © ½ ¯ { D H ö } M Q ü \\ U Y Ö 0 4 8 Ü ",
+"Ú\u0014\u0000ø\u0000\u0000VÁÅ\u0000Z\u0000È\u0000Z\u0000\u0014\u0000\u0007\u0000ø\u0000\u0000"
+],
+"cp273": [
+"\u0014ø{/ÃCz\u0017/_øSbÐ\u0014\u0007ø",
+"\u0000\u0001\u0002\u0003\t\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\b\u0018\u0019\u001c\u001d\u001e\u001f\n\u0017\u001b\u0005\u0006\u0007\u0016\u0004\u0014\u0015\u001a  â{àáãåçñÄ.<(+!&éêëèíîïì~Ü$*);^-/Â[ÀÁÃÅÇÑö,%_>?øÉÊËÈÍÎÏÌ`:#§'=\"Øabcdefghi«»ðýþ±°jklmnopqrªºæ¸Æ¤µßstuvwxyz¡¿ÐÝÞ®¢£¥·©@¶¼½¾¬|‾¨´×äABCDEFGHI­ô¦òóõüJKLMNOPQR¹û}ùúÿÖ÷STUVWXYZ²Ô\\ÒÓÕ0123456789³Û]ÙÚ",
+"\u0000   \f \u0010  \u0018 \u001c        \u0014   à ç < & è ì * - À Ç % ø È Ì § Ø d h ð ° m q æ µ u y Ð ¢ © ½ ‾ ä D H ¦ ü M Q } Ö U Y \\ 0 4 8 ] ",
+"Ú\u0014\u0000ø\u0000\u0000VÁÅ\u0000Z\u0000È\u0000Z\u0000\u0014\u0000\u0007\u0000ø\u0000\u0000"
+],
+"cp424": [
+"\u0014�ג/צCz\u0017/_�Sb�\u0014\u0007�",
+"\u0000\u0001\u0002\u0003\t\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\b\u0018\u0019\u001c\u001d\u001e\u001f\n\u0017\u001b\u0005\u0006\u0007\u0016\u0004\u0014\u0015\u001a אבגדהוזחט¢.<(+|&יךכלםמןנס!$*);¬-/עףפץצקרש¦,%_>?�ת�� ���‗`:#@'=\"�abcdefghi«»���±°jklmnopqr���¸�¤µ~stuvwxyz�����®^£¥·©§¶¼½¾[]¯¨´×{ABCDEFGHI­�����}JKLMNOPQR¹�����\\÷STUVWXYZ²�����0123456789³����",
+"\u0000אאא\fא\u0010אא\u0018א\u001cאאאאאאאא\u0014א אדאחא<א&אלאנא*א-אפארא%א�א א‗א@א�אdאhא�א°אmאqא�אµאuאyא�א^א©א½א¯א{אDאHא�א}אMאQא�א\\אUאYא�א0א4א8א�א",
+"�\u0014\u0000�\u0000\u0000Vץק\u0000Z\u0000 \u0000Z\u0000\u0014\u0000\u0007\u0000�\u0000\u0000"
+],
+"cp437": [
+"<p>Caf├⌐ &amp; Γé¼</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÇAäAêAîAÉAöAÿA£AáAñA¿A¼A░A┤A╕A╝A└A─A╚A╠A╨A╘A╪A▄AαAΣAΦA∞A≡A⌠A°AⁿA",
+" ■<\u0000p\u0000>\u0000σe,g \u0000Θ\u0000t\u0000Θ\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp500": [
+"\u0014øä/ÃCz\u0017/_øSbÐ\u0014\u0007ø",
+"\u0000\u0001\u0002\u0003\t\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\b\u0018\u0019\u001c\u001d\u001e\u001f\n\u0017\u001b\u0005\u0006\u0007\u0016\u0004\u0014\u0015\u001a  âäàáãåçñ[.<(+!&éêëèíîïìß]$*);^-/ÂÄÀÁÃÅÇÑ¦,%_>?øÉÊËÈÍÎÏÌ`:#@'=\"Øabcdefghi«»ðýþ±°jklmnopqrªºæ¸Æ¤µ~stuvwxyz¡¿ÐÝÞ®¢£¥·©§¶¼½¾¬|¯¨´×{ABCDEFGHI­ôöòóõ}JKLMNOPQR¹ûüùúÿ\\÷STUVWXYZ²ÔÖÒÓÕ0123456789³ÛÜÙÚ",
+"\u0000   \f \u0010  \u0018 \u001c        \u0014   à ç < & è ì * - À Ç % ø È Ì @ Ø d h ð ° m q æ µ u y Ð ¢ © ½ ¯ { D H ö } M Q ü \\ U Y Ö 0 4 8 Ü ",
+"Ú\u0014\u0000ø\u0000\u0000VÁÅ\u0000Z\u0000È\u0000Z\u0000\u0014\u0000\u0007\u0000ø\u0000\u0000"
+],
+"cp775": [
+"<p>Caf├® &amp; Ōé¼</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ĆüéāäģåćłēŖŗīŹÄÅÉæÆōöĢ¢ŚśÖÜø£Ø×¤ĀĪóŻżź”¦©®¬½¼Ł«»░▒▓│┤ĄČĘĖ╣║╗╝ĮŠ┐└┴┬├─┼ŲŪ╚╔╩╦╠═╬Žąčęėįšųūž┘┌█▄▌▐▀ÓßŌŃõÕµńĶķĻļņĒŅ’­±“¾¶§÷„°∙·¹³²■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AĆAäAłAīAÉAöAśA£AĀAżA©A¼A░A┤AĖA╝A└A─A╚A╠AąAįAžA▄AÓAõAĶAņA­A¶A°A³A",
+" ■<\u0000p\u0000>\u0000Õe,g \u0000ķ\u0000t\u0000ķ\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp850": [
+"<p>Caf├® &amp; Ôé¼</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´­±‗¾¶§÷¸°¨·¹³²■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÇAäAêAîAÉAöAÿA£AáAñA¿A¼A░A┤A©A╝A└A─A╚A╠AðAÈAÏA▄AÓAõAÞAýA­A¶A°A³A",
+" ■<\u0000p\u0000>\u0000Õe,g \u0000Ú\u0000t\u0000Ú\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp852": [
+"<p>Caf├ę &amp; ÔéČ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ÇüéâäůćçłëŐőîŹÄĆÉĹĺôöĽľŚśÖÜŤťŁ×čáíóúĄąŽžĘę¬źČş«»░▒▓│┤ÁÂĚŞ╣║╗╝Żż┐└┴┬├─┼Ăă╚╔╩╦╠═╬¤đĐĎËďŇÍÎě┘┌█▄ŢŮ▀ÓßÔŃńňŠšŔÚŕŰýÝţ´­˝˛ˇ˘§÷¸°¨˙űŘř■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÇAäAłAîAÉAöAśAťAáAĄAĘAČA░A┤AŞA╝A└A─A╚A╠AđAďAěA▄AÓAńAŔAýA­A˘A°AŘA",
+" ■<\u0000p\u0000>\u0000ňe,g \u0000Ú\u0000t\u0000Ú\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp855": [
+"<p>Caf├Е &amp; Рѓг</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ђЂѓЃёЁєЄѕЅіІїЇјЈљЉњЊћЋќЌўЎџЏюЮъЪаАбБцЦдДеЕфФгГ«»░▒▓│┤хХиИ╣║╗╝йЙ┐└┴┬├─┼кК╚╔╩╦╠═╬¤лЛмМнНоОп┘┌█▄Пя▀ЯрРсСтТуУжЖвВьЬ№­ыЫзЗшШэЭщЩчЧ§■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AђAёAѕAїAљAћAўAюAаAцAеAгA░A┤AИA╝A└A─A╚A╠AлAнAпA▄AЯAСAУAВA­AЗAЭAЧA",
+" ■<\u0000p\u0000>\u0000тe,g \u0000ж\u0000t\u0000ж\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp857": [
+"<p>Caf├® &amp; Ôé¼</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ÇüéâäàåçêëèïîıÄÅÉæÆôöòûùİÖÜø£ØŞşáíóúñÑĞğ¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ºªÊËÈ�ÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµ�×ÚÛÙìÿ¯´­±�¾¶§÷¸°¨·¹³²■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÇAäAêAîAÉAöAİA£AáAñA¿A¼A░A┤A©A╝A└A─A╚A╠AºAÈAÏA▄AÓAõA×AìA­A¶A°A³A",
+" ■<\u0000p\u0000>\u0000Õe,g \u0000Ú\u0000t\u0000Ú\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp858": [
+"<p>Caf├® &amp; Ôé¼</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈ€ÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´­±‗¾¶§÷¸°¨·¹³²■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÇAäAêAîAÉAöAÿA£AáAñA¿A¼A░A┤A©A╝A└A─A╚A╠AðAÈAÏA▄AÓAõAÞAýA­A¶A°A³A",
+" ■<\u0000p\u0000>\u0000Õe,g \u0000Ú\u0000t\u0000Ú\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp860": [
+"<p>Caf├Ò &amp; Γé¼</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ÇüéâãàÁçêÊèÍÔìÃÂÉÀÈôõòÚùÌÕÜ¢£Ù₧ÓáíóúñÑªº¿Ò¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÇAãAêAÔAÉAõAÌA£AáAñA¿A¼A░A┤A╕A╝A└A─A╚A╠A╨A╘A╪A▄AαAΣAΦA∞A≡A⌠A°AⁿA",
+" ■<\u0000p\u0000>\u0000σe,g \u0000Θ\u0000t\u0000Θ\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp861": [
+"<p>Caf├⌐ &amp; Γé¼</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ÇüéâäàåçêëèÐðÞÄÅÉæÆôöþûÝýÖÜø£Ø₧ƒáíóúÁÍÓÚ¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÇAäAêAðAÉAöAýA£AáAÁA¿A¼A░A┤A╕A╝A└A─A╚A╠A╨A╘A╪A▄AαAΣAΦA∞A≡A⌠A°AⁿA",
+" ■<\u0000p\u0000>\u0000σe,g \u0000Θ\u0000t\u0000Θ\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp862": [
+"<p>Caf├⌐ &amp; Γג¼</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~אבגדהוזחטיךכלםמןנסעףפץצקרשת¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AאAהAטAלAנAפAרA£AáAñA¿A¼A░A┤A╕A╝A└A─A╚A╠A╨A╘A╪A▄AαAΣAΦA∞A≡A⌠A°AⁿA",
+" ■<\u0000p\u0000>\u0000σe,g \u0000Θ\u0000t\u0000Θ\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp863": [
+"<p>Caf├⌐ &amp; Γé¼</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ÇüéâÂà¶çêëèïî‗À§ÉÈÊôËÏûù¤ÔÜ¢£ÙÛƒ¦´óú¨¸³¯Î⌐¬½¼¾«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÇAÂAêAîAÉAËA¤A£A¦A¨AÎA¼A░A┤A╕A╝A└A─A╚A╠A╨A╘A╪A▄AαAΣAΦA∞A≡A⌠A°AⁿA",
+" ■<\u0000p\u0000>\u0000σe,g \u0000Θ\u0000t\u0000Θ\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp864": [
+"<p>Cafﺃﺏ &amp; ﻗ∙،</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$٪&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~°·∙√▒─│┼┤┬├┴┐┌└┘β∞φ±½¼≈«»ﻷﻸ��ﻻﻼ� ­ﺂ£¤ﺄ��ﺎﺏﺕﺙ،ﺝﺡﺥ٠١٢٣٤٥٦٧٨٩ﻑ؛ﺱﺵﺹ؟¢ﺀﺁﺃﺅﻊﺋﺍﺑﺓﺗﺛﺟﺣﺧﺩﺫﺭﺯﺳﺷﺻﺿﻁﻅﻋﻏ¦¬÷×ﻉـﻓﻗﻛﻟﻣﻧﻫﻭﻯﻳﺽﻌﻎﻍﻡﹽّﻥﻩﻬﻰﻲﻐﻕﻵﻶﻝﻙﻱ■�",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A°A▒A┤A┐AβA½A»A�A A¤AﺎA،A٠A٤A٨AﺱA¢AﺅAﺑAﺟAﺫAﺷAﻅA¬AـAﻟAﻭAﻌAﹽAﻬAﻕAﻙA",
+"�■<\u0000p\u0000>\u0000ﻣe,g \u0000ﻯ\u0000t\u0000ﻯ\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp865": [
+"<p>Caf├⌐ &amp; Γé¼</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø₧ƒáíóúñÑªº¿⌐¬½¼¡«¤░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÇAäAêAîAÉAöAÿA£AáAñA¿A¼A░A┤A╕A╝A└A─A╚A╠A╨A╘A╪A▄AαAΣAΦA∞A≡A⌠A°AⁿA",
+" ■<\u0000p\u0000>\u0000σe,g \u0000Θ\u0000t\u0000Θ\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp869": [
+"<p>Caf├Ζ &amp; θ�Θ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~������Ά�·¬¦‘’Έ―ΉΊΪΌ��ΎΫ©Ώ²³ά£έήίϊΐόύΑΒΓΔΕΖΗ½ΘΙ«»░▒▓│┤ΚΛΜΝ╣║╗╝ΞΟ┐└┴┬├─┼ΠΡ╚╔╩╦╠═╬ΣΤΥΦΧΨΩαβγ┘┌█▄δε▀ζηθικλμνξοπρσςτ΄­±υφχ§ψ΅°¨ωϋΰώ■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A·A’AΊA�AΏA£AϊAΑAΕAΘA░A┤AΝA╝A└A─A╚A╠AΤAΨAγA▄AζAκAξAσA­AχA°AΰA",
+" ■<\u0000p\u0000>\u0000λe,g \u0000ο\u0000t\u0000ο\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp949": [
+"<p>Caf챕 &amp; �궗</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~�걗깂뀊뇠뎷땶뜋룓몤뱮븭뿕솞썫씆윝、＄ⅵ㎤øガ���갚껙뉘떱많본섹씩읒쩠컵판훔墾勁卦今錄桐虜妹膊覆泗褻栒鴨鉛僥幽日全猝膣逮擢票亨涍��",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A껦뉯똀륚볾쁀쏛잸짞쭭쳾캚퀮퇐퍪퓾횫�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp950": [
+"<p>Caf矇 &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~���������������������������������﹜ㄓ它夾帚型陋秣捲陷絮溢劃遞蝨螃謝藥齪а圴佮迓玿旂衲欶趹欹詘棰葮摵蜠樉賥濋錎膼瀔嚦黀蘜蠲╭�����",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A乙杗括蚊媚睪劈錦顛�A坽竑酏釷軦觠裬踒鋾瓀嚳讎�A",
+"��<\u0000p\u0000>\u0000嶒,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"base64_codec": [
+"<p>Café &amp; €</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"bz2_codec": [
+"<p>Café &amp; €</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"hp_roman8": [
+"<p>Cafûˋ &amp; ã˜</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ÀÂÈÊËÎÏ´ˋˆ¨˜ÙÛ₤¯Ýý°ÇçÑñ¡¿¤£¥§ƒ¢âêôûáéóúàèòùäëöüÅîØÆåíøæÄìÖÜÉïßÔÁÃãÐðÍÌÓÒÕõŠšÚŸÿÞþ·µ¶¾—¼½ªº«■»±�",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA AÊA´A˜A¯AÇA¡A¥AâAáAàAäAÅAåAÄAÉAÁAðAÒAšAÞA¶A½A■A",
+"�±<\u0000p\u0000>\u0000Íe,g \u0000Õ\u0000t\u0000Õ\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"johab": [
+"<p>Caf칠 &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������갤굶깴꿆냄눕댓둥땣뚵랳��먀뭒뱐붢뺠뿲샰쉂썀쒑얏웡쟟줱쨯��챼췎컌퀞턜퉮퍬풾햼휍�����♭╁ま�擧窮玳罹伐壻臣吳宜艇採判化������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A　ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ�A�A㎟珂耐未瘦嫄知該�A",
+"��<\u0000p\u0000>\u0000桐,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"ptcp154": [
+"<p>CafГ© &amp; вӮ¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ҖҒӮғ„…ҶҮҲүҠӢҢҚҺҸҗ‘’“”•–—ҳҷҡӣңқһҹ ЎўЈӨҘҰ§Ё©Ә«¬ӯ®Ҝ°ұІіҙө¶·ё№ә»јҪҫҝАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AҖA„AҲAҢAҗA”AҳAңA AӨAЁA¬A°AҙAёAјAАAДAИAМAРAФAШAЬAаAдAиAмAрAфAшAьA",
+"яю<\u0000p\u0000>\u0000еe,g \u0000й\u0000t\u0000й\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"euc_jis_2004": [
+"<p>Caf辿 &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~���������������������������������、◀ウЖ®ɨ⑭嘈渦慨偽係杭纂従神疎団兎波品北洋椀冫嘖孛忤掣桀毳烙痰邃繙艾蜉謖邇關髓齡楣玫紈觶顖�",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"euc_jisx0213": [
+"<p>Caf辿 &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~���������������������������������、◀ウЖ®ɨ⑭嘈渦慨偽係杭纂従神疎団兎波品北洋椀冫嘖孛忤掣桀毳烙痰邃繙艾蜉謖邇關髓齡楣玫紈觶顖�",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"hex_codec": [
+"<p>Café &amp; €</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso2022_jp_1": [
+"<p>Caf�� &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso2022_jp_2": [
+"<p>Caf�� &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso2022_jp_2004": [
+"<p>Caf�� &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso2022_jp_3": [
+"<p>Caf�� &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"iso2022_jp_ext": [
+"<p>Caf�� &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"kz1048": [
+"<p>CafГ© &amp; в‚¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ЂЃ‚ѓ„…†‡€‰Љ‹ЊҚҺЏђ‘’“”•–—�™љ›њқһџ ҰұӘ¤Ө¦§Ё©Ғ«¬­®Ү°±Ііөµ¶·ё№ғ»әҢңүАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюя",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AЂA„A€AЊAђA”A�AњA A¤AЁA¬A°AөAёAәAАAДAИAМAРAФAШAЬAаAдAиAмAрAфAшAьA",
+"яю<\u0000p\u0000>\u0000еe,g \u0000й\u0000t\u0000й\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"mac_latin2": [
+"<p>Caf√© &amp; ‚ā¨</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ÄĀāÉĄÖÜáąČäčĆćéŹźĎíďĒēĖóėôöõúĚěü†°Ę£§•¶ß®©™ę¨≠ģĮįĪ≤≥īĶ∂∑łĻļĽľĹĺŅņŃ¬√ńŇ∆«»… ňŐÕőŌ–—“”‘’÷◊ōŔŕŘ‹›řŖŗŠ‚„šŚśÁŤťÍŽžŪÓÔūŮÚůŰűŲųÝýķŻŁżĢˇ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÄAĄAąAĆAźAĒAėAúA†A§A®A¨AįAīAłAľAņAńA»AŐA–A‘AōA‹AŗAšAŤAžAūAŰAÝAŁA",
+"ˇĢ<\u0000p\u0000>\u0000Śe,g \u0000ť\u0000t\u0000ť\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"mac_cyrillic": [
+"<p>Caf√© &amp; вВђ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ†°Ґ£§•¶І®©™Ђђ≠Ѓѓ∞±≤≥іµґЈЄєЇїЉљЊњјЅ¬√ƒ≈∆«»… ЋћЌќѕ–—“”‘’÷„ЎўЏџ№Ёёяабвгдежзийклмнопрстуфхцчшщъыьэю€",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AАAДAИAМAРAФAШAЬA†A§A®AђA∞AіAЄAЉAјAƒA»AћA–A‘AЎA№AаAдAиAмAрAфAшAьA",
+"€ю<\u0000p\u0000>\u0000еe,g \u0000й\u0000t\u0000й\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"mac_greek": [
+"<p>CafΟ© &amp; β²§</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~Ä¹²É³ÖÜ΅àâä΄¨çéèêë£™îï•½‰ôö¦€ùûü†ΓΔΘΛΞΠß®©ΣΪ§≠°·Α±≤≥¥ΒΕΖΗΙΚΜΦΫΨΩάΝ¬ΟΡ≈Τ«»… ΥΧΆΈœ–―“”‘’÷ΉΊΌΎέήίόΏύαβψδεφγηιξκλμνοπώρστθωςχυζϊϋΐΰ­",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÄA³AàA¨AêAîA‰A€A†AΛA®A§AΑA¥AΗAΦAάAΡA»AΧA–A‘AΊAήAύAδAηAλAπAτAχAϋA",
+"­ΰ<\u0000p\u0000>\u0000εe,g \u0000ι\u0000t\u0000ι\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"mac_iceland": [
+"<p>Caf√© &amp; ‚Ç¨</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûüÝ°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»… ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€ÐðÞþý·‚„‰ÂÊÁËÈÍÎÏÌÓÔÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÄAÑAàAåAêAîAòAúAÝA§A®A¨A∞A¥A∏AºA¿AƒA»AÃA–A‘AÿAÐAýA‰AËAÏAAÙA¯A¸A",
+"ˇ˛<\u0000p\u0000>\u0000Âe,g \u0000È\u0000t\u0000È\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"mac_turkish": [
+"<p>Caf√© &amp; ‚Ç¨</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ÆØ∞±≤≥¥µ∂∑∏π∫ªºΩæø¿¡¬√ƒ≈∆«»… ÀÃÕŒœ–—“”‘’÷◊ÿŸĞğİıŞş‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔÒÚÛÙˆ˜¯˘˙˚¸˝˛ˇ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÄAÑAàAåAêAîAòAúA†A§A®A¨A∞A¥A∏AºA¿AƒA»AÃA–A‘AÿAİA‡A‰AËAÏAAÙA¯A¸A",
+"ˇ˛<\u0000p\u0000>\u0000Âe,g \u0000È\u0000t\u0000È\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"quopri_codec": [
+"<p>Café &amp; €</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"rot_13": [
+"<p>Café &amp; €</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"shift_jis_2004": [
+"<p>Cafﾃｩ &amp; 竄ｬ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[¥]^_`abcdefghijklmnopqrstuvwxyz{|}‾�≠ヤð㊧炎旧克署葬灯楓利劒屆撼泛｡｢｣､･ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝﾞﾟ珮粤蒟跚韜挘眙鄯帕戩湌稑薓錑����",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA¥A`AdAhAlApAtAxA|A�AБ哆窟植尿連廣�A､AｨAｬAｰAｴAｸAｼAﾀAﾄAﾈAﾌAﾐAﾔAﾘAﾜA漓腆錢滎丂棤耂騶",
+"��<\u0000p\u0000>\u0000蘰,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"shift_jisx0213": [
+"<p>Cafﾃｩ &amp; 竄ｬ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[¥]^_`abcdefghijklmnopqrstuvwxyz{|}‾�≠ヤð㊧炎旧克署葬灯楓利劒屆撼泛｡｢｣､･ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝﾞﾟ珮粤蒟跚韜挘眙鄯帕戩湌稑薓錑����",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA¥A`AdAhAlApAtAxA|A�AБ哆窟植尿連廣�A､AｨAｬAｰAｴAｸAｼAﾀAﾄAﾈAﾌAﾐAﾔAﾘAﾜA漓腆錢滎丂棤耂騶",
+"��<\u0000p\u0000>\u0000蘰,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"utf_32": [
+"������",
+"����������������������������������������������������������������",
+"��������������������������������",
+"�������"
+],
+"utf_7": [
+"<p>Caf�� &amp; ���</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*�-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"utf_32_be": [
+"������",
+"𐈃���������������������������������������������������������������",
+"��������������������������������",
+"�������"
+],
+"utf_32_le": [
+"������",
+"����������������������������������������������������������������",
+"��������������������������������",
+"�������"
+],
+"uu_codec": [
+"<p>Café &amp; €</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"zlib_codec": [
+"<p>Café &amp; €</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"charmap": [
+"<p>CafÃ© &amp; â¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA A¤A¨A¬A°A´A¸A¼AÀAÄAÈAÌAÐAÔAØAÜAàAäAèAìAðAôAøAüA",
+"ÿþ<\u0000p\u0000>\u0000åe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp1006": [
+"<p>Cafﺣ۸ &amp; ﻗ؛</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ۰۱۲۳۴۵۶۷۸۹،؛­؟ﺁﺍﺎﺎﺏﺑﭖﭘﺓﺕﺗﭦﭨﺙﺛﺝﺟﭺﭼﺡﺣﺥﺧﺩﮄﺫﺭﮌﺯﮊﺱﺳﺵﺷﺹﺻﺽﺿﻁﻅﻉﻊﻋﻌﻍﻎﻏﻐﻑﻓﻕﻗﻙﻛﮒﮔﻝﻟﻠﻡﻣﮞﻥﻧﺅﻭﮦﮨﮩﮪﺀﺉﺊﺋﻱﻲﻳﮰﮮﹼﹽ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA A۳A۷A؛AﺍAﺑAﺕAﺙAﭺAﺥAﺫAﮊAﺷAﺿAﻊAﻎAﻓAﻛAﻟAﮞAﻭAﮪAﺋAﮰA",
+"ﹽﹼ<\u0000p\u0000>\u0000ﮒe,g \u0000ﻠ\u0000t\u0000ﻠ\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp720": [
+"<p>Caf├ر &amp; ظéش</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~éâàçêëèïîّْô¤ـûùءآأؤ£إئابةتثجحخدذرزسشص«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀ضطظعغفµقكلمنهوىي≡ًٌٍَُِ≈°∙·√ⁿ²■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAêAîAA¤AءA£AبAجAذAشA░A┤A╕A╝A└A─A╚A╠A╨A╘A╪A▄AضAغAكAهA≡AَA°AⁿA",
+" ■<\u0000p\u0000>\u0000فe,g \u0000ل\u0000t\u0000ل\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp737": [
+"<p>Caf├σ &amp; έΓυ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρσςτυφχψ░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀ωάέήϊίόύϋώΆΈΉΊΌΎΏ±≥≤ΪΫ÷≈°∙·√ⁿ²■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AΑAΕAΙAΝAΡAΦAαAεAιAνAρAυA░A┤A╕A╝A└A─A╚A╠A╨A╘A╪A▄AωAϊAϋAΉAΏAΪA°AⁿA",
+" ■<\u0000p\u0000>\u0000ίe,g \u0000ώ\u0000t\u0000ώ\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp856": [
+"<p>Caf├® &amp; �ג¼</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~אבגדהוזחטיךכלםמןנסעףפץצקרשת�£�×����������®¬½¼�«»░▒▓│┤���©╣║╗╝¢¥┐└┴┬├─┼��╚╔╩╦╠═╬¤���������┘┌█▄¦�▀������µ�������¯´­±‗¾¶§÷¸°¨·¹³²■ ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AאAהAטAלAנAפAרA£A�A�A�A¼A░A┤A©A╝A└A─A╚A╠A�A�A�A▄A�A�A�A�A­A¶A°A³A",
+" ■<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp874": [
+"<p>Cafรฉ &amp; โ�ฌ</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~€����…�����������‘’“”•–—�������� กขฃคฅฆงจฉชซฌญฎฏฐฑฒณดตถทธนบปผฝพฟภมยรฤลฦวศษสหฬอฮฯะัาำิีึืฺุู����฿เแโใไๅๆ็่้๊๋์ํ๎๏๐๑๒๓๔๕๖๗๘๙๚๛����",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A€A�A�A�A�A”A�A�A AคAจAฌAฐAดAธAผAภAฤAศAฬAะAิAุA�AเAไA่A์A๐A๔A๘A�A",
+"��<\u0000p\u0000>\u0000ๅe,g \u0000้\u0000t\u0000้\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"cp875": [
+"\u0014¨Γ/ΨCz\u0017/_¨Sbο\u0014\u0007¨",
+"\u0000\u0001\u0002\u0003\t\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\b\u0018\u0019\u001c\u001d\u001e\u001f\n\u0017\u001b\u0005\u0006\u0007\u0016\u0004\u0014\u0015\u001a ΑΒΓΔΕΖΗΘΙ[.<(+!&ΚΛΜΝΞΟΠΡΣ]$*);^-/ΤΥΦΧΨΩΪΫ|,%_>?¨ΆΈΉ ΊΌΎΏ`:#@'=\"΅abcdefghiαβγδεζ°jklmnopqrηθικλμ´~stuvwxyzνξοπρσ£άέήϊίόύϋώςτυφχψ{ABCDEFGHI­ωΐΰ‘―}JKLMNOPQR±½\u001a·’¦\\\u001aSTUVWXYZ²§\u001a\u001a«¬0123456789³©\u001a\u001a»",
+"\u0000ΑΑΑ\fΑ\u0010ΑΑ\u0018Α\u001cΑΑΑΑΑΑΑΑ\u0014Α ΑΔΑΘΑ<Α&ΑΝΑΡΑ*Α-ΑΦΑΪΑ%Α¨Α ΑΏΑ@Α΅ΑdΑhΑγΑ°ΑmΑqΑιΑ´ΑuΑyΑοΑ£ΑϊΑϋΑυΑ{ΑDΑHΑΐΑ}ΑMΑQΑ\u001aΑ\\ΑUΑYΑ\u001aΑ0Α4Α8Α\u001aΑ",
+"»\u0014\u0000¨\u0000\u0000VΧΩ\u0000Z\u0000 \u0000Z\u0000\u0014\u0000\u0007\u0000¨\u0000\u0000"
+],
+"idna": [
+"<p>Café &amp; €</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"koi8_t": [
+"<p>Cafц� &amp; Б‚¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~қғ‚Ғ„…†‡�‰ҳ‹ҲҷҶ�Қ‘’“”•–—�™�›�����ӯӮё¤ӣ¦§���«¬­®�°±²Ё�Ӣ¶·�№�»���©юабцдефгхийклмнопярстужвьызшэщчъЮАБЦДЕФГХИЙКЛМНОПЯРСТУЖВЬЫЗШЭЩЧЪ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AқA„A�AҲAҚA”A�A�A�A¤A�A¬A°A�A�A�AюAдAхAлAпAтAьAэAЮAДAХAЛAПAТAЬAЭA",
+"ЪЧ<\u0000p\u0000>\u0000Еe,g \u0000И\u0000t\u0000И\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"mac_arabic": [
+"<p>Cafأ) &amp; قÇ،</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~Ä ÇÉÑÖÜáàâäں«çéèêëí…îïñó»ôö÷úùûü !\"#$٪&'()*+،-./٠١٢٣٤٥٦٧٨٩:؛<=>؟❊ءآأؤإئابةتثجحخدذرزسشصضطظعغ[\\]^_ـفقكلمنهوىيًٌٍَُِّْپٹچەڤگڈڑ{|}ژے",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÄAÑAàA«AêAîA»AúA A$A(A،A٠A٤A٨A<A❊AؤAبAجAذAشAظA\\AـAلAوAٌAِAٹAگA|A",
+"ےژ<\u0000p\u0000>\u0000مe,g \u0000ى\u0000t\u0000ى\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"mac_croatian": [
+"<p>Caf√Š &amp; ‚Ç¨</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®Š™´¨≠ŽØ∞±≤≥∆µ∂∑∏š∫ªºΩžø¿¡¬√ƒ≈Ć«Č… ÀÃÕŒœĐ—“”‘’÷◊©⁄€‹›Æ»–·‚„‰ÂćÁčÈÍÎÏÌÓÔđÒÚÛÙıˆ˜¯πË˚¸Êæˇ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÄAÑAàAåAêAîAòAúA†A§A®A¨A∞A∆A∏AºA¿AƒAČAÃAĐA‘AA‹A–A‰AčAÏAđAÙA¯A¸A",
+"ˇæ<\u0000p\u0000>\u0000Âe,g \u0000È\u0000t\u0000È\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"mac_farsi": [
+"<p>Cafأ) &amp; قÇ،</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~Ä ÇÉÑÖÜáàâäں«çéèêëí…îïñó»ôö÷úùûü !\"#$٪&'()*+،-./۰۱۲۳۴۵۶۷۸۹:؛<=>؟❊ءآأؤإئابةتثجحخدذرزسشصضطظعغ[\\]^_ـفقكلمنهوىيًٌٍَُِّْپٹچەڤگڈڑ{|}ژے",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÄAÑAàA«AêAîA»AúA A$A(A،A۰A۴A۸A<A❊AؤAبAجAذAشAظA\\AـAلAوAٌAِAٹAگA|A",
+"ےژ<\u0000p\u0000>\u0000مe,g \u0000ى\u0000t\u0000ى\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"mac_romanian": [
+"<p>Caf√© &amp; ‚Ç¨</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ÄÅÇÉÑÖÜáàâäãåçéèêëíìîïñóòôöõúùûü†°¢£§•¶ß®©™´¨≠ĂȘ∞±≤≥¥µ∂∑∏π∫ªºΩăș¿¡¬√ƒ≈∆«»… ÀÃÕŒœ–—“”‘’÷◊ÿŸ⁄€‹›Țț‡·‚„‰ÂÊÁËÈÍÎÏÌÓÔÒÚÛÙıˆ˜¯˘˙˚¸˝˛ˇ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AÄAÑAàAåAêAîAòAúA†A§A®A¨A∞A¥A∏AºA¿AƒA»AÃA–A‘AÿA‹A‡A‰AËAÏAAÙA¯A¸A",
+"ˇ˛<\u0000p\u0000>\u0000Âe,g \u0000È\u0000t\u0000È\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"palmos": [
+"<p>CafÃ© &amp; â‚¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~€‚ƒ„…†‡ˆ‰Š‹Œ♦♣♥♠‘’“”•–—˜™šœŸ ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A€A„AˆAŒA♠A”A˜AœA A¤A¨A¬A°A´A¸A¼AÀAÄAÈAÌAÐAÔAØAÜAàAäAèAìAðAôAøAüA",
+"ÿþ<\u0000p\u0000>\u0000åe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"punycode": [
+"",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,",
+"",
+""
+],
+"raw_unicode_escape": [
+"<p>CafÃ© &amp; â¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA A¤A¨A¬A°A´A¸A¼AÀAÄAÈAÌAÐAÔAØAÜAàAäAèAìAðAôAøAüA",
+"ÿþ<\u0000p\u0000>\u0000åe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"undefined": [
+"<p>Café &amp; €</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"unicode_escape": [
+"<p>CafÃ© &amp; â¬</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|AAAAAAAAA A¤A¨A¬A°A´A¸A¼AÀAÄAÈAÌAÐAÔAØAÜAàAäAèAìAðAôAøAüA",
+"ÿþ<\u0000p\u0000>\u0000åe,g \u0000é\u0000t\u0000é\u0000<\u0000/\u0000p\u0000>\u0000"
+],
+"utf_8_sig": [
+"<p>Café &amp; €</p>",
+"\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~��������������������������������������������������������������������������������������������������������������������������������",
+"\u0000A\u0004A\bA\fA\u0010A\u0014A\u0018A\u001cA A$A(A,A0A4A8A<A@ADAHALAPATAXA\\A`AdAhAlApAtAxA|A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A�A",
+"��<\u0000p\u0000>\u0000�e,g \u0000�\u0000t\u0000�\u0000<\u0000/\u0000p\u0000>\u0000"
+]
+},
+"samples_b64": [
+"PHA+Q2Fmw6kgJmFtcDsg4oKsPC9wPg==",
+"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0BBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWltcXV5fYGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn+AgYKDhIWGh4iJiouMjY6PkJGSk5SVlpeYmZqbnJ2en6ChoqOkpaanqKmqq6ytrq+wsbKztLW2t7i5uru8vb6/wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t/g4eLj5OXm5+jp6uvs7e7v8PHy8/T19vf4+fr7/P3+/w==",
+"AEEEQQhBDEEQQRRBGEEcQSBBJEEoQSxBMEE0QThBPEFAQURBSEFMQVBBVEFYQVxBYEFkQWhBbEFwQXRBeEF8QYBBhEGIQYxBkEGUQZhBnEGgQaRBqEGsQbBBtEG4QbxBwEHEQchBzEHQQdRB2EHcQeBB5EHoQexB8EH0QfhB/EE=",
+"//48AHAAPgDlZSxnIADpAHQA6QA8AC8AcAA+AA=="
+],
+"content_types": [
+{
+"content_type": "text/html; charset=UTF-8",
+"charset": "utf-8",
+"media_type": "text/html"
+},
+{
+"content_type": "text/html; charset=\"ISO-8859-1\"",
+"charset": "iso-8859-1",
+"media_type": "text/html"
+},
+{
+"content_type": "text/html;charset=",
+"charset": "",
+"media_type": "text/html"
+},
+{
+"content_type": "text/html",
+"charset": null,
+"media_type": "text/html"
+},
+{
+"content_type": "text/html; foo=\"a;b\"; Charset=latin1",
+"charset": "latin1",
+"media_type": "text/html"
+},
+{
+"content_type": "text/html; charset=utf-8; charset=latin1",
+"charset": "utf-8",
+"media_type": "text/html"
+},
+{
+"content_type": "charset=koi8-r",
+"charset": "koi8-r",
+"media_type": "charset=koi8-r"
+},
+{
+"content_type": "text/html; charset='utf-8'",
+"charset": "'utf-8'",
+"media_type": "text/html"
+},
+{
+"content_type": "text/html; CHARSET = Windows-1252 ;",
+"charset": "windows-1252",
+"media_type": "text/html"
+},
+{
+"content_type": "text/html; charset=\"a\\\"b\"",
+"charset": "a\"b",
+"media_type": "text/html"
+},
+{
+"content_type": "text/html; charset=café",
+"charset": null,
+"media_type": "text/html"
+},
+{
+"content_type": "text/html; charset*=utf-8''latin1",
+"charset": "latin1",
+"media_type": "text/html"
+},
+{
+"content_type": " Text/HTML ; charset=UTF-8",
+"charset": "utf-8",
+"media_type": "text/html"
+},
+{
+"content_type": "text/html;;charset=utf-8",
+"charset": "utf-8",
+"media_type": "text/html"
+},
+{
+"content_type": "text/plain; format=flowed; charset=us-ascii",
+"charset": "us-ascii",
+"media_type": "text/plain"
+},
+{
+"content_type": "application/xhtml+xml; charset=<utf-8>",
+"charset": "utf-8",
+"media_type": "application/xhtml+xml"
+},
+{
+"content_type": null,
+"charset": null,
+"media_type": ""
+}
+]
+}

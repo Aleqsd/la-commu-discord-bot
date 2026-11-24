@@ -1,6 +1,8 @@
 //! Helpers shared by the integration tests.
 #![allow(dead_code)]
 
+pub mod world;
+
 use serde_json::Value;
 
 /// Loads `tests/fixtures/<name>` as JSON.

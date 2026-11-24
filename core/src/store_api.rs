@@ -329,14 +329,74 @@ pub struct Plan {
     pub poison_seq: Option<u32>,
 }
 
-/// The `/v1/plan` answer.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// The `/v1/plan` answer. Serialized with the `status` tag at the top level; deserialized
+/// through [`PlanWire`] because serde's tagged-enum buffering cannot carry `RawValue`s.
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum PlanResponse {
     Closed,
     NotReady,
     Busy { retry_in_s: u32 },
     Ok(Box<Plan>),
+}
+
+/// The flat wire form of [`PlanResponse`].
+#[derive(Deserialize)]
+struct PlanWire {
+    status: String,
+    #[serde(default)]
+    retry_in_s: u32,
+    #[serde(default)]
+    request: Option<PlanInfo>,
+    #[serde(default)]
+    sources: Vec<PlanSource>,
+    #[serde(default)]
+    jobs_found: u32,
+    #[serde(default)]
+    jobs_total: u32,
+    #[serde(default)]
+    cursor: u32,
+    #[serde(default)]
+    chunk: Vec<ChunkPart>,
+    #[serde(default)]
+    outcomes: String,
+    #[serde(default)]
+    channels: Vec<ChannelRow>,
+    #[serde(default)]
+    poison_seq: Option<u32>,
+}
+
+impl<'de> Deserialize<'de> for PlanResponse {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = PlanWire::deserialize(deserializer)?;
+        match wire.status.as_str() {
+            "closed" => Ok(PlanResponse::Closed),
+            "not_ready" => Ok(PlanResponse::NotReady),
+            "busy" => Ok(PlanResponse::Busy {
+                retry_in_s: wire.retry_in_s,
+            }),
+            "ok" => {
+                let request = wire
+                    .request
+                    .ok_or_else(|| serde::de::Error::missing_field("request"))?;
+                Ok(PlanResponse::Ok(Box::new(Plan {
+                    request,
+                    sources: wire.sources,
+                    jobs_found: wire.jobs_found,
+                    jobs_total: wire.jobs_total,
+                    cursor: wire.cursor,
+                    chunk: wire.chunk,
+                    outcomes: wire.outcomes,
+                    channels: wire.channels,
+                    poison_seq: wire.poison_seq,
+                })))
+            }
+            other => Err(serde::de::Error::unknown_variant(
+                other,
+                &["closed", "not_ready", "busy", "ok"],
+            )),
+        }
+    }
 }
 
 /// An outcome line (`{"s":seq,"p":1|0,"l":line}`).

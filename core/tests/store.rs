@@ -1,0 +1,1749 @@
+//! The Store DO over real SQLite (rusqlite, bundled): admission, budget, rate limits, lanes and
+//! claims, the request state machine and its leases, timers, dedupe reservations, GC and
+//! history (HIS-07..12, LIM, CLI-10, design 2.2-2.8).
+
+mod common;
+
+use common::world::{new_store, Sqlite, START_MS};
+use la_commu_core::history::{build_job_key, lookup_keys};
+use la_commu_core::io::{HttpMethod, Sql, SqlValue, StoreHttpRequest};
+use la_commu_core::jobs::JobPosting;
+use la_commu_core::queue_msg::{SourceKind, TimerStage};
+use la_commu_core::reference;
+use la_commu_core::store::Store;
+use la_commu_core::store_api::*;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::{json, Value};
+
+const T: i64 = START_MS as i64;
+const MIN: i64 = 60_000;
+
+fn call<B: Serialize, R: DeserializeOwned>(
+    store: &Store<Sqlite>,
+    route: &str,
+    body: &B,
+    now: i64,
+) -> R {
+    let reply = store.handle(
+        &StoreHttpRequest {
+            method: HttpMethod::Post,
+            route: route.into(),
+            query: vec![],
+            body: serde_json::to_vec(body).unwrap(),
+        },
+        now,
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{route}: {}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    serde_json::from_slice(&reply.body).unwrap()
+}
+
+fn status_of<B: Serialize>(store: &Store<Sqlite>, route: &str, body: &B, now: i64) -> u16 {
+    store
+        .handle(
+            &StoreHttpRequest {
+                method: HttpMethod::Post,
+                route: route.into(),
+                query: vec![],
+                body: serde_json::to_vec(body).unwrap(),
+            },
+            now,
+        )
+        .status
+}
+
+fn get(store: &Store<Sqlite>, route: &str, query: &[(&str, &str)], now: i64) -> (u16, Vec<u8>) {
+    let reply = store.handle(
+        &StoreHttpRequest {
+            method: HttpMethod::Get,
+            route: route.into(),
+            query: query
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+            body: vec![],
+        },
+        now,
+    );
+    (reply.status, reply.body)
+}
+
+fn int(store: &Store<Sqlite>, sql: &str) -> i64 {
+    store.sql().exec(sql, &[]).unwrap().rows[0][0]
+        .as_i64()
+        .unwrap()
+}
+
+fn text(store: &Store<Sqlite>, sql: &str) -> String {
+    store.sql().exec(sql, &[]).unwrap().rows[0][0]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
+}
+
+fn page(idx: u32, url: &str) -> SourceSpec {
+    SourceSpec {
+        idx,
+        url: url.into(),
+        kind: SourceKind::Page,
+        host_key: reference::host_key(url),
+    }
+}
+
+fn image(idx: u32, url: &str) -> SourceSpec {
+    SourceSpec {
+        idx,
+        url: url.into(),
+        kind: SourceKind::Image,
+        host_key: String::new(),
+    }
+}
+
+fn admit_req(id: &str, kind: RequestKind, sources: Vec<SourceSpec>) -> AdmitRequest {
+    AdmitRequest {
+        id: id.into(),
+        kind,
+        guild_id: "123".into(),
+        user_id: "42".into(),
+        app_id: "77".into(),
+        token: "tok".into(),
+        created_ms: T,
+        trusted: false,
+        hour_limit: 20,
+        day_limit: 100,
+        lanes: 2,
+        sources_max: 400,
+        rows_max: 20_000,
+        pre_issues: vec![],
+        sources,
+    }
+}
+
+fn admit(store: &Store<Sqlite>, req: &AdmitRequest, now: i64) -> AdmitResponse {
+    call(store, "admit", req, now)
+}
+
+fn claimed_idx(r: &AdmitResponse) -> Vec<u32> {
+    match r {
+        AdmitResponse::Admitted { claimed, .. } => claimed.iter().map(|c| c.idx).collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn start(
+    store: &Store<Sqlite>,
+    rid: &str,
+    idx: u32,
+    phase: Phase,
+    now: i64,
+) -> SourceStartResponse {
+    call(
+        store,
+        "source_start",
+        &SourceStart {
+            rid: rid.into(),
+            idx,
+            phase,
+            max_phase_ms: 60_000,
+            lanes: 2,
+            jobs_max: 100,
+        },
+        now,
+    )
+}
+
+fn done_with(
+    store: &Store<Sqlite>,
+    rid: &str,
+    idx: u32,
+    jobs: Value,
+    lanes: u32,
+    jobs_max: u32,
+    now: i64,
+) -> SourceDoneResponse {
+    let n = jobs.as_array().map_or(0, Vec::len) as u32;
+    call(
+        store,
+        "source_done",
+        &json!({"rid": rid, "idx": idx, "issues": [], "retryable": false, "job_count": n, "jobs": jobs, "lanes": lanes, "jobs_max": jobs_max}),
+        now,
+    )
+}
+
+fn done(store: &Store<Sqlite>, rid: &str, idx: u32, jobs: Value, now: i64) -> SourceDoneResponse {
+    done_with(store, rid, idx, jobs, 2, 100, now)
+}
+
+fn claims(r: &SourceDoneResponse) -> Vec<u32> {
+    match r {
+        SourceDoneResponse::Recorded { claimed, .. }
+        | SourceDoneResponse::Duplicate { claimed, .. } => claimed.iter().map(|c| c.idx).collect(),
+        _ => vec![],
+    }
+}
+
+fn finalize_of(r: &SourceDoneResponse) -> bool {
+    matches!(
+        r,
+        SourceDoneResponse::Recorded { finalize: true, .. }
+            | SourceDoneResponse::Duplicate { finalize: true, .. }
+    )
+}
+
+fn plan(store: &Store<Sqlite>, rid: &str, lease: &str, now: i64) -> PlanResponse {
+    call(
+        store,
+        "plan",
+        &PlanRequest {
+            rid: rid.into(),
+            lease_id: lease.into(),
+            max_jobs: 36,
+        },
+        now,
+    )
+}
+
+fn step(store: &Store<Sqlite>, req: &StepRequest, now: i64) -> StepResponse {
+    call(store, "step", req, now)
+}
+
+fn reserve(
+    store: &Store<Sqlite>,
+    rid: &str,
+    lease: &str,
+    seq: u32,
+    keys: Vec<String>,
+    done: Option<StepDone>,
+    now: i64,
+) -> ReserveResult {
+    match step(
+        store,
+        &StepRequest {
+            rid: rid.into(),
+            lease_id: lease.into(),
+            done,
+            reserve: Some(StepReserve { seq, keys }),
+            ..StepRequest::default()
+        },
+        now,
+    ) {
+        StepResponse::Ok { reserve } => reserve.unwrap(),
+        StepResponse::LeaseLost => panic!("lease lost"),
+    }
+}
+
+/// A `post` request with one page source holding `jobs`, ready for dispatch.
+fn ready_request(store: &Store<Sqlite>, rid: &str, jobs: Value, now: i64) {
+    admit(
+        store,
+        &admit_req(rid, RequestKind::Post, vec![page(0, "https://a.com/1")]),
+        now,
+    );
+    start(store, rid, 0, Phase::Fetch, now);
+    let r = done(store, rid, 0, jobs, now);
+    assert!(finalize_of(&r));
+}
+
+#[test]
+fn admit_persists_capped_sources() {
+    // CLI-10: the URL cap is applied once, at admission, and stored with the request.
+    let store = new_store();
+    let reference: String = (0..30)
+        .map(|i| format!("https://site{i}.example/job "))
+        .collect();
+    let p = reference::plan(&reference, 25);
+    let mut req = admit_req("1", RequestKind::Post, vec![]);
+    req.pre_issues = p.pre_issues();
+    req.sources = p
+        .sources
+        .iter()
+        .map(|s| SourceSpec {
+            idx: s.idx,
+            url: s.url.clone(),
+            kind: s.kind.into(),
+            host_key: s.host_key.clone(),
+        })
+        .collect();
+    let r = admit(&store, &req, T);
+    assert_eq!(claimed_idx(&r), [0, 1]);
+    assert_eq!(
+        int(
+            &store,
+            "SELECT COUNT(*) FROM sources WHERE request_id = '1'"
+        ),
+        25
+    );
+    assert_eq!(
+        int(&store, "SELECT sources_total FROM requests WHERE id = '1'"),
+        25
+    );
+    assert_eq!(
+        text(&store, "SELECT pre_issues FROM requests WHERE id = '1'"),
+        r#"["Only the first 25 URLs were processed; 5 extra URL(s) were ignored."]"#
+    );
+    // The same interaction again is a duplicate.
+    assert_eq!(admit(&store, &req, T), AdmitResponse::Duplicate);
+}
+
+#[test]
+fn lane_claims_serialize_hosts_and_progress() {
+    let store = new_store();
+    let req = admit_req(
+        "2",
+        RequestKind::Post,
+        vec![
+            page(0, "https://a.com/1"),
+            page(1, "https://A.com/2"),
+            page(2, "https://b.com/1"),
+            image(3, "https://c.com/p.png"),
+        ],
+    );
+    // Lanes 2: a.com/1 and b.com/1 (A.com/2 waits for its host).
+    assert_eq!(claimed_idx(&admit(&store, &req, T)), [0, 2]);
+    start(&store, "2", 0, Phase::Fetch, T);
+    let r = done(&store, "2", 0, json!([]), T);
+    assert_eq!(claims(&r), [1]);
+    assert!(!finalize_of(&r));
+    // A redelivered source_done re-sends the still-queued claims (m5, P10).
+    let again = done(&store, "2", 0, json!([]), T);
+    assert!(matches!(again, SourceDoneResponse::Duplicate { .. }));
+    assert_eq!(claims(&again), [1]);
+    start(&store, "2", 2, Phase::Fetch, T);
+    assert_eq!(claims(&done(&store, "2", 2, json!([]), T)), [3]);
+    start(&store, "2", 1, Phase::Fetch, T);
+    assert!(claims(&done(&store, "2", 1, json!([]), T)).is_empty());
+    let last = done(&store, "2", 3, json!([{"job_title": "A"}]), T);
+    assert!(finalize_of(&last));
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '2'"),
+        "ready"
+    );
+    assert_eq!(
+        int(&store, "SELECT jobs_found FROM requests WHERE id = '2'"),
+        1
+    );
+
+    // SOURCE_LANES=1 restores strict sequence.
+    let mut req = admit_req(
+        "3",
+        RequestKind::Post,
+        vec![page(0, "https://x.com/1"), page(1, "https://y.com/1")],
+    );
+    req.lanes = 1;
+    assert_eq!(claimed_idx(&admit(&store, &req, T)), [0]);
+    assert_eq!(
+        claims(&done_with(&store, "3", 0, json!([]), 1, 100, T)),
+        [1]
+    );
+}
+
+#[test]
+fn same_host_runs_one_at_a_time() {
+    let store = new_store();
+    let req = admit_req(
+        "4",
+        RequestKind::Post,
+        (0..3)
+            .map(|i| page(i, &format!("https://www.linkedin.com/posts/{i}")))
+            .collect(),
+    );
+    assert_eq!(claimed_idx(&admit(&store, &req, T)), [0]);
+    assert_eq!(claims(&done(&store, "4", 0, json!([]), T)), [1]);
+    assert_eq!(claims(&done(&store, "4", 1, json!([]), T)), [2]);
+}
+
+#[test]
+fn source_start_degrade_page_and_deadline() {
+    let store = new_store();
+    admit(
+        &store,
+        &admit_req(
+            "5",
+            RequestKind::Post,
+            vec![page(0, "https://a.com/1"), page(1, "https://b.com/1")],
+        ),
+        T,
+    );
+    // degrade = fetch starts before this one, capped at 2 (P4).
+    let degrades: Vec<u8> = (0..4)
+        .map(|_| start(&store, "5", 0, Phase::Fetch, T).degrade)
+        .collect();
+    assert_eq!(degrades, [0, 1, 2, 2]);
+    let s = start(&store, "5", 0, Phase::Parse, T);
+    assert!(s.go && !s.page_stored);
+    assert_eq!(s.kind, Some(RequestKind::Post));
+    assert_eq!(s.hard_at, T + 120 * MIN);
+    // A stored page is reported (phase 1 redelivered after the PUT).
+    let put = store.handle(
+        &StoreHttpRequest {
+            method: HttpMethod::Put,
+            route: "page".into(),
+            query: vec![("rid".into(), "5".into()), ("idx".into(), "0".into())],
+            body: b"{\"v\":1}".to_vec(),
+        },
+        T,
+    );
+    assert_eq!(put.status, 200);
+    assert!(start(&store, "5", 0, Phase::Fetch, T).page_stored);
+    assert_eq!(
+        get(&store, "page", &[("rid", "5"), ("idx", "0")], T),
+        (200, b"{\"v\":1}".to_vec())
+    );
+    assert_eq!(get(&store, "page", &[("rid", "5"), ("idx", "1")], T).0, 404);
+    // Past the hard stop: the source is abandoned (STR-N2) and the next one claimed.
+    let late = call::<_, SourceStartResponse>(
+        &store,
+        "source_start",
+        &SourceStart {
+            rid: "5".into(),
+            idx: 1,
+            phase: Phase::Fetch,
+            max_phase_ms: 60_000,
+            lanes: 2,
+            jobs_max: 100,
+        },
+        T + 119 * MIN + 30_000,
+    );
+    assert!(!late.go);
+    assert_eq!(late.reason.as_deref(), Some("deadline"));
+    assert!(text(
+        &store,
+        "SELECT issues FROM sources WHERE request_id = '5' AND idx = 1"
+    )
+    .contains(
+        "Processing did not finish in time for https://b.com/1; nothing was posted from it."
+    ));
+    // The ended source stops; its page record is deleted when it is done.
+    assert_eq!(
+        start(&store, "5", 1, Phase::Fetch, T).reason.as_deref(),
+        Some("ended")
+    );
+    done(&store, "5", 0, json!([]), T);
+    assert_eq!(get(&store, "page", &[("rid", "5"), ("idx", "0")], T).0, 404);
+    assert_eq!(
+        start(&store, "nope", 0, Phase::Fetch, T).reason.as_deref(),
+        Some("gone")
+    );
+}
+
+#[test]
+fn timer_action_table() {
+    let store = new_store();
+    let timer = |rid: &str, stage: TimerStage, holder: &str, now: i64| -> TimerResponse {
+        call(
+            &store,
+            "timer",
+            &TimerRequest {
+                rid: rid.into(),
+                stage,
+                holder: holder.into(),
+                jobs_max: 100,
+            },
+            now,
+        )
+    };
+    // Missing → none.
+    assert_eq!(
+        timer("x", TimerStage::Summary, "timer:1", T),
+        TimerResponse::None
+    );
+    // Post collecting at the summary stage → interim with a 60 s lease.
+    admit(
+        &store,
+        &admit_req(
+            "10",
+            RequestKind::Post,
+            vec![page(0, "https://a.com/1"), page(1, "https://b.com/2")],
+        ),
+        T,
+    );
+    done(&store, "10", 0, json!([{"job_title": "A"}]), T);
+    match timer("10", TimerStage::Summary, "timer:1", T + 13 * MIN) {
+        TimerResponse::Interim {
+            sources_ended,
+            sources_total,
+            token,
+            app_id,
+            kind,
+            ..
+        } => {
+            assert_eq!((sources_ended, sources_total), (1, 2));
+            assert_eq!(
+                (token.as_str(), app_id.as_str(), kind),
+                ("tok", "77", RequestKind::Post)
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    // Another holder while the interim lease is live → none; the same holder retakes it.
+    assert_eq!(
+        timer("10", TimerStage::Summary, "timer:2", T + 13 * MIN),
+        TimerResponse::None
+    );
+    assert!(matches!(
+        timer("10", TimerStage::Summary, "timer:1", T + 13 * MIN),
+        TimerResponse::Interim { .. }
+    ));
+    // A plan while the interim lease is held → busy.
+    assert!(matches!(
+        plan(&store, "10", "msg-9", T + 13 * MIN),
+        PlanResponse::Busy { .. }
+    ));
+    let d: InterimDoneResponse = call(
+        &store,
+        "interim_done",
+        &InterimDone {
+            rid: "10".into(),
+            holder: "timer:1".into(),
+        },
+        T,
+    );
+    assert!(!d.finalize);
+    // interim_sent → schedule_hard.
+    assert_eq!(
+        timer("10", TimerStage::Summary, "timer:1", T + 13 * MIN),
+        TimerResponse::ScheduleHard {
+            hard_at: T + 120 * MIN
+        }
+    );
+    // Hard stage, still collecting → abandon (STR-N2), ready, finalize.
+    assert_eq!(
+        timer("10", TimerStage::Hard, "timer:3", T + 120 * MIN),
+        TimerResponse::Finalize { abandoned: 1 }
+    );
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '10'"),
+        "ready"
+    );
+    assert_eq!(
+        int(&store, "SELECT jobs_total FROM requests WHERE id = '10'"),
+        1
+    );
+    // A late result for the abandoned source.
+    assert_eq!(
+        done(&store, "10", 1, json!([{"job_title": "B"}]), T),
+        SourceDoneResponse::Late
+    );
+    // Ready → finalize (a lost finalize is re-sent, m5).
+    assert_eq!(
+        timer("10", TimerStage::Summary, "timer:4", T),
+        TimerResponse::Finalize { abandoned: 0 }
+    );
+    // Dispatching with a live lease → none; with an expired lease → finalize.
+    assert!(matches!(
+        plan(&store, "10", "msg-1", T),
+        PlanResponse::Ok(_)
+    ));
+    assert_eq!(
+        timer("10", TimerStage::Hard, "timer:5", T + MIN),
+        TimerResponse::None
+    );
+    assert_eq!(
+        timer("10", TimerStage::Hard, "timer:5", T + 4 * MIN),
+        TimerResponse::Finalize { abandoned: 0 }
+    );
+    // Closed → none.
+    call::<_, OkResponse>(
+        &store,
+        "close",
+        &CloseRequest {
+            rid: "10".into(),
+            lease_id: "msg-1".into(),
+            delivered: true,
+        },
+        T,
+    );
+    assert_eq!(
+        timer("10", TimerStage::Hard, "timer:6", T),
+        TimerResponse::None
+    );
+
+    // Preview collecting at the summary stage → abandon (STR-N2p) and finalize.
+    admit(
+        &store,
+        &admit_req("11", RequestKind::Preview, vec![page(0, "https://a.com/1")]),
+        T,
+    );
+    assert_eq!(
+        timer("11", TimerStage::Summary, "timer:7", T + 13 * MIN),
+        TimerResponse::Finalize { abandoned: 1 }
+    );
+    assert_eq!(
+        text(&store, "SELECT issues FROM sources WHERE request_id = '11'"),
+        r#"["Processing did not finish in time for https://a.com/1."]"#
+    );
+}
+
+#[test]
+fn interim_done_reports_ready() {
+    let store = new_store();
+    admit(
+        &store,
+        &admit_req("12", RequestKind::Post, vec![page(0, "https://a.com/1")]),
+        T,
+    );
+    let _: TimerResponse = call(
+        &store,
+        "timer",
+        &TimerRequest {
+            rid: "12".into(),
+            stage: TimerStage::Summary,
+            holder: "timer:1".into(),
+            jobs_max: 100,
+        },
+        T,
+    );
+    // Collection ends while the interim runs: finalize is answered once the interim is done.
+    assert!(finalize_of(&done(&store, "12", 0, json!([]), T)));
+    let d: InterimDoneResponse = call(
+        &store,
+        "interim_done",
+        &InterimDone {
+            rid: "12".into(),
+            holder: "timer:1".into(),
+        },
+        T,
+    );
+    assert!(d.finalize);
+    assert!(matches!(
+        plan(&store, "12", "msg-1", T),
+        PlanResponse::Ok(_)
+    ));
+}
+
+#[test]
+fn budget_accounting_and_refusal_without_a_slot() {
+    let store = new_store();
+    let mut req = admit_req(
+        "20",
+        RequestKind::Post,
+        vec![page(0, "https://a.com/1"), page(1, "https://b.com/1")],
+    );
+    req.sources_max = 3;
+    admit(&store, &req, T);
+    let day = "2026-11-24";
+    assert_eq!(
+        int(
+            &store,
+            &format!("SELECT sources FROM budget WHERE day = '{day}'")
+        ),
+        2
+    );
+    assert_eq!(
+        int(
+            &store,
+            &format!("SELECT rows_est FROM budget WHERE day = '{day}'")
+        ),
+        32
+    );
+    done(&store, "20", 0, json!([{"a": 1}, {"b": 2}]), T);
+    assert_eq!(
+        int(
+            &store,
+            &format!("SELECT rows_est FROM budget WHERE day = '{day}'")
+        ),
+        32 + 8
+    );
+    // 2 + 2 > 3: refused, no rate-limit slot used, nothing stored.
+    let mut over = admit_req(
+        "21",
+        RequestKind::Post,
+        vec![page(0, "https://a.com/1"), page(1, "https://b.com/1")],
+    );
+    over.sources_max = 3;
+    match admit(&store, &over, T) {
+        AdmitResponse::OverBudget { meter, reset_unix } => {
+            assert_eq!(meter, "sources");
+            assert_eq!(reset_unix, 1_795_564_800);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(int(&store, "SELECT COUNT(*) FROM rate_stamps"), 1);
+    assert_eq!(
+        int(&store, "SELECT COUNT(*) FROM requests WHERE id = '21'"),
+        0
+    );
+    // Trusted members are guarded too (it protects the account).
+    over.trusted = true;
+    assert!(matches!(
+        admit(&store, &over, T),
+        AdmitResponse::OverBudget { .. }
+    ));
+    // Rows meter.
+    let mut rows = admit_req("22", RequestKind::Post, vec![page(0, "https://a.com/1")]);
+    rows.rows_max = 40;
+    assert!(
+        matches!(admit(&store, &rows, T), AdmitResponse::OverBudget { ref meter, .. } if meter == "rows")
+    );
+    // Abort subtracts the admission share.
+    call::<_, OkResponse>(
+        &store,
+        "abort_admission",
+        &AbortAdmission {
+            id: "20".into(),
+            stamp_id: None,
+        },
+        T,
+    );
+    assert_eq!(
+        int(
+            &store,
+            &format!("SELECT sources FROM budget WHERE day = '{day}'")
+        ),
+        0
+    );
+    assert_eq!(
+        int(
+            &store,
+            "SELECT COUNT(*) FROM sources WHERE request_id = '20'"
+        ),
+        0
+    );
+}
+
+#[test]
+fn rate_limit_persists_and_releases() {
+    // LIM-01/07 over the store: the stamp is persisted and released by abort_admission.
+    let store = new_store();
+    let req = |id: &str| {
+        let mut r = admit_req(
+            id,
+            RequestKind::Preview,
+            vec![image(0, "https://c.com/p.png")],
+        );
+        r.hour_limit = 1;
+        r.day_limit = 0;
+        r
+    };
+    let stamp = match admit(&store, &req("30"), T) {
+        AdmitResponse::Admitted { stamp_id, .. } => stamp_id,
+        other => panic!("{other:?}"),
+    };
+    assert!(stamp.is_some());
+    match admit(&store, &req("31"), T + 1000) {
+        AdmitResponse::Blocked {
+            retry_after_s,
+            window,
+            limit,
+        } => {
+            assert_eq!((window.as_str(), limit), ("hour", 1));
+            assert_eq!(retry_after_s, 3599.0);
+        }
+        other => panic!("{other:?}"),
+    }
+    // A blocked attempt records nothing.
+    assert_eq!(int(&store, "SELECT COUNT(*) FROM rate_stamps"), 1);
+    call::<_, OkResponse>(
+        &store,
+        "abort_admission",
+        &AbortAdmission {
+            id: "30".into(),
+            stamp_id: stamp,
+        },
+        T,
+    );
+    assert!(matches!(
+        admit(&store, &req("32"), T + 2000),
+        AdmitResponse::Admitted { .. }
+    ));
+    // An empty reference uses a slot (Python parity) and stores no request.
+    let mut empty = admit_req("33", RequestKind::Post, vec![]);
+    empty.user_id = "99".into();
+    assert!(matches!(
+        admit(&store, &empty, T),
+        AdmitResponse::AdmittedEmpty { stamp_id: Some(_) }
+    ));
+    assert_eq!(
+        int(&store, "SELECT COUNT(*) FROM requests WHERE id = '33'"),
+        0
+    );
+    // Trusted members record no slot.
+    let mut trusted = req("34");
+    trusted.trusted = true;
+    trusted.user_id = "7".into();
+    assert!(matches!(
+        admit(&store, &trusted, T),
+        AdmitResponse::Admitted { stamp_id: None, .. }
+    ));
+    // Reopens after the window slides.
+    assert!(matches!(
+        admit(&store, &req("35"), T + 2000 + 3_600_000),
+        AdmitResponse::Admitted { .. }
+    ));
+}
+
+#[test]
+fn gc_is_bounded_and_daily_sweeps_run_once() {
+    let store = new_store();
+    let old = T - 49 * 60 * MIN;
+    for i in 0..60 {
+        let mut r = admit_req(
+            &format!("old{i:02}"),
+            RequestKind::Post,
+            vec![page(0, "https://a.com/1")],
+        );
+        r.created_ms = old;
+        r.trusted = true;
+        admit(&store, &r, old);
+    }
+    for i in 0..250 {
+        store
+            .sql()
+            .exec(
+                "INSERT INTO rate_stamps(user_id, stamp_ms) VALUES (?, ?)",
+                &[SqlValue::Text(format!("u{i}")), SqlValue::Integer(old)],
+            )
+            .unwrap();
+    }
+    store
+        .sql()
+        .exec("INSERT INTO history VALUES ('stale', 0, 'x:0', ?), ('fresh', 0, 'x:1', ?), ('posted', 1, NULL, ?)", &[SqlValue::Integer(T - 25 * 60 * MIN), SqlValue::Integer(T), SqlValue::Integer(old)])
+        .unwrap();
+    store
+        .sql()
+        .exec("INSERT INTO budget VALUES ('2026-11-01', 5, 5)", &[])
+        .unwrap();
+    let mut r = admit_req("new1", RequestKind::Post, vec![]);
+    r.trusted = true;
+    admit(&store, &r, T);
+    assert_eq!(
+        int(&store, "SELECT COUNT(*) FROM requests WHERE id LIKE 'old%'"),
+        10
+    );
+    assert_eq!(
+        int(
+            &store,
+            "SELECT COUNT(*) FROM sources WHERE request_id LIKE 'old%'"
+        ),
+        10
+    );
+    assert_eq!(int(&store, "SELECT COUNT(*) FROM rate_stamps"), 50);
+    assert_eq!(int(&store, "SELECT COUNT(*) FROM history"), 2);
+    assert_eq!(
+        int(
+            &store,
+            "SELECT COUNT(*) FROM budget WHERE day = '2026-11-01'"
+        ),
+        0
+    );
+    assert_eq!(
+        text(&store, "SELECT v FROM meta WHERE k = 'gc_day'"),
+        "2026-11-24"
+    );
+    let mut r = admit_req("new2", RequestKind::Post, vec![]);
+    r.trusted = true;
+    admit(&store, &r, T);
+    assert_eq!(
+        int(&store, "SELECT COUNT(*) FROM requests WHERE id LIKE 'old%'"),
+        0
+    );
+    assert_eq!(int(&store, "SELECT COUNT(*) FROM rate_stamps"), 0);
+}
+
+fn job_keys(title: &str, company: &str, url: &str, shared: bool) -> (String, Vec<String>) {
+    let job = JobPosting::from_dict(
+        &json!({"job_title": title, "company_name": company, "job_url": url, "shared_link": shared}),
+    );
+    (build_job_key(&job), lookup_keys(&job))
+}
+
+fn posted(key: &str, seq: u32, line: &str) -> StepDone {
+    StepDone {
+        seq,
+        kind: DoneKind::Posted,
+        key: Some(key.into()),
+        line: line.into(),
+    }
+}
+
+#[test]
+fn reservations_own_fresh_and_stale() {
+    let store = new_store();
+    ready_request(&store, "40", json!([{}, {}, {}]), T);
+    assert!(matches!(plan(&store, "40", "L", T), PlanResponse::Ok(_)));
+    let (key, keys) = job_keys("A", "S", "https://a.com/job", false);
+    // First delivery reserves job 0, then crashes before posting.
+    assert_eq!(
+        reserve(&store, "40", "L", 0, keys.clone(), None, T),
+        ReserveResult {
+            duplicate: false,
+            already: false
+        }
+    );
+    assert_eq!(
+        text(
+            &store,
+            &format!("SELECT owner FROM history WHERE key = '{key}'")
+        ),
+        "40:0"
+    );
+    // The redelivery finds its own reservation: not a duplicate.
+    assert!(!reserve(&store, "40", "L", 0, keys.clone(), None, T + MIN).duplicate);
+    // Another request sees a fresh foreign reservation as a duplicate (Q13 fixed).
+    ready_request(&store, "41", json!([{}]), T);
+    assert!(matches!(plan(&store, "41", "M", T), PlanResponse::Ok(_)));
+    assert!(reserve(&store, "41", "M", 0, keys.clone(), None, T + 2 * MIN).duplicate);
+    // After 15 minutes the reservation is stale: ignored and replaced.
+    assert!(!reserve(&store, "41", "M", 0, keys.clone(), None, T + 20 * MIN).duplicate);
+    assert_eq!(
+        text(
+            &store,
+            &format!("SELECT owner FROM history WHERE key = '{key}'")
+        ),
+        "41:0"
+    );
+    // Committing writes state 1; the next job of request 40 with the same key is a duplicate.
+    let r = reserve(
+        &store,
+        "41",
+        "M",
+        1,
+        vec![],
+        Some(posted(&key, 0, "• A @ S → <#1>")),
+        T + 20 * MIN,
+    );
+    assert!(!r.duplicate);
+    assert_eq!(
+        int(
+            &store,
+            &format!("SELECT state FROM history WHERE key = '{key}'")
+        ),
+        1
+    );
+    // An empty key set is never a duplicate and writes nothing (K6).
+    assert!(!reserve(&store, "40", "L", 0, vec![], None, T + 21 * MIN).duplicate);
+}
+
+#[test]
+fn done_applies_only_at_the_cursor() {
+    let store = new_store();
+    ready_request(&store, "50", json!([{}, {}, {}]), T);
+    plan(&store, "50", "L", T);
+    let issue = |seq| StepDone {
+        seq,
+        kind: DoneKind::Issue,
+        key: None,
+        line: format!("issue {seq}"),
+    };
+    let ok = |done| StepRequest {
+        rid: "50".into(),
+        lease_id: "L".into(),
+        done: Some(done),
+        ..StepRequest::default()
+    };
+    assert_eq!(
+        step(&store, &ok(issue(0)), T),
+        StepResponse::Ok { reserve: None }
+    );
+    assert_eq!(
+        int(&store, "SELECT cursor FROM requests WHERE id = '50'"),
+        1
+    );
+    // A lower seq is ignored (an earlier delivery applied it).
+    step(&store, &ok(issue(0)), T);
+    assert_eq!(
+        text(&store, "SELECT outcomes FROM requests WHERE id = '50'")
+            .lines()
+            .count(),
+        1
+    );
+    // A higher seq is a bug: 409.
+    assert_eq!(status_of(&store, "step", &ok(issue(5)), T), 409);
+    // A reserve below the cursor answers `already`.
+    assert!(reserve(&store, "50", "L", 0, vec!["k".into()], None, T).already);
+    let outcomes = parse_outcomes(&text(
+        &store,
+        "SELECT outcomes FROM requests WHERE id = '50'",
+    ));
+    assert_eq!(
+        outcomes,
+        [Outcome {
+            s: 0,
+            p: 0,
+            l: "issue 0".into()
+        }]
+    );
+}
+
+#[test]
+fn lease_compare_and_set() {
+    let store = new_store();
+    ready_request(&store, "60", json!([{}, {}]), T);
+    // ready → dispatching under lease A.
+    assert!(matches!(plan(&store, "60", "A", T), PlanResponse::Ok(_)));
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '60'"),
+        "dispatching"
+    );
+    // B is busy while A's lease lives.
+    match plan(&store, "60", "B", T + 1000) {
+        PlanResponse::Busy { retry_in_s } => assert_eq!(retry_in_s, 179),
+        other => panic!("{other:?}"),
+    }
+    // A step from B loses; A renews even after expiry.
+    let by = |lease: &str| StepRequest {
+        rid: "60".into(),
+        lease_id: lease.into(),
+        flush: true,
+        ..StepRequest::default()
+    };
+    assert_eq!(step(&store, &by("B"), T), StepResponse::LeaseLost);
+    assert_eq!(
+        step(&store, &by("A"), T + 10 * MIN),
+        StepResponse::Ok { reserve: None }
+    );
+    // After expiry, B takes over.
+    assert!(matches!(
+        plan(&store, "60", "B", T + 14 * MIN),
+        PlanResponse::Ok(_)
+    ));
+    assert_eq!(
+        step(&store, &by("A"), T + 14 * MIN),
+        StepResponse::LeaseLost
+    );
+    // Close releases the lease; a closed request plans as closed.
+    call::<_, OkResponse>(
+        &store,
+        "close",
+        &CloseRequest {
+            rid: "60".into(),
+            lease_id: "B".into(),
+            delivered: true,
+        },
+        T + 15 * MIN,
+    );
+    assert!(matches!(
+        plan(&store, "60", "C", T + 15 * MIN),
+        PlanResponse::Closed
+    ));
+    assert_eq!(
+        text(&store, "SELECT token FROM requests WHERE id = '60'"),
+        ""
+    );
+    assert!(
+        store
+            .sql()
+            .exec("SELECT jobs FROM sources WHERE request_id = '60'", &[])
+            .unwrap()
+            .rows[0][0]
+            == SqlValue::Null
+    );
+    // A collecting request is not ready and takes no lease.
+    admit(
+        &store,
+        &admit_req("61", RequestKind::Post, vec![page(0, "https://a.com/1")]),
+        T,
+    );
+    assert!(matches!(plan(&store, "61", "A", T), PlanResponse::NotReady));
+}
+
+#[test]
+fn chunk_crash_detection_gives_poison_seq() {
+    let store = new_store();
+    ready_request(
+        &store,
+        "70",
+        json!([{"job_title": "poison"}, {"job_title": "next"}]),
+        T,
+    );
+    let poison = |r: PlanResponse| match r {
+        PlanResponse::Ok(p) => p.poison_seq,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(poison(plan(&store, "70", "A", T)), None);
+    // Redelivered without a flush at the same cursor: crash 1, then crash 2 → poison.
+    assert_eq!(poison(plan(&store, "70", "A", T)), None);
+    assert_eq!(poison(plan(&store, "70", "A", T)), Some(0));
+    // The poison job is skipped; the cursor moves and the crash count resets.
+    step(
+        &store,
+        &StepRequest {
+            rid: "70".into(),
+            lease_id: "A".into(),
+            done: Some(StepDone {
+                seq: 0,
+                kind: DoneKind::Issue,
+                key: None,
+                line: "x".into(),
+            }),
+            flush: true,
+            ..StepRequest::default()
+        },
+        T,
+    );
+    assert_eq!(poison(plan(&store, "70", "A", T)), None);
+    // A clean continuation (flushed) does not count.
+    step(
+        &store,
+        &StepRequest {
+            rid: "70".into(),
+            lease_id: "A".into(),
+            flush: true,
+            ..StepRequest::default()
+        },
+        T,
+    );
+    assert_eq!(poison(plan(&store, "70", "A", T)), None);
+    assert_eq!(
+        int(
+            &store,
+            "SELECT cursor_crashes FROM requests WHERE id = '70'"
+        ),
+        0
+    );
+}
+
+#[test]
+fn plan_chunks_cover_the_cursor() {
+    let store = new_store();
+    admit(
+        &store,
+        &admit_req(
+            "80",
+            RequestKind::Post,
+            vec![
+                page(0, "https://a.com/1"),
+                page(1, "https://b.com/1"),
+                image(2, "https://c.com/p.png"),
+            ],
+        ),
+        T,
+    );
+    done(&store, "80", 0, json!([{"n": 0}, {"n": 1}]), T);
+    done(&store, "80", 1, json!([]), T);
+    done_with(
+        &store,
+        "80",
+        2,
+        json!([{"n": 2}, {"n": 3}, {"n": 4}]),
+        2,
+        4,
+        T,
+    );
+    let PlanResponse::Ok(p) = plan(&store, "80", "A", T) else {
+        panic!()
+    };
+    assert_eq!((p.jobs_found, p.jobs_total, p.cursor), (5, 4, 0));
+    let parts: Vec<(u32, u32)> = p
+        .chunk
+        .iter()
+        .map(|c| (c.source_idx, c.first_seq))
+        .collect();
+    assert_eq!(parts, [(0, 0), (2, 2)]);
+    assert_eq!(p.sources.len(), 3);
+    // After two jobs, the chunk starts at source 2.
+    for seq in 0..2 {
+        step(
+            &store,
+            &StepRequest {
+                rid: "80".into(),
+                lease_id: "A".into(),
+                done: Some(StepDone {
+                    seq,
+                    kind: DoneKind::Issue,
+                    key: None,
+                    line: "i".into(),
+                }),
+                ..StepRequest::default()
+            },
+            T,
+        );
+    }
+    let PlanResponse::Ok(p) = plan(&store, "80", "A", T) else {
+        panic!()
+    };
+    assert_eq!(p.cursor, 2);
+    assert_eq!(
+        p.chunk.iter().map(|c| c.source_idx).collect::<Vec<_>>(),
+        [2]
+    );
+    // give_up deletes the reservation at the cursor, appends one line, jumps to the end.
+    reserve(&store, "80", "A", 2, vec!["kk".into()], None, T);
+    step(
+        &store,
+        &StepRequest {
+            rid: "80".into(),
+            lease_id: "A".into(),
+            give_up: Some(GiveUp {
+                line: "gave up".into(),
+            }),
+            ..StepRequest::default()
+        },
+        T,
+    );
+    step(
+        &store,
+        &StepRequest {
+            rid: "80".into(),
+            lease_id: "A".into(),
+            give_up: Some(GiveUp {
+                line: "gave up".into(),
+            }),
+            ..StepRequest::default()
+        },
+        T,
+    );
+    assert_eq!(
+        int(&store, "SELECT cursor FROM requests WHERE id = '80'"),
+        4
+    );
+    assert_eq!(
+        int(&store, "SELECT COUNT(*) FROM history WHERE key = 'kk'"),
+        0
+    );
+    assert_eq!(
+        text(&store, "SELECT outcomes FROM requests WHERE id = '80'")
+            .matches("gave up")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn preview_plan_returns_the_first_100_jobs() {
+    let store = new_store();
+    admit(
+        &store,
+        &admit_req(
+            "90",
+            RequestKind::Preview,
+            vec![
+                page(0, "https://a.com/1"),
+                page(1, "https://b.com/1"),
+                page(2, "https://c.com/1"),
+            ],
+        ),
+        T,
+    );
+    let many = |n: usize| Value::Array((0..n).map(|i| json!({"n": i})).collect());
+    done(&store, "90", 0, many(50), T);
+    done(&store, "90", 1, many(50), T);
+    done_with(&store, "90", 2, many(30), 2, 1000, T);
+    let PlanResponse::Ok(p) = plan(&store, "90", "A", T) else {
+        panic!()
+    };
+    assert_eq!(p.jobs_found, 130);
+    assert_eq!(
+        p.chunk.iter().map(|c| c.source_idx).collect::<Vec<_>>(),
+        [0, 1]
+    );
+}
+
+#[test]
+fn dlq_gives_one_more_try_then_closes() {
+    let store = new_store();
+    ready_request(&store, "95", json!([{}]), T);
+    plan(&store, "95", "A", T);
+    let dlq = |lease: Option<&str>| -> DlqResponse {
+        call(
+            &store,
+            "dlq",
+            &DlqRequest {
+                rid: "95".into(),
+                t: "finalize".into(),
+                lease: lease.map(str::to_string),
+            },
+            T,
+        )
+    };
+    let first = dlq(Some("A"));
+    assert_eq!((first.action.as_str(), first.gave_up), ("finalize", false));
+    // The lease was released: a new finalize can plan at once.
+    assert!(matches!(plan(&store, "95", "B", T), PlanResponse::Ok(_)));
+    let second = dlq(Some("B"));
+    assert_eq!((second.action.as_str(), second.gave_up), ("none", true));
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '95'"),
+        "closed"
+    );
+    let timer: DlqResponse = call(
+        &store,
+        "dlq",
+        &DlqRequest {
+            rid: "95".into(),
+            t: "timer".into(),
+            lease: None,
+        },
+        T,
+    );
+    assert_eq!(timer.action, "none");
+}
+
+/// Simulates `is_posted` + `mark_posted` of one job through a fresh request's reserve/commit.
+fn post_job(
+    store: &Store<Sqlite>,
+    rid: &str,
+    title: &str,
+    company: &str,
+    url: &str,
+    shared: bool,
+    now: i64,
+) -> bool {
+    ready_request(store, rid, json!([{}]), now);
+    plan(store, rid, "L", now);
+    let (key, keys) = job_keys(title, company, url, shared);
+    let r = reserve(store, rid, "L", 0, keys, None, now);
+    if r.duplicate {
+        return false;
+    }
+    step(
+        store,
+        &StepRequest {
+            rid: rid.into(),
+            lease_id: "L".into(),
+            done: Some(posted(&key, 0, "x")),
+            flush: true,
+            ..StepRequest::default()
+        },
+        now,
+    );
+    true
+}
+
+fn import(store: &Store<Sqlite>, text_in: &str) -> ImportResult {
+    let reply = store.handle(
+        &StoreHttpRequest {
+            method: HttpMethod::Post,
+            route: "history_import".into(),
+            query: vec![],
+            body: text_in.as_bytes().to_vec(),
+        },
+        T,
+    );
+    assert_eq!(reply.status, 200);
+    serde_json::from_slice(&reply.body).unwrap()
+}
+
+#[test]
+fn history_three_jobs_from_one_image() {
+    // HIS-07: three shared jobs on one poster are not duplicates; three S2 lines are written.
+    let store = new_store();
+    let poster = "https://cdn.example.com/poster.png";
+    for (i, title) in ["Concept Artist", "Gameplay Programmer", "Level Designer"]
+        .iter()
+        .enumerate()
+    {
+        assert!(post_job(
+            &store,
+            &format!("h{i}"),
+            title,
+            "Pixel Forge",
+            poster,
+            true,
+            T
+        ));
+    }
+    let (_, body) = get(&store, "history_export", &[], T);
+    let mut lines: Vec<String> = String::from_utf8(body)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    lines.sort();
+    assert_eq!(
+        lines,
+        [
+            "https://cdn.example.com/poster.png|pixel forge|concept artist",
+            "https://cdn.example.com/poster.png|pixel forge|gameplay programmer",
+            "https://cdn.example.com/poster.png|pixel forge|level designer",
+        ]
+    );
+}
+
+#[test]
+fn history_legacy_lines_and_new_keys() {
+    let store = new_store();
+    // HIS-08: an L1 line blocks the same URL as a non-shared job.
+    import(&store, "https://jobs.example.com/env\n");
+    assert!(!post_job(
+        &store,
+        "a1",
+        "Environment Artist",
+        "Voxel Labs",
+        "https://JOBS.example.com/env/#apply",
+        false,
+        T
+    ));
+    assert!(post_job(
+        &store,
+        "a2",
+        "Environment Artist",
+        "Voxel Labs",
+        "https://jobs.example.com/other",
+        false,
+        T
+    ));
+    // HIS-09: a careers line does not block shared-link jobs listed on it.
+    import(&store, "https://studio.com/careers\n");
+    assert!(post_job(
+        &store,
+        "a3",
+        "Animator",
+        "Voxel Labs",
+        "https://studio.com/careers",
+        true,
+        T
+    ));
+    assert!(post_job(
+        &store,
+        "a4",
+        "Rigger",
+        "Voxel Labs",
+        "https://studio.com/careers",
+        true,
+        T
+    ));
+    assert!(!post_job(
+        &store,
+        "a5",
+        "Anything",
+        "Else",
+        "https://studio.com/careers",
+        false,
+        T
+    ));
+    // HIS-10: re-posting a single job URL is caught despite new wording.
+    assert!(post_job(
+        &store,
+        "a6",
+        "Senior Artist",
+        "Studio",
+        "https://studio.com/jobs/7",
+        false,
+        T
+    ));
+    assert!(!post_job(
+        &store,
+        "a7",
+        "Sr. Artist (reworded)",
+        "Studio Inc",
+        "https://studio.com/jobs/7/",
+        false,
+        T
+    ));
+    // HIS-11: only the new key is written, once.
+    assert!(post_job(
+        &store,
+        "a8",
+        "Env",
+        "V",
+        "https://Jobs.example.com/Env/?utm_medium=social",
+        false,
+        T
+    ));
+    assert!(!post_job(
+        &store,
+        "a9",
+        "Env",
+        "V",
+        "https://Jobs.example.com/Env/?utm_medium=social",
+        false,
+        T
+    ));
+    assert_eq!(
+        int(
+            &store,
+            "SELECT COUNT(*) FROM history WHERE key = 'https://jobs.example.com/Env'"
+        ),
+        1
+    );
+    assert_eq!(int(&store, "SELECT COUNT(*) FROM history WHERE key = 'https://jobs.example.com/env/?utm_medium=social'"), 0);
+    // HIS-12: tracking variants are duplicates.
+    assert!(post_job(
+        &store,
+        "b1",
+        "J",
+        "C",
+        "https://www.studio.com/jobs/12?gclid=abc",
+        false,
+        T
+    ));
+    assert!(!post_job(
+        &store,
+        "b2",
+        "J",
+        "C",
+        "http://studio.com/jobs/12/#details",
+        false,
+        T
+    ));
+}
+
+#[test]
+fn history_import_fixture_and_semantics() {
+    // Every historical line shape (S1, S2, S2', L1, L2, L3), verbatim, set semantics.
+    let store = new_store();
+    let sample = std::fs::read_to_string(format!(
+        "{}/tests/fixtures/posted_jobs.sample.log",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let r = import(&store, &sample);
+    assert_eq!((r.received, r.unique, r.upserted), (10, 9, 9));
+    assert_eq!(
+        int(
+            &store,
+            "SELECT COUNT(*) FROM history WHERE key = 'https://jobs.example.com/padded'"
+        ),
+        1
+    );
+    // Re-running is an idempotent upsert.
+    assert_eq!(import(&store, &sample).upserted, 0);
+    // L1 matches through the legacy key; S1 through the new key; L2 never matches.
+    assert!(!post_job(
+        &store,
+        "c1",
+        "X",
+        "Y",
+        "https://studio.example.com/careers/old-role/",
+        false,
+        T
+    ));
+    assert!(!post_job(
+        &store,
+        "c2",
+        "X",
+        "Y",
+        "https://jobs.example.com/Env#x",
+        false,
+        T
+    ));
+    assert!(!post_job(
+        &store,
+        "c3",
+        "Environment Artist",
+        "Voxel Labs",
+        "",
+        false,
+        T + 1
+    ));
+    // Shared-link job on a careers page listed as L1: not blocked (TEST-CLI-29).
+    assert!(post_job(
+        &store,
+        "c4",
+        "Animator",
+        "Studio",
+        "https://www.studio.example.com/careers",
+        true,
+        T
+    ));
+    // CRLF and CR line endings; more than 200 lines is refused (m7).
+    let r = import(&store, "a\r\nb\rc\n\n");
+    assert_eq!((r.received, r.unique), (3, 3));
+    let big: String = (0..201).map(|i| format!("k{i}\n")).collect();
+    assert_eq!(
+        store
+            .handle(
+                &StoreHttpRequest {
+                    method: HttpMethod::Post,
+                    route: "history_import".into(),
+                    query: vec![],
+                    body: big.into_bytes()
+                },
+                T
+            )
+            .status,
+        400
+    );
+    // Count, export, delete.
+    let (_, body) = get(&store, "history_count", &[], T);
+    let count: HistoryCount = serde_json::from_slice(&body).unwrap();
+    assert!(count.posted >= 12);
+    let deleted: Deleted = call(
+        &store,
+        "history_delete",
+        &HistoryDelete { key: "a".into() },
+        T,
+    );
+    assert!(deleted.deleted);
+    let again: Deleted = call(
+        &store,
+        "history_delete",
+        &HistoryDelete { key: "a".into() },
+        T,
+    );
+    assert!(!again.deleted);
+}
+
+#[test]
+fn import_upserts_over_a_live_reservation() {
+    // P13: a reservation (state 0) becomes posted (state 1) when the same key is imported.
+    let store = new_store();
+    ready_request(&store, "d1", json!([{}]), T);
+    plan(&store, "d1", "L", T);
+    let (key, keys) = job_keys("A", "B", "https://x.com/job", false);
+    reserve(&store, "d1", "L", 0, keys, None, T);
+    assert_eq!(
+        int(
+            &store,
+            &format!("SELECT state FROM history WHERE key = '{key}'")
+        ),
+        0
+    );
+    import(&store, &format!("{key}\n"));
+    assert_eq!(
+        int(
+            &store,
+            &format!("SELECT state FROM history WHERE key = '{key}'")
+        ),
+        1
+    );
+    assert!(
+        store
+            .sql()
+            .exec(
+                &format!("SELECT owner FROM history WHERE key = '{key}'"),
+                &[]
+            )
+            .unwrap()
+            .rows[0][0]
+            == SqlValue::Null
+    );
+}
+
+#[test]
+fn history_is_global_across_guilds() {
+    // Q22 kept: a job posted from one guild is a duplicate in another.
+    let store = new_store();
+    assert!(post_job(
+        &store,
+        "g1",
+        "A",
+        "B",
+        "https://x.com/global",
+        false,
+        T
+    ));
+    let mut other = admit_req("g2", RequestKind::Post, vec![page(0, "https://a.com/1")]);
+    other.guild_id = "999".into();
+    admit(&store, &other, T);
+    done(&store, "g2", 0, json!([{}]), T);
+    plan(&store, "g2", "L", T);
+    let (_, keys) = job_keys("A", "B", "https://x.com/global", false);
+    assert!(reserve(&store, "g2", "L", 0, keys, None, T).duplicate);
+}
+
+#[test]
+fn reopening_with_a_newer_version_warns() {
+    let path = std::env::temp_dir().join(format!("lacommu-store-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    {
+        let (store, _) = Store::open(Sqlite(rusqlite::Connection::open(&path).unwrap())).unwrap();
+        store
+            .sql()
+            .exec("UPDATE meta SET v = '2' WHERE k = 'schema_version'", &[])
+            .unwrap();
+    }
+    let (store, warnings) =
+        Store::open(Sqlite(rusqlite::Connection::open(&path).unwrap())).unwrap();
+    assert_eq!(
+        warnings,
+        ["⚠️ Store schema v2 is newer than this code (v1)"]
+    );
+    // It still works.
+    assert!(matches!(
+        admit(&store, &admit_req("s1", RequestKind::Post, vec![]), T),
+        AdmitResponse::AdmittedEmpty { .. }
+    ));
+    drop(store);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn request_counts_channels_and_probe_view() {
+    let store = new_store();
+    ready_request(&store, "r1", json!([{"job_title": "A"}]), T);
+    admit(
+        &store,
+        &admit_req("r2", RequestKind::Post, vec![page(0, "https://a.com/1")]),
+        T,
+    );
+    let (_, body) = get(&store, "requests", &[], T);
+    let counts: RequestCounts = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        (
+            counts.collecting,
+            counts.ready,
+            counts.dispatching,
+            counts.closed_24h
+        ),
+        (1, 1, 0, 0)
+    );
+    call::<_, OkResponse>(
+        &store,
+        "channel_put",
+        &ChannelPut {
+            guild_id: "123".into(),
+            team: "art".into(),
+            channel_id: "1".into(),
+            name: "art-jobs".into(),
+        },
+        T,
+    );
+    let (_, body) = get(&store, "channels", &[("guild_id", "123")], T);
+    let rows: Vec<ChannelRow> = serde_json::from_slice(&body).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].name.as_str(), rows[0].verified_ms),
+        ("art-jobs", T)
+    );
+    call::<_, OkResponse>(
+        &store,
+        "channel_delete",
+        &ChannelDelete {
+            guild_id: "123".into(),
+            team: "art".into(),
+        },
+        T,
+    );
+    let (_, body) = get(&store, "channels", &[("guild_id", "123")], T);
+    assert_eq!(
+        serde_json::from_slice::<Vec<ChannelRow>>(&body)
+            .unwrap()
+            .len(),
+        0
+    );
+    // A probe keeps its page records and jobs for GET /admin/probe/{id}.
+    let mut probe = admit_req(
+        "probe-1",
+        RequestKind::Probe,
+        vec![page(0, "https://a.com/1")],
+    );
+    probe.user_id = String::new();
+    let _: AdmitResponse = call(&store, "probe_admit", &probe, T);
+    start(&store, "probe-1", 0, Phase::Fetch, T);
+    store.handle(
+        &StoreHttpRequest {
+            method: HttpMethod::Put,
+            route: "page".into(),
+            query: vec![("rid".into(), "probe-1".into()), ("idx".into(), "0".into())],
+            body: br#"{"v":1,"debug":{"kept_tags":3}}"#.to_vec(),
+        },
+        T,
+    );
+    done(&store, "probe-1", 0, json!([{"job_title": "P"}]), T);
+    call::<_, OkResponse>(
+        &store,
+        "close",
+        &CloseRequest {
+            rid: "probe-1".into(),
+            lease_id: "x".into(),
+            delivered: false,
+        },
+        T,
+    );
+    let (status, body) = get(&store, "probe", &[("rid", "probe-1")], T);
+    assert_eq!(status, 200);
+    let view: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(view["kind"], "probe");
+    assert_eq!(view["sources"][0]["jobs"][0]["job_title"], "P");
+    assert_eq!(view["pages"][0]["record"]["debug"]["kept_tags"], 3);
+    assert_eq!(get(&store, "probe", &[("rid", "nope")], T).0, 404);
+    let cpu: OkResponse = call(&store, "cpu_probe", &CpuProbe { iterations: 1000 }, T);
+    assert!(cpu.ok);
+}

@@ -1,0 +1,1522 @@
+//! The Store Durable Object's logic (design 2) over the synchronous `Sql` port: the schema,
+//! admission with the daily budget and the rate limit, source lanes and claims, the request
+//! state machine with its leases and timers, dedupe reservations, garbage collection, history
+//! import/export and the channel cache. Every route is one synchronous block of SQL; the DO
+//! glue only turns `Request` into [`StoreHttpRequest`] and calls [`Store::handle`].
+
+use std::cell::Cell;
+
+use serde::Serialize;
+use serde_json::value::RawValue;
+
+use crate::io::{HttpMethod, Sql, SqlError, SqlValue, StoreHttpRequest};
+use crate::queue_msg::{SourceKind, TimerStage};
+use crate::store_api::*;
+use crate::{budget, history, limits, messages, snowflake};
+
+/// The schema version this code writes.
+pub const SCHEMA_VERSION: i64 = 1;
+/// Lease length taken by `/plan` and renewed by `/step`.
+pub const LEASE_MS: i64 = 180_000;
+/// Lease taken by the interim timer.
+pub const INTERIM_LEASE_MS: i64 = 60_000;
+/// A foreign reservation younger than this blocks a job.
+pub const RESERVATION_FRESH_MS: i64 = 15 * 60_000;
+/// Requests older than this are garbage-collected.
+pub const REQUEST_TTL_MS: i64 = 48 * 3_600_000;
+/// Rate stamps older than this are garbage-collected.
+pub const STAMP_TTL_MS: i64 = 24 * 3_600_000;
+/// Crashed reservations older than this are removed by the daily sweep.
+pub const RESERVATION_TTL_MS: i64 = 24 * 3_600_000;
+/// Budget rows are kept this many days.
+pub const BUDGET_KEEP_DAYS: i64 = 7;
+/// History import lines per call (m7).
+pub const MAX_IMPORT_LINES: usize = 200;
+/// Rows per multi-row history upsert (2 bound parameters each, 100 per statement).
+const IMPORT_BATCH: usize = 50;
+/// Sources per multi-row insert (5 bound parameters each).
+const SOURCE_BATCH: usize = 20;
+/// Jobs a preview plan returns.
+pub const PREVIEW_JOBS: u32 = 100;
+
+const SCHEMA: [&str; 10] = [
+    "CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS history (key TEXT PRIMARY KEY, state INTEGER NOT NULL, owner TEXT, created_ms INTEGER NOT NULL) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS rate_stamps (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, stamp_ms INTEGER NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS rate_stamps_user ON rate_stamps(user_id, stamp_ms)",
+    "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('post','preview','probe')), guild_id TEXT NOT NULL, user_id TEXT NOT NULL, app_id TEXT NOT NULL, token TEXT NOT NULL, created_ms INTEGER NOT NULL, stamp_id INTEGER, pre_issues TEXT NOT NULL, sources_total INTEGER NOT NULL, sources_ended INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, jobs_found INTEGER NOT NULL DEFAULT 0, jobs_total INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0, outcomes TEXT NOT NULL DEFAULT '', lease_id TEXT, lease_until INTEGER NOT NULL DEFAULT 0, plan_open INTEGER NOT NULL DEFAULT 0, plan_cursor INTEGER NOT NULL DEFAULT -1, cursor_crashes INTEGER NOT NULL DEFAULT 0, interim_sent INTEGER NOT NULL DEFAULT 0, dlq_finalizes INTEGER NOT NULL DEFAULT 0, closed_ms INTEGER) WITHOUT ROWID",
+    "CREATE INDEX IF NOT EXISTS requests_created ON requests(created_ms)",
+    "CREATE TABLE IF NOT EXISTS sources (request_id TEXT NOT NULL, idx INTEGER NOT NULL, url TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('page','image')), host_key TEXT NOT NULL, status TEXT NOT NULL, claimed_by INTEGER, fetch_starts INTEGER NOT NULL DEFAULT 0, parse_starts INTEGER NOT NULL DEFAULT 0, issues TEXT NOT NULL DEFAULT '[]', retryable INTEGER NOT NULL DEFAULT 0, job_count INTEGER NOT NULL DEFAULT 0, jobs TEXT, PRIMARY KEY (request_id, idx)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS pages (request_id TEXT NOT NULL, idx INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY (request_id, idx)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS channels (guild_id TEXT NOT NULL, team TEXT NOT NULL, channel_id TEXT NOT NULL, name TEXT NOT NULL, verified_ms INTEGER NOT NULL, PRIMARY KEY (guild_id, team)) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS budget (day TEXT PRIMARY KEY, sources INTEGER NOT NULL DEFAULT 0, rows_est INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID",
+];
+
+/// The DO's answer to one route.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreReply {
+    pub status: u16,
+    pub content_type: &'static str,
+    pub body: Vec<u8>,
+    /// Rows written by the route (logged at DEBUG as `🗃️ DO {route}: rows_written={n}`).
+    pub rows_written: u64,
+}
+
+impl StoreReply {
+    fn json<T: Serialize>(value: &T) -> StoreReply {
+        match serde_json::to_vec(value) {
+            Ok(body) => StoreReply {
+                status: 200,
+                content_type: "application/json",
+                body,
+                rows_written: 0,
+            },
+            Err(e) => StoreReply::error(500, &e.to_string()),
+        }
+    }
+
+    fn error(status: u16, message: &str) -> StoreReply {
+        StoreReply {
+            status,
+            content_type: "application/json",
+            body: serde_json::to_vec(&serde_json::json!({ "error": message })).unwrap_or_default(),
+            rows_written: 0,
+        }
+    }
+
+    fn raw(content_type: &'static str, body: Vec<u8>) -> StoreReply {
+        StoreReply {
+            status: 200,
+            content_type,
+            body,
+            rows_written: 0,
+        }
+    }
+}
+
+/// A route failure: an HTTP status and a message.
+#[derive(Debug)]
+enum Fail {
+    Bad(String),
+    Conflict(String),
+    Sql(SqlError),
+}
+
+impl From<SqlError> for Fail {
+    fn from(e: SqlError) -> Self {
+        Fail::Sql(e)
+    }
+}
+
+type R<T> = Result<T, Fail>;
+
+fn int(v: Option<&SqlValue>) -> i64 {
+    v.and_then(SqlValue::as_i64).unwrap_or(0)
+}
+
+fn text(v: Option<&SqlValue>) -> String {
+    v.and_then(SqlValue::as_str).unwrap_or("").to_string()
+}
+
+fn opt_text(v: Option<&SqlValue>) -> Option<String> {
+    v.and_then(SqlValue::as_str).map(str::to_string)
+}
+
+fn raw_json(text: &str, fallback: &str) -> Box<RawValue> {
+    RawValue::from_string(text.to_string())
+        .or_else(|_| RawValue::from_string(fallback.to_string()))
+        .unwrap_or_else(|_| empty_array())
+}
+
+fn empty_array() -> Box<RawValue> {
+    // "[]" is valid JSON, so this cannot fail; the `null` fallback keeps the function total.
+    RawValue::from_string("[]".to_string()).unwrap_or_default()
+}
+
+fn kind_of(s: &str) -> RequestKind {
+    RequestKind::parse(s).unwrap_or(RequestKind::Post)
+}
+
+fn source_kind(s: &str) -> SourceKind {
+    SourceKind::parse(s).unwrap_or(SourceKind::Page)
+}
+
+fn placeholders(n: usize) -> String {
+    vec!["?"; n].join(",")
+}
+
+/// The light columns of a request row.
+#[derive(Debug, Clone)]
+struct RequestRow {
+    kind: RequestKind,
+    guild_id: String,
+    app_id: String,
+    token: String,
+    created_ms: i64,
+    sources_total: i64,
+    sources_ended: i64,
+    state: String,
+    jobs_found: i64,
+    jobs_total: i64,
+    cursor: i64,
+    lease_id: Option<String>,
+    lease_until: i64,
+    plan_open: bool,
+    plan_cursor: i64,
+    cursor_crashes: i64,
+    interim_sent: bool,
+    dlq_finalizes: i64,
+}
+
+impl RequestRow {
+    fn hard_at(&self) -> i64 {
+        self.created_ms + i64::try_from(snowflake::HARD_AFTER_MS).unwrap_or(0)
+    }
+
+    fn closed(&self) -> bool {
+        self.state == "closed"
+    }
+
+    /// A lease held by someone other than `holder` and not expired.
+    fn live_lease_by_other(&self, holder: &str, now: i64) -> bool {
+        match &self.lease_id {
+            Some(id) => id != holder && self.lease_until > now,
+            None => false,
+        }
+    }
+
+    fn live_lease(&self, now: i64) -> bool {
+        self.lease_id.is_some() && self.lease_until > now
+    }
+}
+
+/// The light columns of a source row.
+#[derive(Debug, Clone)]
+struct SourceRow {
+    idx: i64,
+    url: String,
+    kind: SourceKind,
+    host_key: String,
+    status: String,
+    fetch_starts: i64,
+}
+
+impl SourceRow {
+    fn ended(&self) -> bool {
+        self.status == "done" || self.status == "abandoned"
+    }
+}
+
+/// The Store over an `Sql` implementation.
+pub struct Store<S: Sql> {
+    sql: S,
+    written: Cell<u64>,
+}
+
+impl<S: Sql> Store<S> {
+    /// Creates or migrates the schema (additive only). Returns the WARNING lines (a newer stored
+    /// schema version, m16).
+    pub fn open(sql: S) -> Result<(Store<S>, Vec<String>), SqlError> {
+        let store = Store {
+            sql,
+            written: Cell::new(0),
+        };
+        let mut warnings = Vec::new();
+        for statement in SCHEMA {
+            store.sql.exec(statement, &[])?;
+        }
+        let rows = store
+            .sql
+            .exec("SELECT v FROM meta WHERE k = 'schema_version'", &[])?
+            .rows;
+        let stored = rows
+            .first()
+            .and_then(|r| r.first())
+            .and_then(SqlValue::as_str)
+            .and_then(|v| v.parse::<i64>().ok());
+        match stored {
+            None => {
+                store.sql.exec(
+                    "INSERT OR REPLACE INTO meta(k, v) VALUES ('schema_version', ?)",
+                    &[SCHEMA_VERSION.to_string().into()],
+                )?;
+            }
+            Some(v) if v > SCHEMA_VERSION => warnings.push(format!(
+                "⚠️ Store schema v{v} is newer than this code (v{SCHEMA_VERSION})"
+            )),
+            Some(v) if v < SCHEMA_VERSION => {
+                store.sql.exec(
+                    "UPDATE meta SET v = ? WHERE k = 'schema_version'",
+                    &[SCHEMA_VERSION.to_string().into()],
+                )?;
+            }
+            Some(_) => {}
+        }
+        Ok((store, warnings))
+    }
+
+    /// The SQL handle (tests inspect tables through it).
+    pub fn sql(&self) -> &S {
+        &self.sql
+    }
+
+    fn exec(&self, sql: &str, params: &[SqlValue]) -> Result<Vec<Vec<SqlValue>>, SqlError> {
+        let out = self.sql.exec(sql, params)?;
+        self.written.set(self.written.get() + out.rows_written);
+        Ok(out.rows)
+    }
+
+    fn one(&self, sql: &str, params: &[SqlValue]) -> Result<Option<Vec<SqlValue>>, SqlError> {
+        Ok(self.exec(sql, params)?.into_iter().next())
+    }
+
+    /// Runs one route at `now_ms` (the DO's `Date.now()`).
+    pub fn handle(&self, req: &StoreHttpRequest, now_ms: i64) -> StoreReply {
+        self.written.set(0);
+        let mut reply = match self.route(req, now_ms) {
+            Ok(r) => r,
+            Err(Fail::Bad(m)) => StoreReply::error(400, &m),
+            Err(Fail::Conflict(m)) => StoreReply::error(409, &m),
+            Err(Fail::Sql(e)) => StoreReply::error(500, &e.0),
+        };
+        reply.rows_written = self.written.get();
+        reply
+    }
+
+    fn body<T: serde::de::DeserializeOwned>(req: &StoreHttpRequest) -> R<T> {
+        serde_json::from_slice(&req.body).map_err(|e| Fail::Bad(format!("invalid body: {e}")))
+    }
+
+    fn query<'q>(req: &'q StoreHttpRequest, name: &str) -> Option<&'q str> {
+        req.query
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    fn route(&self, req: &StoreHttpRequest, now: i64) -> R<StoreReply> {
+        use HttpMethod::*;
+        match (req.method, req.route.as_str()) {
+            (Post, "admit") => Ok(StoreReply::json(&self.admit(
+                &Self::body(req)?,
+                now,
+                false,
+            )?)),
+            (Post, "probe_admit") => Ok(StoreReply::json(&self.admit(
+                &Self::body(req)?,
+                now,
+                true,
+            )?)),
+            (Post, "abort_admission") => {
+                self.abort_admission(&Self::body(req)?)?;
+                Ok(StoreReply::json(&OkResponse { ok: true }))
+            }
+            (Post, "source_start") => Ok(StoreReply::json(
+                &self.source_start(&Self::body(req)?, now)?,
+            )),
+            (Put, "page") => {
+                let (rid, idx) = Self::page_key(req)?;
+                Ok(StoreReply::json(&self.put_page(rid, idx, &req.body)?))
+            }
+            (Get, "page") => {
+                let (rid, idx) = Self::page_key(req)?;
+                Ok(match self.get_page(rid, idx)? {
+                    Some(body) => StoreReply::raw("application/json", body),
+                    None => StoreReply::error(404, "no page"),
+                })
+            }
+            (Post, "source_done") => {
+                Ok(StoreReply::json(&self.source_done(&Self::body(req)?, now)?))
+            }
+            (Post, "timer") => Ok(StoreReply::json(&self.timer(&Self::body(req)?, now)?)),
+            (Post, "interim_done") => Ok(StoreReply::json(&self.interim_done(&Self::body(req)?)?)),
+            (Post, "plan") => Ok(StoreReply::json(&self.plan(&Self::body(req)?, now)?)),
+            (Post, "step") => Ok(StoreReply::json(&self.step(&Self::body(req)?, now)?)),
+            (Post, "close") => {
+                self.close(&Self::body::<CloseRequest>(req)?.rid, now)?;
+                Ok(StoreReply::json(&OkResponse { ok: true }))
+            }
+            (Post, "dlq") => Ok(StoreReply::json(&self.dlq(&Self::body(req)?, now)?)),
+            (Post, "channel_put") => {
+                self.channel_put(&Self::body(req)?, now)?;
+                Ok(StoreReply::json(&OkResponse { ok: true }))
+            }
+            (Post, "channel_delete") => {
+                let d: ChannelDelete = Self::body(req)?;
+                self.exec(
+                    "DELETE FROM channels WHERE guild_id = ? AND team = ?",
+                    &[d.guild_id.into(), d.team.into()],
+                )?;
+                Ok(StoreReply::json(&OkResponse { ok: true }))
+            }
+            (Get, "channels") => {
+                let guild = Self::query(req, "guild_id").unwrap_or("");
+                Ok(StoreReply::json(&self.channels(guild)?))
+            }
+            (Post, "history_import") => {
+                let text = String::from_utf8_lossy(&req.body).into_owned();
+                Ok(StoreReply::json(&self.history_import(&text, now)?))
+            }
+            (Get, "history_export") => Ok(StoreReply::raw(
+                "text/plain; charset=utf-8",
+                self.history_export()?.into_bytes(),
+            )),
+            (Get, "history_count") => Ok(StoreReply::json(&self.history_count()?)),
+            (Post, "history_delete") => {
+                let d: HistoryDelete = Self::body(req)?;
+                Ok(StoreReply::json(&self.history_delete(&d.key)?))
+            }
+            (Get, "requests") => Ok(StoreReply::json(&self.request_counts(now)?)),
+            (Get, "probe") => {
+                let rid = Self::query(req, "rid").unwrap_or("");
+                Ok(match self.probe(rid)? {
+                    Some(body) => StoreReply::raw("application/json", body.into_bytes()),
+                    None => StoreReply::error(404, "no probe"),
+                })
+            }
+            (Post, "cpu_probe") => {
+                let p: CpuProbe = Self::body(req)?;
+                crate::http::cpu_burn(p.iterations);
+                Ok(StoreReply::json(&OkResponse { ok: true }))
+            }
+            _ => Ok(StoreReply::error(404, "unknown route")),
+        }
+    }
+
+    fn page_key(req: &StoreHttpRequest) -> R<(&str, u32)> {
+        let rid = Self::query(req, "rid").ok_or_else(|| Fail::Bad("missing rid".into()))?;
+        let idx = Self::query(req, "idx")
+            .and_then(|v| v.parse::<u32>().ok())
+            .ok_or_else(|| Fail::Bad("missing idx".into()))?;
+        Ok((rid, idx))
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Rows
+    // -----------------------------------------------------------------------------------------
+
+    fn request(&self, rid: &str) -> R<Option<RequestRow>> {
+        let row = self.one(
+            "SELECT kind, guild_id, app_id, token, created_ms, sources_total, sources_ended, state, jobs_found, jobs_total, cursor, lease_id, lease_until, plan_open, plan_cursor, cursor_crashes, interim_sent, dlq_finalizes FROM requests WHERE id = ?",
+            &[rid.into()],
+        )?;
+        Ok(row.map(|r| RequestRow {
+            kind: kind_of(&text(r.first())),
+            guild_id: text(r.get(1)),
+            app_id: text(r.get(2)),
+            token: text(r.get(3)),
+            created_ms: int(r.get(4)),
+            sources_total: int(r.get(5)),
+            sources_ended: int(r.get(6)),
+            state: text(r.get(7)),
+            jobs_found: int(r.get(8)),
+            jobs_total: int(r.get(9)),
+            cursor: int(r.get(10)),
+            lease_id: opt_text(r.get(11)),
+            lease_until: int(r.get(12)),
+            plan_open: int(r.get(13)) != 0,
+            plan_cursor: int(r.get(14)),
+            cursor_crashes: int(r.get(15)),
+            interim_sent: int(r.get(16)) != 0,
+            dlq_finalizes: int(r.get(17)),
+        }))
+    }
+
+    fn sources(&self, rid: &str) -> R<Vec<SourceRow>> {
+        let rows = self.exec(
+            "SELECT idx, url, kind, host_key, status, fetch_starts FROM sources WHERE request_id = ? ORDER BY idx",
+            &[rid.into()],
+        )?;
+        Ok(rows
+            .into_iter()
+            .map(|r| SourceRow {
+                idx: int(r.first()),
+                url: text(r.get(1)),
+                kind: source_kind(&text(r.get(2))),
+                host_key: text(r.get(3)),
+                status: text(r.get(4)),
+                fetch_starts: int(r.get(5)),
+            })
+            .collect())
+    }
+
+    fn source(&self, rid: &str, idx: u32) -> R<Option<SourceRow>> {
+        let row = self.one(
+            "SELECT idx, url, kind, host_key, status, fetch_starts FROM sources WHERE request_id = ? AND idx = ?",
+            &[rid.into(), i64::from(idx).into()],
+        )?;
+        Ok(row.map(|r| SourceRow {
+            idx: int(r.first()),
+            url: text(r.get(1)),
+            kind: source_kind(&text(r.get(2))),
+            host_key: text(r.get(3)),
+            status: text(r.get(4)),
+            fetch_starts: int(r.get(5)),
+        }))
+    }
+
+    fn add_budget(&self, now: i64, sources: i64, rows: i64) -> R<()> {
+        let day = budget::day_key(u64::try_from(now).unwrap_or(0));
+        self.exec(
+            "INSERT INTO budget(day, sources, rows_est) VALUES (?, ?, ?) ON CONFLICT(day) DO UPDATE SET sources = MAX(0, sources + excluded.sources), rows_est = MAX(0, rows_est + excluded.rows_est)",
+            &[day.into(), sources.into(), rows.into()],
+        )?;
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Claims, abandons, readiness (design 2.4, 2.6)
+    // -----------------------------------------------------------------------------------------
+
+    /// Claims pending sources into free lanes, never two in-flight pages of one host.
+    fn claim(&self, rid: &str, completing_idx: i64, lanes: u32) -> R<Vec<Claimed>> {
+        let rows = self.sources(rid)?;
+        let in_flight: Vec<&SourceRow> = rows
+            .iter()
+            .filter(|s| s.status == "queued" || s.status == "active")
+            .collect();
+        let mut free = i64::from(lanes) - i64::try_from(in_flight.len()).unwrap_or(0);
+        let mut busy_hosts: Vec<&str> = in_flight
+            .iter()
+            .filter(|s| s.kind == SourceKind::Page)
+            .map(|s| s.host_key.as_str())
+            .collect();
+        let mut claimed = Vec::new();
+        for s in rows.iter().filter(|s| s.status == "pending") {
+            if free <= 0 {
+                break;
+            }
+            if s.kind == SourceKind::Page && busy_hosts.contains(&s.host_key.as_str()) {
+                continue;
+            }
+            if s.kind == SourceKind::Page {
+                busy_hosts.push(&s.host_key);
+            }
+            free -= 1;
+            claimed.push(s);
+        }
+        if !claimed.is_empty() {
+            let mut params: Vec<SqlValue> = vec![completing_idx.into(), rid.into()];
+            params.extend(claimed.iter().map(|s| SqlValue::Integer(s.idx)));
+            self.exec(
+                &format!(
+                    "UPDATE sources SET status = 'queued', claimed_by = ? WHERE request_id = ? AND idx IN ({})",
+                    placeholders(claimed.len())
+                ),
+                &params,
+            )?;
+        }
+        Ok(claimed
+            .into_iter()
+            .map(|s| Claimed {
+                idx: u32::try_from(s.idx).unwrap_or(0),
+                url: s.url.clone(),
+                kind: s.kind,
+            })
+            .collect())
+    }
+
+    /// Sets `abandoned` with the issue line on each source and counts them as ended.
+    fn abandon(&self, rid: &str, kind: RequestKind, sources: &[&SourceRow]) -> R<u32> {
+        for s in sources {
+            let line = match kind {
+                RequestKind::Preview => messages::abandoned_preview(&s.url),
+                _ => messages::abandoned_post(&s.url),
+            };
+            let row = self.one(
+                "SELECT issues FROM sources WHERE request_id = ? AND idx = ?",
+                &[rid.into(), s.idx.into()],
+            )?;
+            let mut issues: Vec<String> = row
+                .and_then(|r| r.first().and_then(SqlValue::as_str).map(str::to_string))
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default();
+            issues.push(line);
+            self.exec(
+                "UPDATE sources SET status = 'abandoned', issues = ? WHERE request_id = ? AND idx = ?",
+                &[
+                    serde_json::to_string(&issues).unwrap_or_else(|_| "[]".into()).into(),
+                    rid.into(),
+                    s.idx.into(),
+                ],
+            )?;
+        }
+        let n = u32::try_from(sources.len()).unwrap_or(0);
+        if n > 0 {
+            self.exec(
+                "UPDATE requests SET sources_ended = sources_ended + ? WHERE id = ?",
+                &[i64::from(n).into(), rid.into()],
+            )?;
+        }
+        Ok(n)
+    }
+
+    /// When every source ended and the request is collecting: fixes `jobs_found` and
+    /// `jobs_total` and moves to `ready`. Returns whether it did.
+    fn finish_collection(&self, rid: &str, jobs_max: u32) -> R<bool> {
+        let Some(r) = self.request(rid)? else {
+            return Ok(false);
+        };
+        if r.state != "collecting" || r.sources_ended < r.sources_total {
+            return Ok(false);
+        }
+        let found = self
+            .one(
+                "SELECT COALESCE(SUM(job_count), 0) FROM sources WHERE request_id = ? AND status = 'done'",
+                &[rid.into()],
+            )?
+            .map(|row| int(row.first()))
+            .unwrap_or(0);
+        let total = found.min(i64::from(jobs_max));
+        self.exec(
+            "UPDATE requests SET state = 'ready', jobs_found = ?, jobs_total = ? WHERE id = ?",
+            &[found.into(), total.into(), rid.into()],
+        )?;
+        Ok(true)
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Admission and GC (design 2.3, 2.7, 2.8)
+    // -----------------------------------------------------------------------------------------
+
+    fn gc(&self, now: i64) -> R<()> {
+        let old = now - REQUEST_TTL_MS;
+        let pick = "SELECT id FROM requests WHERE created_ms < ? ORDER BY created_ms, id LIMIT 50";
+        self.exec(
+            &format!("DELETE FROM sources WHERE request_id IN ({pick})"),
+            &[old.into()],
+        )?;
+        self.exec(
+            &format!("DELETE FROM pages WHERE request_id IN ({pick})"),
+            &[old.into()],
+        )?;
+        self.exec(
+            &format!("DELETE FROM requests WHERE id IN ({pick})"),
+            &[old.into()],
+        )?;
+        self.exec(
+            "DELETE FROM rate_stamps WHERE id IN (SELECT id FROM rate_stamps WHERE stamp_ms < ? LIMIT 200)",
+            &[(now - STAMP_TTL_MS).into()],
+        )?;
+        let today = budget::day_key(u64::try_from(now).unwrap_or(0));
+        let last = self
+            .one("SELECT v FROM meta WHERE k = 'gc_day'", &[])?
+            .map(|r| text(r.first()));
+        if last.as_deref() != Some(today.as_str()) {
+            self.exec(
+                "DELETE FROM history WHERE state = 0 AND created_ms < ?",
+                &[(now - RESERVATION_TTL_MS).into()],
+            )?;
+            let keep_from =
+                budget::day_key(u64::try_from(now - BUDGET_KEEP_DAYS * 86_400_000).unwrap_or(0));
+            self.exec("DELETE FROM budget WHERE day < ?", &[keep_from.into()])?;
+            self.exec(
+                "INSERT INTO meta(k, v) VALUES ('gc_day', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+                &[today.into()],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn admit(&self, req: &AdmitRequest, now: i64, probe: bool) -> R<AdmitResponse> {
+        self.gc(now)?;
+        if self
+            .one(
+                "SELECT 1 FROM requests WHERE id = ?",
+                &[req.id.as_str().into()],
+            )?
+            .is_some()
+        {
+            return Ok(AdmitResponse::Duplicate);
+        }
+        let day = budget::day_key(u64::try_from(now).unwrap_or(0));
+        let (used_sources, used_rows) = self
+            .one(
+                "SELECT sources, rows_est FROM budget WHERE day = ?",
+                &[day.into()],
+            )?
+            .map(|r| (int(r.first()), int(r.get(1))))
+            .unwrap_or((0, 0));
+        let n = i64::try_from(req.sources.len()).unwrap_or(i64::MAX);
+        if let Some(meter) =
+            budget::refusal(used_sources, used_rows, n, req.sources_max, req.rows_max)
+        {
+            return Ok(AdmitResponse::OverBudget {
+                meter: meter.to_string(),
+                reset_unix: budget::next_midnight_unix(u64::try_from(now).unwrap_or(0)),
+            });
+        }
+        let mut stamp_id = None;
+        if !req.trusted && !probe {
+            let horizon = limits::horizon_ms(req.hour_limit, req.day_limit);
+            if horizon > 0 {
+                let stamps: Vec<i64> = self
+                    .exec(
+                        "SELECT stamp_ms FROM rate_stamps WHERE user_id = ? AND stamp_ms > ? ORDER BY stamp_ms",
+                        &[req.user_id.as_str().into(), (now - horizon).into()],
+                    )?
+                    .iter()
+                    .map(|r| int(r.first()))
+                    .collect();
+                if let Some(b) = limits::decide(&stamps, now, req.hour_limit, req.day_limit) {
+                    return Ok(AdmitResponse::Blocked {
+                        retry_after_s: b.retry_after_s,
+                        window: b.window.to_string(),
+                        limit: b.limit,
+                    });
+                }
+                stamp_id = self
+                    .one(
+                        "INSERT INTO rate_stamps(user_id, stamp_ms) VALUES (?, ?) RETURNING id",
+                        &[req.user_id.as_str().into(), now.into()],
+                    )?
+                    .map(|r| int(r.first()));
+            }
+        }
+        if req.sources.is_empty() {
+            return Ok(AdmitResponse::AdmittedEmpty { stamp_id });
+        }
+        let kind = if probe { RequestKind::Probe } else { req.kind };
+        self.exec(
+            "INSERT INTO requests(id, kind, guild_id, user_id, app_id, token, created_ms, stamp_id, pre_issues, sources_total, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'collecting')",
+            &[
+                req.id.as_str().into(),
+                kind.as_str().into(),
+                req.guild_id.as_str().into(),
+                req.user_id.as_str().into(),
+                req.app_id.as_str().into(),
+                req.token.as_str().into(),
+                req.created_ms.into(),
+                stamp_id.into(),
+                serde_json::to_string(&req.pre_issues).unwrap_or_else(|_| "[]".into()).into(),
+                n.into(),
+            ],
+        )?;
+        for batch in req.sources.chunks(SOURCE_BATCH) {
+            let mut params = Vec::with_capacity(batch.len() * 5);
+            for s in batch {
+                params.push(req.id.as_str().into());
+                params.push(i64::from(s.idx).into());
+                params.push(s.url.as_str().into());
+                params.push(s.kind.as_str().into());
+                params.push(s.host_key.as_str().into());
+            }
+            let values = vec!["(?, ?, ?, ?, ?, 'pending')"; batch.len()].join(", ");
+            self.exec(
+                &format!("INSERT INTO sources(request_id, idx, url, kind, host_key, status) VALUES {values}"),
+                &params,
+            )?;
+        }
+        let claimed = self.claim(&req.id, -1, req.lanes)?;
+        self.add_budget(now, n, budget::admission_rows(n))?;
+        Ok(AdmitResponse::Admitted { stamp_id, claimed })
+    }
+
+    fn abort_admission(&self, req: &AbortAdmission) -> R<()> {
+        if let Some(stamp) = req.stamp_id {
+            self.exec("DELETE FROM rate_stamps WHERE id = ?", &[stamp.into()])?;
+        }
+        if let Some(r) = self.request(&req.id)? {
+            let n = r.sources_total;
+            self.exec(
+                "DELETE FROM sources WHERE request_id = ?",
+                &[req.id.as_str().into()],
+            )?;
+            self.exec(
+                "DELETE FROM pages WHERE request_id = ?",
+                &[req.id.as_str().into()],
+            )?;
+            self.exec(
+                "DELETE FROM requests WHERE id = ?",
+                &[req.id.as_str().into()],
+            )?;
+            self.add_budget(r.created_ms, -n, -budget::admission_rows(n))?;
+        }
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Sources (F4, F5)
+    // -----------------------------------------------------------------------------------------
+
+    fn stop(reason: &str, finalize: bool, claimed: Vec<Claimed>) -> SourceStartResponse {
+        SourceStartResponse {
+            go: false,
+            reason: Some(reason.to_string()),
+            finalize,
+            claimed,
+            ..SourceStartResponse::default()
+        }
+    }
+
+    fn source_start(&self, req: &SourceStart, now: i64) -> R<SourceStartResponse> {
+        let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
+            return Ok(Self::stop("gone", false, Vec::new()));
+        };
+        let Some(s) = self.source(&req.rid, req.idx)? else {
+            return Ok(Self::stop("gone", false, Vec::new()));
+        };
+        if s.ended() {
+            return Ok(Self::stop("ended", false, Vec::new()));
+        }
+        if now + req.max_phase_ms > r.hard_at() {
+            self.abandon(&req.rid, r.kind, &[&s])?;
+            let claimed = self.claim(&req.rid, s.idx, req.lanes)?;
+            let finalize = self.finish_collection(&req.rid, req.jobs_max)?;
+            return Ok(Self::stop("deadline", finalize, claimed));
+        }
+        let column = match req.phase {
+            Phase::Fetch => "fetch_starts",
+            Phase::Parse => "parse_starts",
+        };
+        self.exec(
+            &format!("UPDATE sources SET {column} = {column} + 1, status = 'active' WHERE request_id = ? AND idx = ?"),
+            &[req.rid.as_str().into(), i64::from(req.idx).into()],
+        )?;
+        let page_stored = self
+            .one(
+                "SELECT 1 FROM pages WHERE request_id = ? AND idx = ?",
+                &[req.rid.as_str().into(), i64::from(req.idx).into()],
+            )?
+            .is_some();
+        Ok(SourceStartResponse {
+            go: true,
+            degrade: u8::try_from(s.fetch_starts.clamp(0, 2)).unwrap_or(2),
+            page_stored,
+            url: s.url,
+            hard_at: r.hard_at(),
+            kind: Some(r.kind),
+            reason: None,
+            finalize: false,
+            claimed: Vec::new(),
+        })
+    }
+
+    fn put_page(&self, rid: &str, idx: u32, body: &[u8]) -> R<PutPageResponse> {
+        let gone = |reason: &str| PutPageResponse {
+            ok: false,
+            reason: Some(reason.to_string()),
+        };
+        if self.request(rid)?.filter(|r| !r.closed()).is_none() {
+            return Ok(gone("gone"));
+        }
+        let Some(s) = self.source(rid, idx)? else {
+            return Ok(gone("gone"));
+        };
+        if s.status != "active" || s.kind != SourceKind::Page {
+            return Ok(gone("ended"));
+        }
+        self.exec(
+            "INSERT OR REPLACE INTO pages(request_id, idx, body) VALUES (?, ?, ?)",
+            &[rid.into(), i64::from(idx).into(), body.to_vec().into()],
+        )?;
+        Ok(PutPageResponse {
+            ok: true,
+            reason: None,
+        })
+    }
+
+    fn get_page(&self, rid: &str, idx: u32) -> R<Option<Vec<u8>>> {
+        Ok(self
+            .one(
+                "SELECT body FROM pages WHERE request_id = ? AND idx = ?",
+                &[rid.into(), i64::from(idx).into()],
+            )?
+            .and_then(|r| r.into_iter().next())
+            .and_then(SqlValue::into_bytes))
+    }
+
+    fn queued_claims_of(&self, rid: &str, idx: u32) -> R<Vec<Claimed>> {
+        let rows = self.exec(
+            "SELECT idx, url, kind FROM sources WHERE request_id = ? AND claimed_by = ? AND status = 'queued' ORDER BY idx",
+            &[rid.into(), i64::from(idx).into()],
+        )?;
+        Ok(rows
+            .into_iter()
+            .map(|r| Claimed {
+                idx: u32::try_from(int(r.first())).unwrap_or(0),
+                url: text(r.get(1)),
+                kind: source_kind(&text(r.get(2))),
+            })
+            .collect())
+    }
+
+    fn source_done(&self, req: &SourceDone, now: i64) -> R<SourceDoneResponse> {
+        let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
+            return Ok(SourceDoneResponse::Gone);
+        };
+        let Some(s) = self.source(&req.rid, req.idx)? else {
+            return Ok(SourceDoneResponse::Gone);
+        };
+        match s.status.as_str() {
+            "abandoned" => return Ok(SourceDoneResponse::Late),
+            "done" => {
+                return Ok(SourceDoneResponse::Duplicate {
+                    finalize: r.state == "ready" && !r.live_lease(now),
+                    claimed: self.queued_claims_of(&req.rid, req.idx)?,
+                })
+            }
+            _ => {}
+        }
+        self.exec(
+            "UPDATE sources SET status = 'done', issues = ?, retryable = ?, job_count = ?, jobs = ? WHERE request_id = ? AND idx = ?",
+            &[
+                serde_json::to_string(&req.issues).unwrap_or_else(|_| "[]".into()).into(),
+                i64::from(req.retryable).into(),
+                i64::from(req.job_count).into(),
+                req.jobs.get().into(),
+                req.rid.as_str().into(),
+                i64::from(req.idx).into(),
+            ],
+        )?;
+        if r.kind != RequestKind::Probe {
+            self.exec(
+                "DELETE FROM pages WHERE request_id = ? AND idx = ?",
+                &[req.rid.as_str().into(), i64::from(req.idx).into()],
+            )?;
+        }
+        self.exec(
+            "UPDATE requests SET sources_ended = sources_ended + 1 WHERE id = ?",
+            &[req.rid.as_str().into()],
+        )?;
+        self.add_budget(now, 0, budget::source_rows(i64::from(req.job_count)))?;
+        let claimed = self.claim(&req.rid, i64::from(req.idx), req.lanes)?;
+        let finalize = self.finish_collection(&req.rid, req.jobs_max)?;
+        Ok(SourceDoneResponse::Recorded { finalize, claimed })
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Timers (F9)
+    // -----------------------------------------------------------------------------------------
+
+    fn abandon_all(&self, rid: &str, kind: RequestKind, jobs_max: u32) -> R<u32> {
+        let rows = self.sources(rid)?;
+        let open: Vec<&SourceRow> = rows.iter().filter(|s| !s.ended()).collect();
+        let n = self.abandon(rid, kind, &open)?;
+        self.finish_collection(rid, jobs_max)?;
+        Ok(n)
+    }
+
+    fn timer(&self, req: &TimerRequest, now: i64) -> R<TimerResponse> {
+        let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
+            return Ok(TimerResponse::None);
+        };
+        match r.state.as_str() {
+            "ready" => return Ok(TimerResponse::Finalize { abandoned: 0 }),
+            "dispatching" => {
+                return Ok(if r.lease_until > now {
+                    TimerResponse::None
+                } else {
+                    TimerResponse::Finalize { abandoned: 0 }
+                })
+            }
+            _ => {}
+        }
+        // collecting
+        match (req.stage, r.kind) {
+            (TimerStage::Summary, RequestKind::Preview) | (TimerStage::Hard, _) => {
+                let abandoned = self.abandon_all(&req.rid, r.kind, req.jobs_max)?;
+                Ok(TimerResponse::Finalize { abandoned })
+            }
+            (TimerStage::Summary, _) if r.interim_sent => Ok(TimerResponse::ScheduleHard {
+                hard_at: r.hard_at(),
+            }),
+            (TimerStage::Summary, _) => {
+                if r.live_lease_by_other(&req.holder, now) {
+                    return Ok(TimerResponse::None);
+                }
+                self.exec(
+                    "UPDATE requests SET lease_id = ?, lease_until = ? WHERE id = ?",
+                    &[
+                        req.holder.as_str().into(),
+                        (now + INTERIM_LEASE_MS).into(),
+                        req.rid.as_str().into(),
+                    ],
+                )?;
+                let hard_at = r.hard_at();
+                Ok(TimerResponse::Interim {
+                    kind: r.kind,
+                    app_id: r.app_id,
+                    token: r.token,
+                    created_ms: r.created_ms,
+                    sources_ended: u32::try_from(r.sources_ended).unwrap_or(0),
+                    sources_total: u32::try_from(r.sources_total).unwrap_or(0),
+                    hard_at,
+                })
+            }
+        }
+    }
+
+    fn interim_done(&self, req: &InterimDone) -> R<InterimDoneResponse> {
+        let Some(r) = self.request(&req.rid)? else {
+            return Ok(InterimDoneResponse { finalize: false });
+        };
+        self.exec(
+            "UPDATE requests SET interim_sent = 1 WHERE id = ?",
+            &[req.rid.as_str().into()],
+        )?;
+        if r.lease_id.as_deref() == Some(req.holder.as_str()) {
+            self.exec(
+                "UPDATE requests SET lease_id = NULL, lease_until = 0 WHERE id = ?",
+                &[req.rid.as_str().into()],
+            )?;
+        }
+        Ok(InterimDoneResponse {
+            finalize: r.state == "ready",
+        })
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Dispatch (F6, F7)
+    // -----------------------------------------------------------------------------------------
+
+    fn channels(&self, guild_id: &str) -> R<Vec<ChannelRow>> {
+        let rows = self.exec(
+            "SELECT team, channel_id, name, verified_ms FROM channels WHERE guild_id = ? ORDER BY team",
+            &[guild_id.into()],
+        )?;
+        Ok(rows
+            .into_iter()
+            .map(|r| ChannelRow {
+                guild_id: guild_id.to_string(),
+                team: text(r.first()),
+                channel_id: text(r.get(1)),
+                name: text(r.get(2)),
+                verified_ms: int(r.get(3)),
+            })
+            .collect())
+    }
+
+    fn plan(&self, req: &PlanRequest, now: i64) -> R<PlanResponse> {
+        let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
+            return Ok(PlanResponse::Closed);
+        };
+        if r.live_lease_by_other(&req.lease_id, now) {
+            let wait = (r.lease_until - now + 999) / 1000;
+            return Ok(PlanResponse::Busy {
+                retry_in_s: u32::try_from(wait.max(1)).unwrap_or(1),
+            });
+        }
+        if r.state == "collecting" {
+            return Ok(PlanResponse::NotReady);
+        }
+        let mut crashes = r.cursor_crashes;
+        if r.plan_open && r.plan_cursor == r.cursor {
+            crashes += 1;
+        }
+        self.exec(
+            "UPDATE requests SET lease_id = ?, lease_until = ?, state = CASE WHEN state = 'ready' THEN 'dispatching' ELSE state END, plan_open = 1, plan_cursor = cursor, cursor_crashes = ? WHERE id = ?",
+            &[
+                req.lease_id.as_str().into(),
+                (now + LEASE_MS).into(),
+                crashes.into(),
+                req.rid.as_str().into(),
+            ],
+        )?;
+        let heavy = self
+            .one(
+                "SELECT pre_issues, outcomes FROM requests WHERE id = ?",
+                &[req.rid.as_str().into()],
+            )?
+            .unwrap_or_default();
+        let pre_issues = raw_json(&text(heavy.first()), "[]");
+        let outcomes = text(heavy.get(1));
+        let rows = self.exec(
+            "SELECT idx, url, kind, status, issues, retryable, job_count FROM sources WHERE request_id = ? ORDER BY idx",
+            &[req.rid.as_str().into()],
+        )?;
+        let sources: Vec<PlanSource> = rows
+            .into_iter()
+            .map(|row| PlanSource {
+                idx: u32::try_from(int(row.first())).unwrap_or(0),
+                url: text(row.get(1)),
+                kind: source_kind(&text(row.get(2))),
+                status: text(row.get(3)),
+                issues: raw_json(&text(row.get(4)), "[]"),
+                retryable: int(row.get(5)) != 0,
+                job_count: u32::try_from(int(row.get(6))).unwrap_or(0),
+            })
+            .collect();
+        let jobs_total = u32::try_from(r.jobs_total).unwrap_or(0);
+        let cursor = u32::try_from(r.cursor).unwrap_or(0);
+        let (lo, hi) = if r.kind == RequestKind::Preview {
+            (0, PREVIEW_JOBS.min(jobs_total))
+        } else {
+            (cursor, cursor.saturating_add(req.max_jobs).min(jobs_total))
+        };
+        let mut wanted: Vec<(u32, u32)> = Vec::new();
+        let mut first = 0u32;
+        for s in sources.iter().filter(|s| s.status == "done") {
+            let end = first.saturating_add(s.job_count);
+            if s.job_count > 0 && first < hi && end > lo {
+                wanted.push((s.idx, first));
+            }
+            first = end;
+            if first >= hi {
+                break;
+            }
+        }
+        let mut chunk = Vec::with_capacity(wanted.len());
+        for (idx, first_seq) in wanted {
+            let jobs = self
+                .one(
+                    "SELECT jobs FROM sources WHERE request_id = ? AND idx = ?",
+                    &[req.rid.as_str().into(), i64::from(idx).into()],
+                )?
+                .map(|row| text(row.first()))
+                .unwrap_or_default();
+            chunk.push(ChunkPart {
+                source_idx: idx,
+                first_seq,
+                jobs: raw_json(&jobs, "[]"),
+            });
+        }
+        let poison_seq = (crashes >= 2 && r.kind != RequestKind::Preview).then_some(cursor);
+        Ok(PlanResponse::Ok(Box::new(Plan {
+            request: PlanInfo {
+                kind: r.kind,
+                guild_id: r.guild_id.clone(),
+                app_id: r.app_id,
+                token: r.token,
+                created_ms: r.created_ms,
+                pre_issues,
+                interim_sent: r.interim_sent,
+            },
+            sources,
+            jobs_found: u32::try_from(r.jobs_found).unwrap_or(0),
+            jobs_total,
+            cursor,
+            chunk,
+            outcomes,
+            channels: self.channels(&r.guild_id)?,
+            poison_seq,
+        })))
+    }
+
+    fn append_outcome(&self, rid: &str, seq: u32, posted: bool, line: &str) -> R<()> {
+        let outcome = Outcome {
+            s: seq,
+            p: u8::from(posted),
+            l: line.to_string(),
+        };
+        let mut json = serde_json::to_string(&outcome).map_err(|e| Fail::Bad(e.to_string()))?;
+        json.push('\n');
+        self.exec(
+            "UPDATE requests SET outcomes = outcomes || ? WHERE id = ?",
+            &[json.into(), rid.into()],
+        )?;
+        Ok(())
+    }
+
+    fn owner(rid: &str, seq: i64) -> String {
+        format!("{rid}:{seq}")
+    }
+
+    fn step(&self, req: &StepRequest, now: i64) -> R<StepResponse> {
+        let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
+            return Ok(StepResponse::LeaseLost);
+        };
+        if r.lease_id.as_deref() != Some(req.lease_id.as_str()) {
+            return Ok(StepResponse::LeaseLost);
+        }
+        self.exec(
+            "UPDATE requests SET lease_until = ? WHERE id = ?",
+            &[(now + LEASE_MS).into(), req.rid.as_str().into()],
+        )?;
+        let mut cursor = r.cursor;
+        if let Some(done) = &req.done {
+            let seq = i64::from(done.seq);
+            if seq > cursor {
+                return Err(Fail::Conflict(format!(
+                    "done seq {seq} is past the cursor {cursor}"
+                )));
+            }
+            if seq == cursor {
+                let key = done.key.as_deref().unwrap_or("");
+                match done.kind {
+                    DoneKind::Posted => {
+                        if !key.is_empty() {
+                            self.exec(
+                                "INSERT INTO history(key, state, owner, created_ms) VALUES (?, 1, NULL, ?) ON CONFLICT(key) DO UPDATE SET state = 1, owner = NULL",
+                                &[key.into(), now.into()],
+                            )?;
+                        }
+                    }
+                    DoneKind::Abort => {
+                        if !key.is_empty() {
+                            self.exec(
+                                "DELETE FROM history WHERE key = ? AND state = 0 AND owner = ?",
+                                &[key.into(), Self::owner(&req.rid, seq).into()],
+                            )?;
+                        }
+                    }
+                    DoneKind::Issue => {}
+                }
+                self.append_outcome(
+                    &req.rid,
+                    done.seq,
+                    done.kind == DoneKind::Posted,
+                    &done.line,
+                )?;
+                cursor = seq + 1;
+                self.exec(
+                    "UPDATE requests SET cursor = ?, cursor_crashes = 0 WHERE id = ?",
+                    &[cursor.into(), req.rid.as_str().into()],
+                )?;
+            }
+        }
+        let mut reserve_result = None;
+        if let Some(reserve) = &req.reserve {
+            let seq = i64::from(reserve.seq);
+            if seq < cursor {
+                reserve_result = Some(ReserveResult {
+                    duplicate: false,
+                    already: true,
+                });
+            } else if seq > cursor {
+                return Err(Fail::Conflict(format!(
+                    "reserve seq {seq} is past the cursor {cursor}"
+                )));
+            } else {
+                let own = Self::owner(&req.rid, seq);
+                let keys: Vec<&str> = reserve
+                    .keys
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|k| !k.is_empty())
+                    .collect();
+                let mut duplicate = false;
+                if !keys.is_empty() {
+                    let params: Vec<SqlValue> = keys.iter().map(|k| (*k).into()).collect();
+                    let rows = self.exec(
+                        &format!(
+                            "SELECT state, owner, created_ms FROM history WHERE key IN ({})",
+                            placeholders(keys.len())
+                        ),
+                        &params,
+                    )?;
+                    for row in rows {
+                        let state = int(row.first());
+                        let owner = opt_text(row.get(1));
+                        let created = int(row.get(2));
+                        if state == 1
+                            || (owner.as_deref() != Some(own.as_str())
+                                && created > now - RESERVATION_FRESH_MS)
+                        {
+                            duplicate = true;
+                        }
+                    }
+                }
+                if !duplicate {
+                    if let Some(new_key) = keys.first() {
+                        self.exec(
+                            "INSERT OR REPLACE INTO history(key, state, owner, created_ms) VALUES (?, 0, ?, ?)",
+                            &[(*new_key).into(), own.into(), now.into()],
+                        )?;
+                    }
+                }
+                reserve_result = Some(ReserveResult {
+                    duplicate,
+                    already: false,
+                });
+            }
+        }
+        if let Some(give_up) = &req.give_up {
+            self.exec(
+                "DELETE FROM history WHERE state = 0 AND owner = ?",
+                &[Self::owner(&req.rid, cursor).into()],
+            )?;
+            if cursor < r.jobs_total {
+                self.append_outcome(
+                    &req.rid,
+                    u32::try_from(cursor).unwrap_or(0),
+                    false,
+                    &give_up.line,
+                )?;
+                cursor = r.jobs_total;
+                self.exec(
+                    "UPDATE requests SET cursor = ?, cursor_crashes = 0 WHERE id = ?",
+                    &[cursor.into(), req.rid.as_str().into()],
+                )?;
+            }
+        }
+        if req.flush {
+            self.exec(
+                "UPDATE requests SET plan_open = 0 WHERE id = ?",
+                &[req.rid.as_str().into()],
+            )?;
+        }
+        Ok(StepResponse::Ok {
+            reserve: reserve_result,
+        })
+    }
+
+    fn close(&self, rid: &str, now: i64) -> R<()> {
+        let Some(r) = self.request(rid)? else {
+            return Ok(());
+        };
+        self.exec(
+            "UPDATE requests SET state = 'closed', closed_ms = ?, token = '', lease_id = NULL, lease_until = 0, plan_open = 0 WHERE id = ?",
+            &[now.into(), rid.into()],
+        )?;
+        if r.kind != RequestKind::Probe {
+            self.exec(
+                "UPDATE sources SET jobs = NULL WHERE request_id = ?",
+                &[rid.into()],
+            )?;
+            self.exec("DELETE FROM pages WHERE request_id = ?", &[rid.into()])?;
+        }
+        Ok(())
+    }
+
+    fn dlq(&self, req: &DlqRequest, now: i64) -> R<DlqResponse> {
+        let none = DlqResponse {
+            action: "none".to_string(),
+            gave_up: false,
+        };
+        if req.t != "finalize" {
+            return Ok(none);
+        }
+        let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
+            return Ok(none);
+        };
+        if let Some(lease) = &req.lease {
+            if r.lease_id.as_deref() == Some(lease.as_str()) {
+                self.exec(
+                    "UPDATE requests SET lease_id = NULL, lease_until = 0 WHERE id = ?",
+                    &[req.rid.as_str().into()],
+                )?;
+            }
+        }
+        if r.dlq_finalizes == 0 {
+            self.exec(
+                "UPDATE requests SET dlq_finalizes = dlq_finalizes + 1 WHERE id = ?",
+                &[req.rid.as_str().into()],
+            )?;
+            return Ok(DlqResponse {
+                action: "finalize".to_string(),
+                gave_up: false,
+            });
+        }
+        self.close(&req.rid, now)?;
+        Ok(DlqResponse {
+            action: "none".to_string(),
+            gave_up: true,
+        })
+    }
+
+    fn channel_put(&self, req: &ChannelPut, now: i64) -> R<()> {
+        self.exec(
+            "INSERT INTO channels(guild_id, team, channel_id, name, verified_ms) VALUES (?, ?, ?, ?, ?) ON CONFLICT(guild_id, team) DO UPDATE SET channel_id = excluded.channel_id, name = excluded.name, verified_ms = excluded.verified_ms",
+            &[
+                req.guild_id.as_str().into(),
+                req.team.as_str().into(),
+                req.channel_id.as_str().into(),
+                req.name.as_str().into(),
+                now.into(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // History (design 9.4)
+    // -----------------------------------------------------------------------------------------
+
+    fn history_import(&self, text_in: &str, now: i64) -> R<ImportResult> {
+        let lines: Vec<&str> = history::history_lines(text_in).collect();
+        if lines.len() > MAX_IMPORT_LINES {
+            return Err(Fail::Bad(format!(
+                "at most {MAX_IMPORT_LINES} lines per call"
+            )));
+        }
+        let mut unique: Vec<&str> = Vec::with_capacity(lines.len());
+        for l in &lines {
+            if !unique.contains(l) {
+                unique.push(l);
+            }
+        }
+        let mut to_write: Vec<&str> = Vec::with_capacity(unique.len());
+        for batch in unique.chunks(IMPORT_BATCH * 2) {
+            let params: Vec<SqlValue> = batch.iter().map(|k| (*k).into()).collect();
+            let posted: Vec<String> = self
+                .exec(
+                    &format!(
+                        "SELECT key FROM history WHERE state = 1 AND key IN ({})",
+                        placeholders(batch.len())
+                    ),
+                    &params,
+                )?
+                .iter()
+                .map(|r| text(r.first()))
+                .collect();
+            to_write.extend(batch.iter().filter(|k| !posted.iter().any(|p| p == *k)));
+        }
+        for batch in to_write.chunks(IMPORT_BATCH) {
+            let mut params = Vec::with_capacity(batch.len() * 2);
+            for k in batch {
+                params.push((*k).into());
+                params.push(now.into());
+            }
+            let values = vec!["(?, 1, NULL, ?)"; batch.len()].join(", ");
+            self.exec(
+                &format!("INSERT INTO history(key, state, owner, created_ms) VALUES {values} ON CONFLICT(key) DO UPDATE SET state = 1, owner = NULL"),
+                &params,
+            )?;
+        }
+        Ok(ImportResult {
+            received: u32::try_from(lines.len()).unwrap_or(u32::MAX),
+            unique: u32::try_from(unique.len()).unwrap_or(u32::MAX),
+            upserted: u32::try_from(to_write.len()).unwrap_or(u32::MAX),
+        })
+    }
+
+    fn history_export(&self) -> R<String> {
+        let rows = self.exec(
+            "SELECT key FROM history WHERE state = 1 ORDER BY created_ms, key",
+            &[],
+        )?;
+        let mut out = String::new();
+        for r in rows {
+            out.push_str(&text(r.first()));
+            out.push('\n');
+        }
+        Ok(out)
+    }
+
+    fn history_count(&self) -> R<HistoryCount> {
+        let mut count = HistoryCount::default();
+        for r in self.exec("SELECT state, COUNT(*) FROM history GROUP BY state", &[])? {
+            let n = u64::try_from(int(r.get(1))).unwrap_or(0);
+            match int(r.first()) {
+                1 => count.posted = n,
+                _ => count.reserved += n,
+            }
+        }
+        Ok(count)
+    }
+
+    fn history_delete(&self, key: &str) -> R<Deleted> {
+        let existed = self
+            .one("SELECT 1 FROM history WHERE key = ?", &[key.into()])?
+            .is_some();
+        if existed {
+            self.exec("DELETE FROM history WHERE key = ?", &[key.into()])?;
+        }
+        Ok(Deleted { deleted: existed })
+    }
+
+    fn request_counts(&self, now: i64) -> R<RequestCounts> {
+        let mut counts = RequestCounts::default();
+        for r in self.exec(
+            "SELECT state, COUNT(*) FROM requests WHERE state != 'closed' GROUP BY state",
+            &[],
+        )? {
+            let n = u64::try_from(int(r.get(1))).unwrap_or(0);
+            match text(r.first()).as_str() {
+                "collecting" => counts.collecting = n,
+                "ready" => counts.ready = n,
+                "dispatching" => counts.dispatching = n,
+                _ => {}
+            }
+        }
+        counts.closed_24h = self
+            .one(
+                "SELECT COUNT(*) FROM requests WHERE state = 'closed' AND closed_ms > ?",
+                &[(now - 86_400_000).into()],
+            )?
+            .map(|r| u64::try_from(int(r.first())).unwrap_or(0))
+            .unwrap_or(0);
+        Ok(counts)
+    }
+
+    fn probe(&self, rid: &str) -> R<Option<String>> {
+        let Some(r) = self.request(rid)? else {
+            return Ok(None);
+        };
+        #[derive(Serialize)]
+        struct ProbeSource {
+            idx: i64,
+            url: String,
+            kind: String,
+            status: String,
+            fetch_starts: i64,
+            parse_starts: i64,
+            issues: Box<RawValue>,
+            retryable: bool,
+            job_count: i64,
+            jobs: Option<Box<RawValue>>,
+        }
+        #[derive(Serialize)]
+        struct ProbePage {
+            idx: i64,
+            record: Box<RawValue>,
+        }
+        #[derive(Serialize)]
+        struct ProbeView {
+            id: String,
+            kind: &'static str,
+            state: String,
+            created_ms: i64,
+            sources_total: i64,
+            sources_ended: i64,
+            jobs_found: i64,
+            jobs_total: i64,
+            sources: Vec<ProbeSource>,
+            pages: Vec<ProbePage>,
+        }
+        let sources = self
+            .exec(
+                "SELECT idx, url, kind, status, fetch_starts, parse_starts, issues, retryable, job_count, jobs FROM sources WHERE request_id = ? ORDER BY idx",
+                &[rid.into()],
+            )?
+            .into_iter()
+            .map(|row| ProbeSource {
+                idx: int(row.first()),
+                url: text(row.get(1)),
+                kind: text(row.get(2)),
+                status: text(row.get(3)),
+                fetch_starts: int(row.get(4)),
+                parse_starts: int(row.get(5)),
+                issues: raw_json(&text(row.get(6)), "[]"),
+                retryable: int(row.get(7)) != 0,
+                job_count: int(row.get(8)),
+                jobs: opt_text(row.get(9)).map(|j| raw_json(&j, "[]")),
+            })
+            .collect();
+        let pages = self
+            .exec(
+                "SELECT idx, body FROM pages WHERE request_id = ? ORDER BY idx",
+                &[rid.into()],
+            )?
+            .into_iter()
+            .map(|row| {
+                let mut it = row.into_iter();
+                let idx = it.next().and_then(|v| v.as_i64()).unwrap_or(0);
+                let body = it
+                    .next()
+                    .and_then(SqlValue::into_string)
+                    .unwrap_or_else(|| "null".to_string());
+                ProbePage {
+                    idx,
+                    record: raw_json(&body, "null"),
+                }
+            })
+            .collect();
+        let view = ProbeView {
+            id: rid.to_string(),
+            kind: r.kind.as_str(),
+            state: r.state,
+            created_ms: r.created_ms,
+            sources_total: r.sources_total,
+            sources_ended: r.sources_ended,
+            jobs_found: r.jobs_found,
+            jobs_total: r.jobs_total,
+            sources,
+            pages,
+        };
+        serde_json::to_string(&view)
+            .map(Some)
+            .map_err(|e| Fail::Bad(e.to_string()))
+    }
+}

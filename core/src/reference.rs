@@ -12,7 +12,7 @@ use crate::pystr;
 
 /// STR-04, the note added when a reference has more URLs than the cap.
 pub fn url_cap_note(max_urls: usize, ignored: usize) -> String {
-    format!("Only the first {max_urls} URLs were processed; {ignored} extra URL(s) were ignored.")
+    crate::messages::url_cap(max_urls, ignored)
 }
 
 /// Byte length of `https?://[^\s<>]+` matched at `i` (ASCII case-insensitive), or 0.

@@ -198,19 +198,20 @@ impl Extracted {
         links::build_links_section_indexed(&self.links, &self.labels, source_url)
     }
 
-    /// The links that start with `https://` (the only ones `resolve_page_job_url` can accept).
+    /// The links that start with `https://` in any case (the only ones `resolve_page_job_url`
+    /// can accept: a link joined against an `http` base keeps an upper-case `HTTPS://`).
     pub fn https_links(&self) -> Vec<&str> {
         self.links
             .iter()
             .map(String::as_str)
-            .filter(|l| l.starts_with("https://"))
+            .filter(|l| crate::jobs::is_https_link(l))
             .collect()
     }
 }
 
 /// STR-N10, the note for a page that the caps cut (design 8.2).
 pub fn cap_note(url: &str) -> String {
-    format!("Only part of {url} could be read; jobs further down the page may be missing.")
+    crate::messages::partial_page(url)
 }
 
 /// Whether `url`'s host is `linkedin.com` or a subdomain (`_site_noise_selectors`).

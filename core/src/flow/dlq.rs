@@ -1,0 +1,78 @@
+//! F10: dead letters (`lacommu-dlq`). A dead source ends with STR-N3; a dead finalize gets one
+//! more try, then the request is closed without a summary. Every message is acked (transient
+//! DO errors get the queue's 2 retries).
+
+use super::fetch_phase::finish_without_jobs;
+use super::{send_messages, settle, Ctx, Disposition, FlowError, MessageMeta, Runtime};
+use crate::io::Logger;
+use crate::messages;
+use crate::queue_msg::Message;
+use crate::store_api::DlqRequest;
+
+/// Handles one dead-lettered body.
+pub async fn run<R: Runtime>(ctx: &Ctx<R>, body: &str, meta: &MessageMeta) -> Disposition {
+    let message = match Message::decode(body) {
+        Ok(m) => m,
+        Err(_) => {
+            ctx.log.error(&format!(
+                "🪦 Dead-lettered an unreadable message after {} deliveries",
+                meta.attempts
+            ));
+            return Disposition::Ack;
+        }
+    };
+    let rid = message.rid().unwrap_or("-").to_string();
+    ctx.log.error(&format!(
+        "🪦 Dead-lettered {} for request {rid} after {} deliveries",
+        message.kind(),
+        meta.attempts
+    ));
+    let result = run_inner(ctx, message).await;
+    settle(&ctx.log, "dead letter", &rid, result)
+}
+
+async fn run_inner<R: Runtime>(ctx: &Ctx<R>, message: Message) -> Result<Disposition, FlowError> {
+    match message {
+        Message::Fetch {
+            rid,
+            idx,
+            url,
+            probe,
+            ..
+        }
+        | Message::Parse {
+            rid,
+            idx,
+            url,
+            probe,
+            ..
+        } => {
+            finish_without_jobs(
+                ctx,
+                &rid,
+                idx,
+                vec![messages::internal_error(&url)],
+                false,
+                probe.as_ref(),
+            )
+            .await
+        }
+        Message::Finalize { rid, lease, .. } => {
+            let answer = ctx
+                .store()
+                .dlq(&DlqRequest {
+                    rid: rid.clone(),
+                    t: "finalize".to_string(),
+                    lease,
+                })
+                .await?;
+            if answer.action == "finalize" {
+                send_messages(&ctx.queues, &[(Message::finalize(&rid), 0)]).await?;
+            } else if answer.gave_up {
+                ctx.log.error(&format!("🪦 Gave up on request {rid}"));
+            }
+            Ok(Disposition::Ack)
+        }
+        Message::Timer { .. } | Message::CpuProbe { .. } => Ok(Disposition::Ack),
+    }
+}

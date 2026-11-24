@@ -12,8 +12,9 @@ use crate::extract::Limits;
 use crate::io::Level;
 use crate::pystr;
 
-/// Every variable and secret the Worker reads.
-pub const ALL_NAMES: [&str; 32] = [
+/// Every variable and secret the Worker reads (`PORT` and `MAX_IMAGE_BYTES` are dropped,
+/// spec §17 D7/D8).
+pub const ALL_NAMES: [&str; 30] = [
     "DISCORD_BOT_TOKEN",
     "OPENAI_API_KEY",
     "DISCORD_PUBLIC_KEY",
@@ -44,8 +45,6 @@ pub const ALL_NAMES: [&str; 32] = [
     "DEV_MODE",
     "OPENAI_BASE_URL",
     "DISCORD_DRY_RUN",
-    "PORT",
-    "MAX_IMAGE_BYTES",
 ];
 
 /// Default OpenAI endpoint.

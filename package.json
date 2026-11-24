@@ -8,8 +8,19 @@
     "node": ">=22"
   },
   "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "deploy": "wrangler deploy",
+    "dry-run": "wrangler deploy --dry-run --outdir dist",
+    "tail": "wrangler tail --format pretty",
     "test": "cargo test --workspace",
-    "bench": "node bench/run.mjs"
+    "bench": "node bench/run.mjs",
+    "commands:register": "node scripts/register-commands.mjs",
+    "endpoint:set": "node scripts/set-interactions-endpoint.mjs",
+    "check:channels": "node scripts/check-channels.mjs",
+    "history:import": "node scripts/import-history.mjs",
+    "history:export": "node scripts/export-history.mjs",
+    "probe": "node scripts/probe.mjs",
+    "openai:stub": "node scripts/openai-stub.mjs"
   },
   "devDependencies": {
     "wrangler": "4.156.0"

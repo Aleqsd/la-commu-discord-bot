@@ -1,0 +1,57 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",   // wrangler pinned as a local devDependency
+  "name": "la-commu-discord-bot",
+  "main": "build/index.js",                                    // worker-build 0.9.0 output
+  "compatibility_date": "2026-10-30",                          // newest date the wrangler 4.156.0 workerd accepts
+  "compatibility_flags": ["global_fetch_strictly_public"],     // own-zone fetches go through the front door
+  "build": {
+    "command": "cargo install -q --locked worker-build@0.9.0 && worker-build --release",
+    "watch_dir": ["src", "core/src"]
+  },
+  "workers_dev": true,                                         // https://la-commu-discord-bot.aleqsd.workers.dev
+  "observability": { "enabled": true, "head_sampling_rate": 1 },
+  "vars": {
+    "LOG_LEVEL": "INFO",
+    "OPENAI_MODEL": "gpt-6.1-terra",
+    "OPENAI_IMAGE_MODEL": "gpt-6.1-terra",
+    "MAX_SCRAPE_BYTES": "3000000",
+    "REQUEST_TIMEOUT": "30",
+    "RESPONSE_TIMEOUT": "120",
+    "JOBBOT_MAX_REQUESTS_PER_HOUR": "20",
+    "JOBBOT_MAX_REQUESTS_PER_DAY": "100",
+    "SOURCE_LANES": "2",
+    "MAX_JOBS_PER_SOURCE": "50",
+    "MAX_JOBS_PER_REQUEST": "100",
+    "DAILY_SOURCES_MAX": "400",
+    "DAILY_ROWS_MAX": "20000",
+    "EXTRACT_MAX_TAGS": "25000",
+    "EXTRACT_MAX_SCANNED_TAGS": "60000",
+    "EXTRACT_MAX_LINKS": "500",
+    "EXTRACT_MAX_HREFS": "1500",
+    "FETCH_ACCEPT_ENCODING": "default"
+  },
+  "durable_objects": {
+    "bindings": [ { "name": "STORE", "class_name": "Store" } ],
+    "code_update_strategy": { "mode": "immediate" }            // no old-code/new-code skew on deploys
+  },
+  "exports": {
+    "Store": { "type": "durable-object", "storage": "sqlite" } // declarative lifecycle; no "migrations" block
+  },
+  "queues": {
+    "producers": [
+      { "queue": "lacommu-sources",  "binding": "SOURCES" },
+      { "queue": "lacommu-dispatch", "binding": "DISPATCH" },
+      { "queue": "lacommu-timers",   "binding": "TIMERS" }
+    ],
+    "consumers": [
+      { "queue": "lacommu-sources",  "max_batch_size": 1, "max_batch_timeout": 0, "max_retries": 4,
+        "retry_delay": 15, "max_concurrency": 10, "dead_letter_queue": "lacommu-dlq" },
+      { "queue": "lacommu-dispatch", "max_batch_size": 1, "max_batch_timeout": 0, "max_retries": 4,
+        "retry_delay": 15, "max_concurrency": 5,  "dead_letter_queue": "lacommu-dlq" },
+      { "queue": "lacommu-timers",   "max_batch_size": 1, "max_batch_timeout": 0, "max_retries": 4,
+        "retry_delay": 15, "dead_letter_queue": "lacommu-dlq" },
+      // core::flow::dlq::ORIGIN_DELIVERIES (5) is max_retries (4) + 1 of the three queues above.
+      { "queue": "lacommu-dlq",      "max_batch_size": 1, "max_batch_timeout": 0, "max_retries": 2 }
+    ]
+  }
+}

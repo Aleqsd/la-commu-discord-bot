@@ -2,7 +2,7 @@
 //! `raw_iter()` so one bad message cannot fail the batch, run `core::flow::consume`, and map its
 //! disposition to `ack()` or `retry_with_options(delay)`.
 
-use la_commu_core::flow::{self, ConsumerQueue, Disposition, MessageMeta, TRANSIENT_RETRY_S};
+use la_commu_core::flow::{self, ConsumerQueue, Disposition, MessageMeta};
 use la_commu_core::io::Logger;
 use wasm_bindgen::JsValue;
 use worker::{Env, MessageBatch, MessageExt, QueueRetryOptions, QueueRetryOptionsBuilder};
@@ -46,12 +46,15 @@ pub async fn handle(batch: MessageBatch<()>, env: Env) {
         Ok(config) => config,
         Err(_) => {
             // Nothing can run without a configuration; a fixed deploy picks the messages up.
+            // The delays grow with each delivery so the retries, the DLQ's included, last
+            // hours instead of minutes (`flow::config_retry_delay_s`).
             for message in batch.raw_iter() {
+                let delay = flow::config_retry_delay_s(queue, message.attempts());
                 log.warn(&format!(
-                    "⚠️ Cannot process message {} on {name} while the configuration is invalid; retrying in {TRANSIENT_RETRY_S}s",
+                    "⚠️ Cannot process message {} on {name} while the configuration is invalid; retrying in {delay}s",
                     message.id()
                 ));
-                message.retry_with_options(&retry_after(TRANSIENT_RETRY_S));
+                message.retry_with_options(&retry_after(delay));
             }
             return;
         }

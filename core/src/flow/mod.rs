@@ -108,6 +108,31 @@ pub enum Disposition {
 /// The retry delay of transient errors (design F4).
 pub const TRANSIENT_RETRY_S: u32 = 15;
 
+/// Retry delays, by delivery, of a message that arrives while the configuration is invalid on
+/// `lacommu-sources`, `lacommu-dispatch` and `lacommu-timers` (`max_retries` 4: the fifth
+/// delivery goes to the DLQ). About 1 h 40 min in all, for an operator to fix a secret.
+pub const CONFIG_RETRY_S: [u32; 4] = [120, 600, 1_800, 3_600];
+/// The same on `lacommu-dlq` (`max_retries` 2, no DLQ behind it): 1 h 30 min more.
+pub const CONFIG_RETRY_DLQ_S: [u32; 2] = [1_800, 3_600];
+
+/// How long a message waits before its next delivery while the configuration is invalid.
+/// `attempts` is the delivery count (1 on the first delivery). Nothing can run without a
+/// configuration, and a short delay would spend every retry (DLQ included) in about 90 s; these
+/// stay far below the queues' 24 h retention.
+pub fn config_retry_delay_s(queue: ConsumerQueue, attempts: u32) -> u32 {
+    let table: &[u32] = if queue == ConsumerQueue::Dlq {
+        &CONFIG_RETRY_DLQ_S
+    } else {
+        &CONFIG_RETRY_S
+    };
+    let i = usize::try_from(attempts.saturating_sub(1)).unwrap_or(usize::MAX);
+    table
+        .get(i)
+        .or(table.last())
+        .copied()
+        .unwrap_or(TRANSIENT_RETRY_S)
+}
+
 /// The consumer queues.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConsumerQueue {
@@ -298,5 +323,32 @@ pub async fn consume<R: Runtime>(
             finalize_post::run(ctx, &rid, args, meta).await
         }
         Message::Timer { rid, stage, .. } => timers::run(ctx, &rid, stage, meta).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_configuration_retries_last_hours_not_seconds() {
+        // `max_retries` 4 on the main queues: deliveries 1-4 wait, the fifth goes to the DLQ.
+        let main: Vec<u32> = (1..=4)
+            .map(|n| config_retry_delay_s(ConsumerQueue::Dispatch, n))
+            .collect();
+        assert_eq!(main, [120, 600, 1_800, 3_600]);
+        assert_eq!(main.iter().sum::<u32>(), 6_120);
+        for queue in [ConsumerQueue::Sources, ConsumerQueue::Timers] {
+            assert_eq!(config_retry_delay_s(queue, 1), 120);
+        }
+        // `max_retries` 2 on the DLQ, which has nothing behind it.
+        assert_eq!(config_retry_delay_s(ConsumerQueue::Dlq, 1), 1_800);
+        assert_eq!(config_retry_delay_s(ConsumerQueue::Dlq, 2), 3_600);
+        // Out of range (attempts 0, or more deliveries than configured): the last delay.
+        assert_eq!(config_retry_delay_s(ConsumerQueue::Sources, 0), 120);
+        assert_eq!(config_retry_delay_s(ConsumerQueue::Sources, 9), 3_600);
+        assert_eq!(config_retry_delay_s(ConsumerQueue::Dlq, 7), 3_600);
+        // Always within the 24 h of a queue message's retention and of a retry delay.
+        assert!((0..20).all(|n| config_retry_delay_s(ConsumerQueue::Dlq, n) < 86_400));
     }
 }

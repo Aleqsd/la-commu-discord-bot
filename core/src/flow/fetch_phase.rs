@@ -91,6 +91,10 @@ fn empty_jobs() -> Box<RawValue> {
 }
 
 /// Logs why a source message stops early, sends what the DO claimed, and acks (F4 step 1).
+///
+/// An `ended` source can come with claims and a finalize: the message is a redelivery after
+/// the call that ended the source (`/source_done`, or a deadline abandon), whose sends failed,
+/// and it re-sends them (design 2.4, m5, P10).
 pub async fn stopped<R: Runtime>(
     ctx: &Ctx<R>,
     rid: &str,
@@ -105,12 +109,24 @@ pub async fn stopped<R: Runtime>(
         ctx.log.warn(&format!(
             "⏰ Stopped waiting for {url}: request {rid} passed its deadline"
         ));
-        hand_off(ctx, rid, &start.claimed, start.finalize, probe).await?;
     } else {
         ctx.log.debug(&format!(
             "🗑️ Dropped {what} for request {rid} source {idx}: {reason}"
         ));
+        if start.claimed.is_empty() && !start.finalize {
+            return Ok(Disposition::Ack);
+        }
+        ctx.log.debug(&format!(
+            "📨 Re-sending {} claimed source(s){} of request {rid}",
+            start.claimed.len(),
+            if start.finalize {
+                " and the finalize"
+            } else {
+                ""
+            }
+        ));
     }
+    hand_off(ctx, rid, &start.claimed, start.finalize, probe).await?;
     Ok(Disposition::Ack)
 }
 

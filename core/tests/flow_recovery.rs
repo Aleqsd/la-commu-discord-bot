@@ -1,4 +1,5 @@
-//! Recovery paths through the queue simulator: a duplicate finalize that finds the request busy
+//! Recovery paths through the queue simulator: a hand-off lost after `/source_done` is re-sent by
+//! the redelivery (design 2.4, m5, P10), and a duplicate finalize that finds the request busy
 //! waits in new messages instead of spending its retries (2.6, F6, F10).
 
 mod common;
@@ -26,6 +27,70 @@ fn deliver_matching(w: &World, needles: &[&str]) -> Disposition {
 
 fn job(title: &str, team: &str, url: &str) -> Value {
     json!({"job_title": title, "company_name": "Pixel Forge", "team": team, "job_url": url})
+}
+
+#[test]
+fn claims_lost_after_source_done_are_resent_by_the_redelivery() {
+    // Phase 2 of A records it and claims C; sending C's fetch fails. The redelivery stops at
+    // `/source_start` ("ended") and re-sends C from there, so C is fetched and posted at once.
+    let w = World::new();
+    let a = "https://a.example.com/jobs";
+    let b = "https://b.example.com/jobs";
+    let c = "https://c.example.com/jobs";
+    for (u, team) in [(a, "art"), (b, "dev"), (c, "art")] {
+        w.serve_html(u, "<main><p>Jobs here</p></main>");
+        w.openai.on(
+            u,
+            vec![openai_jobs(json!([job("Artist", team, &format!("{u}/1"))]))],
+        );
+    }
+    let (id, reply) = w.post(&format!("{a} {b} {c}"));
+    assert_eq!(reply["type"], 5);
+    deliver_matching(&w, &["\"t\":\"fetch\"", "\"idx\":0"]);
+    w.queues.fail_next.set(1);
+    let d = deliver_matching(&w, &["\"t\":\"parse\"", "\"idx\":0"]);
+    assert!(matches!(d, Disposition::Retry { .. }));
+    let t0 = w.clock.now();
+    w.drain_until(t0 + 2 * 60_000);
+    assert!(w.pages.urls().iter().any(|u| u == c));
+    assert!(w.logs.contains(&format!(
+        "📨 Re-sending 1 claimed source(s) of request {id}"
+    )));
+    assert_eq!(w.state(&id), "closed");
+    assert_eq!(w.posted_keys().len(), 3);
+    let summary = w.last_patch().expect("a summary")["embeds"][0].clone();
+    assert_eq!(summary["title"], "📬 Job posting summary");
+    assert_eq!(summary["fields"][0]["value"], "3");
+}
+
+#[test]
+fn finalize_lost_after_source_done_is_resent_by_the_redelivery() {
+    // A one-page preview whose finalize send fails after `/source_done`: the redelivery re-sends
+    // it, and the preview arrives in seconds instead of at the 13-minute timer.
+    let w = World::new();
+    let a = "https://a.example.com/jobs";
+    w.serve_html(a, "<main><p>Jobs here</p></main>");
+    w.openai.push(openai_jobs(json!([job(
+        "Env Artist",
+        "art",
+        "https://a.example.com/jobs/1"
+    )])));
+    let (id, _) = w.preview(a);
+    let t0 = w.clock.now();
+    deliver_matching(&w, &["\"t\":\"fetch\"", "\"idx\":0"]);
+    w.queues.fail_next.set(1);
+    let d = deliver_matching(&w, &["\"t\":\"parse\"", "\"idx\":0"]);
+    assert!(matches!(d, Disposition::Retry { .. }));
+    w.drain_until(t0 + 60_000);
+    assert!(w.logs.contains(&format!(
+        "📨 Re-sending 0 claimed source(s) and the finalize of request {id}"
+    )));
+    assert_eq!(w.state(&id), "closed");
+    let patches = w.discord.patches();
+    assert_eq!(patches.len(), 1);
+    assert_eq!(patches[0]["embeds"][0]["title"], "🧪 Job preview");
+    // One OpenAI call: the redelivery stopped at `/source_start`.
+    assert_eq!(w.openai.requests.borrow().len(), 1);
 }
 
 #[test]

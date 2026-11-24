@@ -765,7 +765,13 @@ impl<S: Sql> Store<S> {
             return Ok(Self::stop("gone", false, Vec::new()));
         };
         if s.ended() {
-            return Ok(Self::stop("ended", false, Vec::new()));
+            // Every redelivery comes through here first, so this is where it gets what the
+            // ending call handed out and a failed send may have lost: the sources this one
+            // claimed that are still queued, and the finalize while no finalize holds a live
+            // lease (as a duplicate `/source_done` answers, design 2.4, m5, P10).
+            let claimed = self.queued_claims_of(&req.rid, req.idx)?;
+            let finalize = r.state == "ready" && !r.live_lease(now);
+            return Ok(Self::stop("ended", finalize, claimed));
         }
         if now + req.max_phase_ms > r.hard_at() {
             self.abandon(&req.rid, r.kind, &[&s])?;

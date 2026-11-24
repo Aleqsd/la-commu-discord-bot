@@ -2006,3 +2006,86 @@ fn interim_lease_outlasts_the_slowest_interim_delivery() {
         PlanResponse::Ok(_)
     ));
 }
+
+#[test]
+fn ended_sources_hand_back_their_claims_and_the_finalize() {
+    // 2.4 (m5, P10): a redelivery after `/source_done` stops at `/source_start` ("ended"); it
+    // gets the claims still queued and the finalize there, since it never reaches source_done.
+    let store = new_store();
+    admit(
+        &store,
+        &admit_req(
+            "330",
+            RequestKind::Post,
+            vec![
+                page(0, "https://a.com/1"),
+                page(1, "https://b.com/1"),
+                page(2, "https://c.com/1"),
+            ],
+        ),
+        T,
+    );
+    start(&store, "330", 0, Phase::Fetch, T);
+    assert_eq!(claims(&done(&store, "330", 0, json!([]), T)), [2]);
+    let again = start(&store, "330", 0, Phase::Parse, T);
+    assert_eq!(
+        (again.go, again.reason.as_deref(), again.finalize),
+        (false, Some("ended"), false)
+    );
+    assert_eq!(again.claimed.iter().map(|c| c.idx).collect::<Vec<_>>(), [2]);
+    assert_eq!(again.claimed[0].url, "https://c.com/1");
+    // Once source 2 started, nothing is left to re-send.
+    start(&store, "330", 2, Phase::Fetch, T);
+    assert!(start(&store, "330", 0, Phase::Parse, T).claimed.is_empty());
+    // The last source completes collection: its redelivery re-sends the finalize while no
+    // finalize holds a live lease.
+    done(&store, "330", 1, json!([{"job_title": "B"}]), T);
+    assert!(finalize_of(&done(&store, "330", 2, json!([]), T)));
+    let last = start(&store, "330", 2, Phase::Parse, T);
+    assert_eq!(
+        (last.reason.as_deref(), last.finalize),
+        (Some("ended"), true)
+    );
+    assert!(matches!(
+        plan(&store, "330", "msg-1", T),
+        PlanResponse::Ok(_)
+    ));
+    // A finalize took the request: the source's hand-off is done (a lost finalize is the
+    // business of its own redelivery, its dead letter and the timers).
+    assert!(!start(&store, "330", 2, Phase::Parse, T + 1_000).finalize);
+    assert!(!start(&store, "330", 2, Phase::Parse, T + 4 * MIN).finalize);
+
+    // A source abandoned at its deadline hands back the sources that abandon claimed.
+    let mut req = admit_req(
+        "331",
+        RequestKind::Post,
+        vec![page(0, "https://a.com/1"), page(1, "https://b.com/1")],
+    );
+    req.lanes = 1;
+    assert_eq!(claimed_idx(&admit(&store, &req, T)), [0]);
+    let late = call::<_, SourceStartResponse>(
+        &store,
+        "source_start",
+        &SourceStart {
+            rid: "331".into(),
+            idx: 0,
+            phase: Phase::Fetch,
+            max_phase_ms: 60_000,
+            lanes: 1,
+            jobs_max: 100,
+        },
+        T + 119 * MIN + 30_000,
+    );
+    assert_eq!(late.reason.as_deref(), Some("deadline"));
+    assert_eq!(late.claimed.iter().map(|c| c.idx).collect::<Vec<_>>(), [1]);
+    let redelivered = start(&store, "331", 0, Phase::Fetch, T + 119 * MIN + 31_000);
+    assert_eq!(redelivered.reason.as_deref(), Some("ended"));
+    assert_eq!(
+        redelivered
+            .claimed
+            .iter()
+            .map(|c| c.idx)
+            .collect::<Vec<_>>(),
+        [1]
+    );
+}

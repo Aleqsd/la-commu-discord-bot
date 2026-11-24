@@ -211,8 +211,9 @@ fn synthetic_hrefs() -> Vec<String> {
     v
 }
 
-#[test]
-fn basejoin_fast_paths_equal_the_full_port() {
+/// The href universe of the differential tests: the fixture, the synthetic list and, when they
+/// are downloaded, every link of the benchmark pages; sorted and deduplicated.
+fn href_universe() -> Vec<String> {
     let mut hrefs = strings(&fixture("hrefs.json"));
     hrefs.extend(synthetic_hrefs());
     // The benchmark pages, when downloaded (`npm run bench` fetches them).
@@ -242,6 +243,12 @@ fn basejoin_fast_paths_equal_the_full_port() {
     }
     hrefs.sort();
     hrefs.dedup();
+    hrefs
+}
+
+#[test]
+fn basejoin_fast_paths_equal_the_full_port() {
+    let hrefs = href_universe();
     let mut diffs = Vec::new();
     for base in BASES {
         let join = BaseJoin::new(base);
@@ -271,4 +278,132 @@ fn basejoin_fast_paths_equal_the_full_port() {
             .collect::<Vec<_>>()
             .join("\n")
     );
+}
+
+/// `openai_client.build_links_section`, line by line, on the reference helpers.
+fn python_links_section(
+    links: &[String],
+    source_url: &str,
+    labels: &std::collections::HashMap<&str, &str>,
+) -> String {
+    use la_commu_core::{links as l, pystr};
+    let source_host = l::site_host(source_url);
+    let mut candidates: Vec<&str> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for link in links {
+        let link = pystr::strip(link);
+        if link.is_empty() || seen.contains(link) || pystr::char_len(link) > l::MAX_LINK_CHARS {
+            continue;
+        }
+        let lower = link.to_lowercase();
+        if !(lower.starts_with("http://") || lower.starts_with("https://"))
+            || l::site_host(link).is_empty()
+        {
+            continue;
+        }
+        seen.insert(link);
+        candidates.push(link);
+    }
+    let preferred = candidates
+        .iter()
+        .filter(|c| l::looks_like_job_link(c, &source_host));
+    let others = candidates
+        .iter()
+        .filter(|c| !l::looks_like_job_link(c, &source_host));
+    let mut lines: Vec<String> = Vec::new();
+    let mut size = pystr::char_len(l::LINKS_SECTION_HEADER);
+    for link in preferred.chain(others) {
+        let label = labels
+            .get(link)
+            .map(|x| pystr::collapse_whitespace(x))
+            .unwrap_or_default();
+        let line = if label.is_empty() {
+            format!("- {link}\n")
+        } else {
+            format!("- {link}{}{label}\n", l::LINK_LABEL_SEPARATOR)
+        };
+        if lines.len() >= l::MAX_PROMPT_LINKS
+            || size + pystr::char_len(&line) > l::MAX_LINKS_SECTION_CHARS
+        {
+            break;
+        }
+        size += pystr::char_len(&line);
+        lines.push(line);
+    }
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("{}{}", l::LINKS_SECTION_HEADER, lines.concat())
+}
+
+/// The extractor's job-link test and the indexed links section (no hash map, no set) against
+/// the reference implementations, on every link the bases give for the href universe.
+#[test]
+fn fast_job_link_rule_and_indexed_section_match_the_reference() {
+    use la_commu_core::links;
+    let hrefs = href_universe();
+    let mut all: Vec<String> = Vec::new();
+    for base in BASES {
+        let join = BaseJoin::new(base);
+        all.extend(
+            hrefs
+                .iter()
+                .filter_map(|h| join.absolute_link(la_commu_core::pystr::strip(h))),
+        );
+    }
+    // Raw hrefs too: relative ones, other schemes, odd hosts, whitespace around them.
+    all.extend(hrefs.iter().cloned());
+    all.extend(
+        [
+            "  https://x.com/a ",
+            "https://x.com/a",
+            "\u{3000}https://y.com/job\u{a0}",
+            "HTTPS://WWW.X.COM/Careers",
+            "http://www./x",
+            "https://user@www.x.com:8080/apply",
+        ]
+        .map(String::from),
+    );
+    let sources = [
+        "https://en.wikipedia.org/wiki/Page",
+        "https://www.studio.example.com/careers/",
+        "https://X.com/",
+        "https://jobs.lever.co/studio",
+        "not a url",
+    ];
+    for src in sources {
+        let host = links::site_host(src);
+        for l in &all {
+            assert_eq!(
+                links::looks_like_job_link_fast(l, &host),
+                links::looks_like_job_link(l, &host),
+                "link {l:?} source {src}"
+            );
+        }
+    }
+    let mut distinct = all.clone();
+    distinct.sort();
+    distinct.dedup();
+    for src in sources {
+        for (n, chunk) in distinct.chunks(97).enumerate() {
+            let labels: Vec<Option<String>> = (0..chunk.len())
+                .map(|i| (i % 3 != 0).then(|| format!(" label\t{n} {i}  ")))
+                .collect();
+            let map: std::collections::HashMap<&str, &str> = chunk
+                .iter()
+                .zip(&labels)
+                .filter_map(|(l, lab)| lab.as_deref().map(|lab| (l.as_str(), lab)))
+                .collect();
+            let reference = python_links_section(chunk, src, &map);
+            let generic = links::build_links_section(chunk.iter().map(String::as_str), src, |l| {
+                map.get(l).copied()
+            });
+            assert_eq!(generic, reference, "chunk {n} source {src}");
+            assert_eq!(
+                links::build_links_section_indexed(chunk, &labels, src),
+                reference,
+                "chunk {n} source {src}"
+            );
+        }
+    }
 }

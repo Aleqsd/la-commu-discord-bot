@@ -10,7 +10,7 @@
 //! closes `name`, comments end at `--\s*>`, an unterminated construct at EOF becomes text, and
 //! an `&#` that starts no valid reference ends normal parsing.
 
-use memchr::{memchr, memchr2, memmem};
+use super::bytesearch::{find1, find2, find_dash_dash, find_lt_slash};
 
 use super::charset::table_char;
 use super::entities;
@@ -158,37 +158,69 @@ impl<E: Enc> Scanner<'_, E> {
     /// `\s*`.
     #[inline]
     fn skip_ws(&self, mut k: usize) -> usize {
-        loop {
-            let n = self.enc.space_len(self.b, k);
-            if n == 0 {
-                return k;
+        while let Some(&c) = self.b.get(k) {
+            if c < 0x80 {
+                if !pystr::is_ascii_space(c) {
+                    break;
+                }
+                k += 1;
+            } else {
+                let n = self.enc.space_len(self.b, k);
+                if n == 0 {
+                    break;
+                }
+                k += n;
             }
-            k += n;
         }
+        k
     }
 
     /// `(?:\s|/(?!>))*`.
     #[inline]
     fn skip_seps(&self, mut k: usize) -> usize {
-        loop {
-            let n = self.enc.space_len(self.b, k);
-            if n > 0 {
+        while let Some(&c) = self.b.get(k) {
+            if c < 0x80 {
+                if pystr::is_ascii_space(c) || (c == b'/' && self.at(k + 1) != Some(b'>')) {
+                    k += 1;
+                } else {
+                    break;
+                }
+            } else {
+                let n = self.enc.space_len(self.b, k);
+                if n == 0 {
+                    break;
+                }
                 k += n;
-                continue;
             }
-            if self.at(k) == Some(b'/') && self.at(k + 1) != Some(b'>') {
-                k += 1;
-                continue;
-            }
-            return k;
         }
+        k
     }
 
     /// `[^>\s]*`.
     #[inline]
     fn scan_bare(&self, mut k: usize) -> usize {
-        while let Some(c) = self.at(k) {
-            if c == b'>' || self.enc.space_len(self.b, k) > 0 {
+        while let Some(&c) = self.b.get(k) {
+            if c < 0x80 {
+                if c == b'>' || pystr::is_ascii_space(c) {
+                    break;
+                }
+            } else if self.enc.space_len(self.b, k) > 0 {
+                break;
+            }
+            k += 1;
+        }
+        k
+    }
+
+    /// `[^\s/=>]*`: the rest of an attribute name.
+    #[inline]
+    fn scan_attr_name(&self, mut k: usize) -> usize {
+        while let Some(&c) = self.b.get(k) {
+            if c < 0x80 {
+                if c == b'/' || c == b'=' || c == b'>' || pystr::is_ascii_space(c) {
+                    break;
+                }
+            } else if self.enc.space_len(self.b, k) > 0 {
                 break;
             }
             k += 1;
@@ -225,7 +257,7 @@ impl<E: Enc> Scanner<'_, E> {
                 None => self
                     .b
                     .get(i..)
-                    .and_then(|rest| memchr2(b'<', b'&', rest))
+                    .and_then(|rest| find2(b'<', b'&', rest))
                     .map_or(n, |p| i + p),
             };
             if i < j {
@@ -267,12 +299,12 @@ impl<E: Enc> Scanner<'_, E> {
                     None => {
                         // Incomplete construct in close(): text up to the next '>' (inclusive),
                         // else up to the next '<', else one character.
-                        let k = match self.b.get(i + 1..).and_then(|r| memchr(b'>', r)) {
+                        let k = match self.b.get(i + 1..).and_then(|r| find1(b'>', r)) {
                             Some(p) => i + 1 + p + 1,
                             None => self
                                 .b
                                 .get(i + 1..)
-                                .and_then(|r| memchr(b'<', r))
+                                .and_then(|r| find1(b'<', r))
                                 .map_or(i + 1, |p| i + 1 + p),
                         };
                         self.data_raw(i, k);
@@ -342,17 +374,18 @@ impl<E: Enc> Scanner<'_, E> {
     /// `parse_starttag` + `check_for_whole_start_tag`: `Some(end)` or `None` when incomplete.
     fn parse_starttag(&mut self, i: usize) -> Option<usize> {
         let name_start = i + 1;
-        let mut j = name_start + 1;
-        while let Some(c) = self.at(j) {
-            if is_tag_name_stop(c) {
-                break;
-            }
-            j += 1;
-        }
-        let name_end = j;
+        let rest = self.b.get(name_start + 1..).unwrap_or(&[]);
+        let name_end = name_start
+            + 1
+            + rest
+                .iter()
+                .position(|&c| is_tag_name_stop(c))
+                .unwrap_or(rest.len());
         let id = self.intern_name(name_start, name_end);
         let interest = self.attr_interest(id);
-        self.tag_attrs.clear();
+        if interest.any() {
+            self.tag_attrs.clear();
+        }
 
         let mut k = self.skip_seps(name_end);
         loop {
@@ -365,13 +398,7 @@ impl<E: Enc> Scanner<'_, E> {
                 break;
             }
             let an_start = k;
-            k += 1;
-            while let Some(c) = self.at(k) {
-                if c == b'/' || c == b'=' || c == b'>' || self.enc.space_len(self.b, k) > 0 {
-                    break;
-                }
-                k += 1;
-            }
+            k = self.scan_attr_name(k + 1);
             let an_end = k;
             let value = self.parse_attr_value(k);
             if let Some(v) = value {
@@ -425,7 +452,7 @@ impl<E: Enc> Scanner<'_, E> {
         }
         match self.at(p3) {
             Some(quote @ (b'\'' | b'"')) => {
-                if let Some(off) = self.b.get(p3 + 1..).and_then(|r| memchr(quote, r)) {
+                if let Some(off) = self.b.get(p3 + 1..).and_then(|r| find1(quote, r)) {
                     let end = p3 + 1 + off + 1;
                     return Some(Val {
                         start: p3,
@@ -462,18 +489,21 @@ impl<E: Enc> Scanner<'_, E> {
 
     /// `parse_endtag`.
     fn parse_endtag(&mut self, i: usize) -> Option<usize> {
-        let gt = self.b.get(i + 1..).and_then(|r| memchr(b'>', r))?;
-        let gtpos = i + 1 + gt + 1;
-        // endtagfind: </\s*([a-zA-Z][-.a-zA-Z0-9:_]*)\s*>
+        // endtagfind: </\s*([a-zA-Z][-.a-zA-Z0-9:_]*)\s*>. When it matches, its '>' is also the
+        // first '>' after i + 1 (endendtag), since nothing before it can be a '>'.
         let p = self.skip_ws(i + 2);
         if self.at(p).is_some_and(|c| c.is_ascii_alphabetic()) {
-            let mut e = p + 1;
-            while self.at(e).is_some_and(is_endtag_name_byte) {
-                e += 1;
-            }
+            let rest = self.b.get(p + 1..).unwrap_or(&[]);
+            let e = p
+                + 1
+                + rest
+                    .iter()
+                    .position(|&c| !is_endtag_name_byte(c))
+                    .unwrap_or(rest.len());
             let q = self.skip_ws(e);
             if self.at(q) == Some(b'>') {
-                let id = self.intern_name(p, e);
+                let gtpos = q + 1;
+                let id = self.intern_end_name(p, e);
                 if let Some(raw) = self.cdata {
                     if self.raw_text_kind(id) != Some(raw) {
                         self.data_raw(i, gtpos);
@@ -485,20 +515,22 @@ impl<E: Enc> Scanner<'_, E> {
                 return Some(gtpos);
             }
         }
+        let gt = self.b.get(i + 1..).and_then(|r| find1(b'>', r))?;
+        let gtpos = i + 1 + gt + 1;
         if self.cdata.is_some() {
             self.data_raw(i, gtpos);
             return Some(gtpos);
         }
         // tagfind_tolerant at i + 2: [a-zA-Z][^\t\n\r\f />\x00]*
         if self.at(i + 2).is_some_and(|c| c.is_ascii_alphabetic()) {
-            let mut e = i + 3;
-            while let Some(c) = self.at(e) {
-                if is_tag_name_stop(c) {
-                    break;
-                }
-                e += 1;
-            }
-            let id = self.intern_name(i + 2, e);
+            let rest = self.b.get(i + 3..).unwrap_or(&[]);
+            let e = i
+                + 3
+                + rest
+                    .iter()
+                    .position(|&c| is_tag_name_stop(c))
+                    .unwrap_or(rest.len());
+            let id = self.intern_end_name(i + 2, e);
             self.on_end_tag(id, gtpos);
             return Some(gtpos);
         }
@@ -514,7 +546,7 @@ impl<E: Enc> Scanner<'_, E> {
     fn parse_comment(&mut self, i: usize) -> Option<usize> {
         let mut from = i + 4;
         loop {
-            let off = self.b.get(from..).and_then(|r| memmem::find(r, b"--"))?;
+            let off = self.b.get(from..).and_then(find_dash_dash)?;
             let p = from + off;
             let q = self.skip_ws(p + 2);
             if self.at(q) == Some(b'>') {
@@ -527,7 +559,7 @@ impl<E: Enc> Scanner<'_, E> {
 
     /// `parse_pi`: `<?` ... `>`.
     fn parse_pi(&mut self, i: usize) -> Option<usize> {
-        let off = self.b.get(i + 2..).and_then(|r| memchr(b'>', r))?;
+        let off = self.b.get(i + 2..).and_then(|r| find1(b'>', r))?;
         self.on_markup_decl();
         Some(i + 2 + off + 1)
     }
@@ -546,7 +578,7 @@ impl<E: Enc> Scanner<'_, E> {
         } else {
             i + 2
         };
-        let off = self.b.get(from..).and_then(|r| memchr(b'>', r))?;
+        let off = self.b.get(from..).and_then(|r| find1(b'>', r))?;
         self.on_markup_decl();
         Some(from + off + 1)
     }
@@ -602,7 +634,7 @@ impl<E: Enc> Scanner<'_, E> {
     fn skip_marked_section(&mut self, i: usize) -> Option<usize> {
         let end = match self.find_marked_close(i + 3, false) {
             Some((_, me)) => me,
-            None => i + 3 + self.b.get(i + 3..).and_then(|r| memchr(b'>', r))? + 1,
+            None => i + 3 + self.b.get(i + 3..).and_then(|r| find1(b'>', r))? + 1,
         };
         self.on_markup_decl();
         Some(end)
@@ -612,7 +644,7 @@ impl<E: Enc> Scanner<'_, E> {
     fn find_marked_close(&self, from: usize, double: bool) -> Option<(usize, usize)> {
         let mut from = from;
         loop {
-            let off = self.b.get(from..).and_then(|r| memchr(b']', r))?;
+            let off = self.b.get(from..).and_then(|r| find1(b']', r))?;
             let p = from + off;
             let mut q = self.skip_ws(p + 1);
             let ok = if double {
@@ -639,7 +671,7 @@ impl<E: Enc> Scanner<'_, E> {
         let name = raw.name();
         let mut from = from;
         loop {
-            let off = self.b.get(from..).and_then(|r| memmem::find(r, b"</"))?;
+            let off = self.b.get(from..).and_then(find_lt_slash)?;
             let p = from + off;
             let q = self.skip_ws(p + 2);
             if self

@@ -18,9 +18,12 @@
 //! `get_text("\n")`: strings of type `NavigableString` or `CData`, i.e. outside dropped subtrees,
 //! and outside `template`/`rt`/`rp`/`script`/`style` unless they are CDATA.
 
+use std::borrow::Cow;
+
 use memchr::{memchr, memmem, memrchr};
 use rustc_hash::FxHashMap;
 
+use super::table::{hash_bytes, StrSet, U64Map};
 use super::tokenizer::{Enc, RawText, SingleByte, Utf8, Val};
 use super::{entities, Extracted, Limits, PageInput, Stop, TextSink, MAX_LINK_LABEL_CHARS};
 use crate::pyurl::BaseJoin;
@@ -117,6 +120,8 @@ struct Open {
     id: u32,
     flags: u8,
     anchor: bool,
+    /// The packed name (`short_key`), 0 for longer names.
+    key: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -150,8 +155,12 @@ pub(crate) struct Scanner<'a, E: Enc> {
     pub(crate) tag_attrs: TagAttrs,
     lim: Limits,
     names: FxHashMap<Vec<u8>, u32>,
+    /// Lowercase ASCII names of at most 8 bytes, packed in a `u64` (names never contain NUL).
+    short_names: U64Map,
     name_buf: Vec<u8>,
     open_count: Vec<u32>,
+    /// `short_key` of each interned name (0 when it has none).
+    name_keys: Vec<u64>,
     void_closed: [u32; KNOWN.len()],
     stack: Vec<Open>,
     drop_at: usize,
@@ -168,10 +177,10 @@ pub(crate) struct Scanner<'a, E: Enc> {
     anchor_order: u32,
     join: BaseJoin,
     source_host: String,
-    href_cache: FxHashMap<Box<str>, Option<usize>>,
+    href_cache: HrefCache,
     hrefs_resolved: usize,
-    links: Vec<String>,
-    link_index: FxHashMap<String, usize>,
+    /// Kept links, in page order.
+    links: StrSet,
     labels: Vec<Option<(u32, String)>>,
     extra_preferred: usize,
     link_bytes: usize,
@@ -184,11 +193,17 @@ pub(crate) struct Scanner<'a, E: Enc> {
 }
 
 /// Scans UTF-8 bytes (invalid sequences decode to U+FFFD).
+#[inline(never)]
 pub(crate) fn scan_utf8(bytes: &[u8], input: &PageInput<'_>, lim: &Limits) -> Extracted {
     Scanner::new(bytes, Utf8, input, lim).into_result()
 }
 
+/// The signature of [`scan_single_byte`].
+pub(crate) type ScanSingleByte =
+    fn(&[u8], &'static [u16; 256], &PageInput<'_>, &Limits) -> Extracted;
+
 /// Scans the bytes of an ASCII-compatible single-byte codec.
+#[inline(never)]
 pub(crate) fn scan_single_byte(
     bytes: &[u8],
     table: &'static [u16; 256],
@@ -201,8 +216,13 @@ pub(crate) fn scan_single_byte(
 impl<'a, E: Enc> Scanner<'a, E> {
     fn new(b: &'a [u8], enc: E, input: &PageInput<'_>, lim: &Limits) -> Self {
         let mut names = FxHashMap::default();
+        let mut short_names = U64Map::new(7);
         for (i, &(name, _)) in KNOWN.iter().enumerate() {
-            names.insert(name.to_vec(), u32::try_from(i).unwrap_or(u32::MAX));
+            let id = u32::try_from(i).unwrap_or(u32::MAX);
+            names.insert(name.to_vec(), id);
+            if let Some(key) = short_key(name) {
+                short_names.insert(key, id);
+            }
         }
         Scanner {
             b,
@@ -214,8 +234,13 @@ impl<'a, E: Enc> Scanner<'a, E> {
             tag_attrs: TagAttrs::default(),
             lim: *lim,
             names,
+            short_names,
             name_buf: Vec::with_capacity(32),
             open_count: vec![0; KNOWN.len()],
+            name_keys: KNOWN
+                .iter()
+                .map(|&(n, _)| short_key(n).unwrap_or(0))
+                .collect(),
             void_closed: [0; KNOWN.len()],
             stack: Vec::with_capacity(256),
             drop_at: NO_DROP,
@@ -232,10 +257,13 @@ impl<'a, E: Enc> Scanner<'a, E> {
             anchor_order: 0,
             join: BaseJoin::new(input.final_url),
             source_host: links::site_host(input.source_url),
-            href_cache: FxHashMap::default(),
+            href_cache: HrefCache {
+                slots: U64Map::new(10),
+                entries: Vec::new(),
+                owned: Vec::new(),
+            },
             hrefs_resolved: 0,
-            links: Vec::new(),
-            link_index: FxHashMap::default(),
+            links: StrSet::new(),
             labels: Vec::new(),
             extra_preferred: 0,
             link_bytes: 0,
@@ -251,7 +279,7 @@ impl<'a, E: Enc> Scanner<'a, E> {
     fn into_result(mut self) -> Extracted {
         self.run();
         let mut out = Extracted {
-            links: std::mem::take(&mut self.links),
+            links: std::mem::replace(&mut self.links, StrSet::new()).into_strings(),
             labels: std::mem::take(&mut self.labels)
                 .into_iter()
                 .map(|l| l.map(|(_, s)| s))
@@ -277,7 +305,18 @@ impl<'a, E: Enc> Scanner<'a, E> {
     }
 
     /// The lowercased name (`.lower()`), interned.
+    #[inline]
     pub(crate) fn intern_name(&mut self, start: usize, end: usize) -> u32 {
+        let key = short_key_at(self.b, start, end);
+        if let Some(id) = key.and_then(|k| self.short_names.get(k)) {
+            return id;
+        }
+        self.intern_new_name(start, end, key)
+    }
+
+    /// [`Self::intern_name`] for a name that is long, not ASCII or not seen yet.
+    #[inline(never)]
+    fn intern_new_name(&mut self, start: usize, end: usize, key: Option<u64>) -> u32 {
         let raw = self.b.get(start..end).unwrap_or(&[]);
         self.name_buf.clear();
         if raw.is_ascii() {
@@ -292,8 +331,23 @@ impl<'a, E: Enc> Scanner<'a, E> {
         }
         let id = u32::try_from(self.open_count.len()).unwrap_or(u32::MAX);
         self.names.insert(self.name_buf.clone(), id);
+        if let Some(k) = key {
+            self.short_names.insert(k, id);
+        }
         self.open_count.push(0);
+        self.name_keys.push(key.unwrap_or(0));
         id
+    }
+
+    /// [`Self::intern_name`] for an end tag: most end tags close the current element, whose
+    /// packed name is compared first.
+    pub(crate) fn intern_end_name(&mut self, start: usize, end: usize) -> u32 {
+        if let (Some(k), Some(top)) = (short_key_at(self.b, start, end), self.stack.last()) {
+            if top.key == k {
+                return top.id;
+            }
+        }
+        self.intern_name(start, end)
     }
 
     pub(crate) fn raw_text_kind(&self, id: u32) -> Option<RawText> {
@@ -339,16 +393,24 @@ impl<'a, E: Enc> Scanner<'a, E> {
         }
     }
 
-    /// An attribute's value as bs4 stores it: decoded, then `html.unescape`d.
-    fn attr_text(&self, v: Val) -> String {
+    /// An attribute's value as bs4 stores it: decoded, then `html.unescape`d. Borrowed from the
+    /// page when no decoding is needed.
+    fn attr_text(&self, v: Val) -> Cow<'a, str> {
         let (s, e) = v.inner();
-        let raw = self.b.get(s..e).unwrap_or(&[]);
+        let b: &'a [u8] = self.b;
+        let raw = b.get(s..e).unwrap_or(&[]);
+        let has_ref = memchr(b'&', raw).is_some();
+        if !has_ref {
+            if let Some(text) = ascii_or_utf8::<E>(raw) {
+                return Cow::Borrowed(text);
+            }
+        }
         let mut decoded = String::with_capacity(raw.len());
         self.enc.push_decoded(raw, &mut decoded);
-        if memchr(b'&', raw).is_some() {
-            entities::unescape(&decoded)
+        if has_ref {
+            Cow::Owned(entities::unescape(&decoded))
         } else {
-            decoded
+            Cow::Owned(decoded)
         }
     }
 
@@ -414,7 +476,13 @@ impl<'a, E: Enc> Scanner<'a, E> {
         if flags & F_STRING != 0 {
             self.string_containers += 1;
         }
-        self.stack.push(Open { id, flags, anchor });
+        let key = self.name_keys.get(id as usize).copied().unwrap_or(0);
+        self.stack.push(Open {
+            id,
+            flags,
+            anchor,
+            key,
+        });
         if let Some(c) = self.open_count.get_mut(id as usize) {
             *c += 1;
         }
@@ -604,6 +672,9 @@ impl<'a, E: Enc> Scanner<'a, E> {
         if let Some((s, e)) = self.node_range.take() {
             let b: &'a [u8] = self.b;
             let raw = b.get(s..e).unwrap_or(&[]);
+            if is_ascii_blank(raw) {
+                return;
+            }
             if let Some(text) = ascii_or_utf8::<E>(raw) {
                 self.process_node(text);
             } else {
@@ -705,7 +776,9 @@ impl<'a, E: Enc> Scanner<'a, E> {
 
     /// The link index of a stripped href, under the link caps.
     fn register_href(&mut self, h: &str) -> Option<usize> {
-        if let Some(&cached) = self.href_cache.get(h) {
+        let body: &'a [u8] = self.b;
+        let hash = hash_bytes(h.as_bytes());
+        if let Some(cached) = self.href_cache.get(hash, h, body) {
             return cached;
         }
         if self.hrefs_resolved >= self.lim.max_hrefs {
@@ -714,21 +787,23 @@ impl<'a, E: Enc> Scanner<'a, E> {
         }
         self.hrefs_resolved += 1;
         let outcome = self.resolve_new(h);
-        self.href_cache.insert(h.into(), outcome);
+        self.href_cache.insert(hash, h, body, outcome);
         outcome
     }
 
     fn resolve_new(&mut self, h: &str) -> Option<usize> {
         let link = self.join.absolute_link(h)?;
-        if pystr::char_len(&link) > self.lim.max_link_chars {
+        if link.len() > self.lim.max_link_chars && pystr::char_len(&link) > self.lim.max_link_chars
+        {
             return None;
         }
-        if let Some(&i) = self.link_index.get(link.as_str()) {
+        let hash = hash_bytes(link.as_bytes());
+        if let Some(i) = self.links.find(hash, &link) {
             return Some(i);
         }
         let general = self.links.len() < self.lim.max_links;
         if !general {
-            if !links::looks_like_job_link(&link, &self.source_host) {
+            if !links::looks_like_job_link_fast(&link, &self.source_host) {
                 self.links_capped = true;
                 return None;
             }
@@ -738,7 +813,7 @@ impl<'a, E: Enc> Scanner<'a, E> {
             }
         }
         if self.link_bytes + link.len() > self.lim.max_link_bytes {
-            if !general || links::looks_like_job_link(&link, &self.source_host) {
+            if !general || links::looks_like_job_link_fast(&link, &self.source_host) {
                 self.preferred_skipped = true;
             } else {
                 self.links_capped = true;
@@ -749,11 +824,8 @@ impl<'a, E: Enc> Scanner<'a, E> {
             self.extra_preferred += 1;
         }
         self.link_bytes += link.len();
-        let i = self.links.len();
-        self.link_index.insert(link.clone(), i);
-        self.links.push(link);
         self.labels.push(None);
-        Some(i)
+        Some(self.links.push(hash, link.into_boxed_str()))
     }
 }
 
@@ -794,5 +866,122 @@ fn append_words_to(label: &mut String, chars: &mut usize, s: &str) {
             label.push(c);
             *chars += 1;
         }
+    }
+}
+
+/// `name` packed in a `u64` when it is ASCII and at most 8 bytes long, lowercased.
+#[inline]
+fn short_key(name: &[u8]) -> Option<u64> {
+    if name.is_empty() || name.len() > 8 {
+        return None;
+    }
+    let mut buf = [0u8; 8];
+    for (d, s) in buf.iter_mut().zip(name) {
+        *d = *s;
+    }
+    pack_lower(u64::from_le_bytes(buf))
+}
+
+/// [`short_key`] of `b[start..end]`, with one 8-byte load when the page has 8 bytes from `start`.
+#[inline]
+fn short_key_at(b: &[u8], start: usize, end: usize) -> Option<u64> {
+    let len = end.checked_sub(start)?;
+    if len == 0 || len > 8 {
+        return None;
+    }
+    match b.get(start..start + 8) {
+        Some(w) => {
+            let x = u64::from_le_bytes(<[u8; 8]>::try_from(w).ok()?);
+            pack_lower(x & (u64::MAX >> (64 - 8 * len)))
+        }
+        None => short_key(b.get(start..end)?),
+    }
+}
+
+/// Lowercases a packed ASCII name; `None` when a byte is not ASCII.
+#[inline]
+fn pack_lower(x: u64) -> Option<u64> {
+    const HI: u64 = 0x8080_8080_8080_8080;
+    if x & HI != 0 {
+        return None;
+    }
+    // ASCII lowercase of all 8 bytes at once: add 0x20 to the bytes in 'A'..='Z'.
+    let ge_a = x.wrapping_add(0x3F3F_3F3F_3F3F_3F3F);
+    let gt_z = x.wrapping_add(0x2525_2525_2525_2525);
+    Some(x | (((ge_a & !gt_z) & HI) >> 2))
+}
+
+/// Whether a string is only ASCII whitespace (such a string adds nothing to text or labels).
+#[inline]
+fn is_ascii_blank(bytes: &[u8]) -> bool {
+    bytes.iter().all(|&c| pystr::is_ascii_space(c))
+}
+
+/// The distinct hrefs seen so far and what each resolved to. A key is a byte range of the page
+/// when the href is borrowed from it, so most entries allocate nothing.
+struct HrefCache {
+    /// Hash of an href → index of the newest entry with that hash.
+    slots: U64Map,
+    entries: Vec<HrefEntry>,
+    owned: Vec<Box<str>>,
+}
+
+#[derive(Clone, Copy)]
+struct HrefEntry {
+    /// Byte offset in the page, or index in `owned`.
+    start: u32,
+    len: u32,
+    owned: bool,
+    outcome: Option<usize>,
+    /// Previous entry with the same hash.
+    next: u32,
+}
+
+impl HrefCache {
+    fn key<'k>(&'k self, e: &HrefEntry, body: &'k [u8]) -> &'k [u8] {
+        let start = e.start as usize;
+        if e.owned {
+            self.owned.get(start).map_or(&[][..], |s| s.as_bytes())
+        } else {
+            body.get(start..start + e.len as usize).unwrap_or(&[])
+        }
+    }
+
+    fn get(&self, hash: u64, h: &str, body: &[u8]) -> Option<Option<usize>> {
+        let mut i = self.slots.get(hash)?;
+        while let Some(e) = self.entries.get(i as usize) {
+            if self.key(e, body) == h.as_bytes() {
+                return Some(e.outcome);
+            }
+            i = e.next;
+        }
+        None
+    }
+
+    fn insert(&mut self, hash: u64, h: &str, body: &[u8], outcome: Option<usize>) {
+        let body_start = body.as_ptr() as usize;
+        let at = (h.as_ptr() as usize).wrapping_sub(body_start);
+        let in_body = (h.as_ptr() as usize) >= body_start && at + h.len() <= body.len();
+        let range = (u32::try_from(at).ok(), u32::try_from(h.len()).ok());
+        let (start, len, owned) = match range {
+            (Some(start), Some(len)) if in_body => (start, len, false),
+            _ => {
+                self.owned.push(h.into());
+                (
+                    u32::try_from(self.owned.len() - 1).unwrap_or(u32::MAX),
+                    0,
+                    true,
+                )
+            }
+        };
+        let idx = u32::try_from(self.entries.len()).unwrap_or(u32::MAX);
+        let next = self.slots.insert(hash, idx).unwrap_or(u32::MAX);
+        self.entries.push(HrefEntry {
+            start,
+            len,
+            owned,
+            outcome,
+            next,
+        });
     }
 }

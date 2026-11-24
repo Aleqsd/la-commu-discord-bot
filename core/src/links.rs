@@ -25,24 +25,33 @@ pub fn site_host(url: &str) -> String {
     }
 }
 
-/// Whether `haystack` contains `needle` (ASCII), ignoring ASCII case. Python lowercases the
-/// whole path first; no non-ASCII character lowercases into these ASCII hints (no hint has a
-/// `k`, and `İ` lowercases to `i` + U+0307), so this is exact.
-fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
-    let h = haystack.as_bytes();
-    let n = needle.as_bytes();
-    if n.is_empty() {
-        return true;
-    }
-    h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+/// Whether `path`, lowercased, contains one of [`JOB_LINK_HINTS`]. Python lowercases the whole
+/// path first; no non-ASCII character lowercases into these ASCII hints (no hint has a `k`, and
+/// `İ` lowercases to `i` + U+0307), so an ASCII case-insensitive search is exact.
+pub fn has_job_hint(path: &str) -> bool {
+    has_job_hint_bytes(path.as_bytes())
+}
+
+fn has_job_hint_bytes(b: &[u8]) -> bool {
+    let rest_is = |i: usize, tail: &[u8]| {
+        b.get(i + 1..i + 1 + tail.len())
+            .is_some_and(|w| w.eq_ignore_ascii_case(tail))
+    };
+    b.iter().enumerate().any(|(i, &c)| match c | 0x20 {
+        b'j' => rest_is(i, b"ob"),
+        b'c' => rest_is(i, b"areer"),
+        b'p' => rest_is(i, b"osition"),
+        b'a' => rest_is(i, b"pply"),
+        b'o' => rest_is(i, b"pening"),
+        b'v' => rest_is(i, b"acanc"),
+        _ => false,
+    })
 }
 
 /// Whether the lowercased path of `url` contains a job hint.
 pub fn path_has_job_hint(url: &str) -> bool {
     match pyurl::urlsplit(url, "") {
-        Ok(parts) => JOB_LINK_HINTS
-            .iter()
-            .any(|hint| contains_ascii_ci(&parts.path, hint)),
+        Ok(parts) => has_job_hint(&parts.path),
         Err(_) => false,
     }
 }
@@ -53,6 +62,160 @@ pub fn looks_like_job_link(link: &str, source_host: &str) -> bool {
     site_host(link) != source_host || path_has_job_hint(link)
 }
 
+/// The site host (lowercase ASCII bytes still to be compared case-insensitively) and the path of
+/// a plain link, split the way `urlsplit` does: `http(s)://` with an ASCII netloc and no IPv6
+/// brackets, tabs or newlines (`urlsplit` removes those). `None` for any other link.
+fn plain_host_and_path(link: &str) -> Option<(&[u8], &[u8])> {
+    use memchr::{memchr, memchr2, memchr3, memrchr};
+    let b = link.as_bytes();
+    let after_scheme = if b
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"http://"))
+    {
+        7
+    } else if b
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"https://"))
+    {
+        8
+    } else {
+        return None;
+    };
+    if memchr3(b'\t', b'\n', b'\r', b).is_some() || memchr2(b'[', b']', b).is_some() {
+        return None;
+    }
+    let rest = b.get(after_scheme..)?;
+    let netloc_end = memchr3(b'/', b'?', b'#', rest).unwrap_or(rest.len());
+    let netloc = rest.get(..netloc_end)?;
+    if !netloc.is_ascii() {
+        // A non-ASCII netloc needs urlsplit's NFKC check and Unicode lowercasing.
+        return None;
+    }
+    let host_info = match memrchr(b'@', netloc) {
+        Some(at) => netloc.get(at + 1..)?,
+        None => netloc,
+    };
+    let host = match memchr(b':', host_info) {
+        Some(colon) => host_info.get(..colon)?,
+        None => host_info,
+    };
+    let host = match host.get(..4) {
+        Some(p) if p.eq_ignore_ascii_case(b"www.") => host.get(4..)?,
+        _ => host,
+    };
+    let tail = rest.get(netloc_end..)?;
+    let path = match memchr2(b'?', b'#', tail) {
+        Some(end) => tail.get(..end)?,
+        None => tail,
+    };
+    Some((host, path))
+}
+
+/// [`looks_like_job_link`] without allocating for plain links (see `plain_host_and_path`); any
+/// other link goes through [`looks_like_job_link`]. `source_host` is a [`site_host`] value.
+pub fn looks_like_job_link_fast(link: &str, source_host: &str) -> bool {
+    match plain_host_and_path(link) {
+        Some((host, path)) => {
+            !host.eq_ignore_ascii_case(source_host.as_bytes()) || has_job_hint_bytes(path)
+        }
+        None => looks_like_job_link(link, source_host),
+    }
+}
+
+/// Where a link goes in the links section.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Slot {
+    /// Not listed: empty, too long, not http(s) or without a host.
+    Skip,
+    /// Job-looking: listed first.
+    Preferred,
+    /// Listed after the job-looking links.
+    Other,
+}
+
+/// The filters and the job-looking test of `build_links_section` for one stripped link.
+fn classify(link: &str, source_host: &str) -> Slot {
+    if link.is_empty() || (link.len() > MAX_LINK_CHARS && pystr::char_len(link) > MAX_LINK_CHARS) {
+        return Slot::Skip;
+    }
+    let b = link.as_bytes();
+    let http = b
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case(b"http://"))
+        || b.get(..8)
+            .is_some_and(|p| p.eq_ignore_ascii_case(b"https://"));
+    if !http {
+        return Slot::Skip;
+    }
+    let preferred = match plain_host_and_path(link) {
+        Some(([], _)) => return Slot::Skip,
+        Some((host, path)) => {
+            !host.eq_ignore_ascii_case(source_host.as_bytes()) || has_job_hint_bytes(path)
+        }
+        None => {
+            let host = site_host(link);
+            if host.is_empty() {
+                return Slot::Skip;
+            }
+            host != source_host || path_has_job_hint(link)
+        }
+    };
+    if preferred {
+        Slot::Preferred
+    } else {
+        Slot::Other
+    }
+}
+
+/// The section's lines, with Python's stop rule: the first line that does not fit ends it.
+struct SectionWriter {
+    out: String,
+    lines: usize,
+    size: usize,
+}
+
+impl SectionWriter {
+    fn new() -> Self {
+        SectionWriter {
+            out: String::new(),
+            lines: 0,
+            size: pystr::char_len(LINKS_SECTION_HEADER),
+        }
+    }
+
+    /// Adds `- {link}` (and ` | link text: {label}` for a non-blank label); `false` once full.
+    fn push(&mut self, link: &str, label: Option<&str>) -> bool {
+        let label = label.map(pystr::collapse_whitespace).unwrap_or_default();
+        let mut len = 3 + pystr::char_len(link);
+        if !label.is_empty() {
+            len += pystr::char_len(LINK_LABEL_SEPARATOR) + pystr::char_len(&label);
+        }
+        if self.lines >= MAX_PROMPT_LINKS || self.size + len > MAX_LINKS_SECTION_CHARS {
+            return false;
+        }
+        self.out.push_str("- ");
+        self.out.push_str(link);
+        if !label.is_empty() {
+            self.out.push_str(LINK_LABEL_SEPARATOR);
+            self.out.push_str(&label);
+        }
+        self.out.push('\n');
+        self.lines += 1;
+        self.size += len;
+        true
+    }
+
+    fn finish(self) -> String {
+        if self.lines == 0 {
+            return String::new();
+        }
+        let mut s = String::with_capacity(LINKS_SECTION_HEADER.len() + self.out.len());
+        s.push_str(LINKS_SECTION_HEADER);
+        s.push_str(&self.out);
+        s
+    }
+}
+
 /// `build_links_section(links, source_url, labels)`: the page's http(s) links, job-looking ones
 /// first, each with its label; `""` when no line qualifies.
 pub fn build_links_section<'a, I, F>(links: I, source_url: &str, label_of: F) -> String
@@ -61,61 +224,71 @@ where
     F: Fn(&str) -> Option<&'a str>,
 {
     let source_host = site_host(source_url);
-    let mut candidates: Vec<&'a str> = Vec::new();
+    let mut candidates: Vec<(&'a str, Slot)> = Vec::new();
     let mut seen: rustc_hash::FxHashSet<&'a str> = rustc_hash::FxHashSet::default();
     for link in links {
         let link = pystr::strip(link);
-        if link.is_empty() || seen.contains(link) || pystr::char_len(link) > MAX_LINK_CHARS {
+        if seen.contains(link) {
             continue;
         }
-        let b = link.as_bytes();
-        let http = b
-            .get(..7)
-            .is_some_and(|p| p.eq_ignore_ascii_case(b"http://"))
-            || b.get(..8)
-                .is_some_and(|p| p.eq_ignore_ascii_case(b"https://"));
-        if !http || site_host(link).is_empty() {
+        let slot = classify(link, &source_host);
+        if slot == Slot::Skip {
             continue;
         }
         seen.insert(link);
-        candidates.push(link);
+        candidates.push((link, slot));
     }
-    let preferred: Vec<bool> = candidates
-        .iter()
-        .map(|l| looks_like_job_link(l, &source_host))
-        .collect();
-    let ordered = candidates
-        .iter()
-        .zip(&preferred)
-        .filter(|(_, &p)| p)
-        .chain(candidates.iter().zip(&preferred).filter(|(_, &p)| !p))
-        .map(|(l, _)| *l);
-
-    let mut out = String::new();
-    let mut lines = 0usize;
-    let mut size = pystr::char_len(LINKS_SECTION_HEADER);
-    for link in ordered {
-        let label = label_of(link)
-            .map(pystr::collapse_whitespace)
-            .unwrap_or_default();
-        let line = if label.is_empty() {
-            format!("- {link}\n")
-        } else {
-            format!("- {link}{LINK_LABEL_SEPARATOR}{label}\n")
-        };
-        let len = pystr::char_len(&line);
-        if lines >= MAX_PROMPT_LINKS || size + len > MAX_LINKS_SECTION_CHARS {
-            break;
+    let mut w = SectionWriter::new();
+    for want in [Slot::Preferred, Slot::Other] {
+        for &(link, slot) in &candidates {
+            if slot == want && !w.push(link, label_of(link)) {
+                return w.finish();
+            }
         }
-        out.push_str(&line);
-        lines += 1;
-        size += len;
     }
-    if lines == 0 {
-        return String::new();
+    w.finish()
+}
+
+/// [`build_links_section`] for distinct links with their labels by index (the extractor's
+/// output). When no link changes under `strip` (the usual case), the labels are read by index and
+/// no deduplication is needed: the same text without the hash map and set.
+pub fn build_links_section_indexed<S, L>(
+    links: &[S],
+    labels: &[Option<L>],
+    source_url: &str,
+) -> String
+where
+    S: AsRef<str>,
+    L: AsRef<str>,
+{
+    let label_at = |i: usize| labels.get(i).and_then(|l| l.as_ref()).map(AsRef::as_ref);
+    if links
+        .iter()
+        .any(|l| pystr::strip(l.as_ref()).len() != l.as_ref().len())
+    {
+        let map: rustc_hash::FxHashMap<&str, &str> = links
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| label_at(i).map(|lab| (l.as_ref(), lab)))
+            .collect();
+        return build_links_section(links.iter().map(AsRef::as_ref), source_url, |l| {
+            map.get(l).copied()
+        });
     }
-    out.insert_str(0, LINKS_SECTION_HEADER);
-    out
+    let source_host = site_host(source_url);
+    let slots: Vec<Slot> = links
+        .iter()
+        .map(|l| classify(l.as_ref(), &source_host))
+        .collect();
+    let mut w = SectionWriter::new();
+    for want in [Slot::Preferred, Slot::Other] {
+        for (i, (link, &slot)) in links.iter().zip(&slots).enumerate() {
+            if slot == want && !w.push(link.as_ref(), label_at(i)) {
+                return w.finish();
+            }
+        }
+    }
+    w.finish()
 }
 
 #[cfg(test)]

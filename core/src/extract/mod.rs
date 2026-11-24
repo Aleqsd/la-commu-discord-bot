@@ -9,6 +9,7 @@
 //! - [`entities`]: character references (bs4 in text, `html.unescape` in attributes).
 //! - [`synthetic`]: generated pages for the warm-up, the benchmarks and the edge probes.
 
+mod bytesearch;
 pub mod charset;
 #[rustfmt::skip]
 mod charsets_table;
@@ -16,6 +17,7 @@ pub mod entities;
 #[rustfmt::skip]
 mod entities_table;
 pub mod synthetic;
+mod table;
 mod tokenizer;
 mod tree;
 
@@ -193,15 +195,7 @@ impl Extracted {
 
     /// The prompt's links section (spec §8.4) for this page, with `source_url` the original URL.
     pub fn links_section(&self, source_url: &str) -> String {
-        let map: rustc_hash::FxHashMap<&str, &str> = self
-            .links
-            .iter()
-            .zip(&self.labels)
-            .filter_map(|(l, lab)| lab.as_deref().map(|lab| (l.as_str(), lab)))
-            .collect();
-        links::build_links_section(self.links.iter().map(String::as_str), source_url, |l| {
-            map.get(l).copied()
-        })
+        links::build_links_section_indexed(&self.links, &self.labels, source_url)
     }
 
     /// The links that start with `https://` (the only ones `resolve_page_job_url` can accept).
@@ -252,7 +246,13 @@ pub fn extract(input: &PageInput<'_>, limits: &Limits) -> Extracted {
             limits,
         ),
         Kind::SingleByte { table, ascii: true } => match charset::single_byte_table(table) {
-            Some(t) => tree::scan_single_byte(input.body, t, input, limits),
+            Some(t) => {
+                // An indirect call: wasm-opt inlines any function that has a single caller, and V8
+                // compiles a function whole on its first call, so an inlined second scanner would
+                // be compiled by every isolate's first (UTF-8) extraction.
+                let scan: tree::ScanSingleByte = std::hint::black_box(tree::scan_single_byte);
+                scan(input.body, t, input, limits)
+            }
             None => tree::scan_utf8(input.body, input, limits),
         },
         _ => {

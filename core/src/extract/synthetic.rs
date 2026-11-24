@@ -33,30 +33,67 @@ pub fn warmup_page(target: usize) -> String {
     ));
     let mut i = 0usize;
     while s.len() < target {
-        let _ = write!(
-            s,
-            concat!(
-                "<section class=\"job c{m}\" data-id=\"{i}\" style=\"--x:{i}\">",
-                "<h2>Job {i} &mdash; caf&eacute; &#233;&#x41;&nbsp;&unknownentity; &amp co</h2>\n",
-                "<p>Line one<br>line two<br/>text <b>bold</b> &lt;tag&gt; </p>\n",
-                "<a href=\"/jobs/{i}?ref=list&amp;pos={i}#apply\" title=\"Job {i}\"><span class=\"t\">Apply {i}</span></a>\n",
-                "<a href='https://jobs.lever.co/studio/{i}' aria-label=\"Lever {i}\"></a> ",
-                "<a href=\"mailto:jobs@studio.example.com\">mail</a> <a href=\"../team/{i}\">Team</a>\n",
-                "<!-- comment {i} -- ><![CDATA[cdata {i}]]><template><p>tpl {i}</p></template>",
-                "<ruby>art<rt>a</rt><rp>(</rp></ruby>\n",
-                "<textarea>ta {i}</textarea><select><option>opt {i}</option></select>\n",
-                "<svg viewBox=\"0 0 1 1\"><text>svg</text><style>x{{}}</style></svg><noscript>ns</noscript>\n",
-                "<div class=\"card related-posts\">related {i} <a href=\"https://lnkd.in/r{i}\">r</a></div>\n",
-                "<![if !IE]><p>conditional {i}</p><![endif]>",
-                "<footer>section footer {i}</footer></section>\n",
-            ),
-            i = i,
-            m = i % 7,
-        );
+        fill_template(&mut s, WARMUP_SECTION, i, i % 7);
         i += 1;
     }
     s.push_str("</article></main>\n<footer>page footer <a href=\"/legal\">Legal</a></footer>\n</body></html>\n");
     s
+}
+
+/// One block of the warm-up page; `{i}` is the block number and `{m}` the number modulo 7.
+const WARMUP_SECTION: &str = concat!(
+    "<section class=\"job c{m}\" data-id=\"{i}\" style=\"--x:{i}\">",
+    "<h2>Job {i} &mdash; caf&eacute; &#233;&#x41;&nbsp;&unknownentity; &amp co</h2>\n",
+    "<p>Line one<br>line two<br/>text <b>bold</b> &lt;tag&gt; </p>\n",
+    "<a href=\"/jobs/{i}?ref=list&amp;pos={i}#apply\" title=\"Job {i}\"><span class=\"t\">Apply {i}</span></a>\n",
+    "<a href='https://jobs.lever.co/studio/{i}' aria-label=\"Lever {i}\"></a> ",
+    "<a href=\"mailto:jobs@studio.example.com\">mail</a> <a href=\"../team/{i}\">Team</a>\n",
+    "<!-- comment {i} -- ><![CDATA[cdata {i}]]><template><p>tpl {i}</p></template>",
+    "<ruby>art<rt>a</rt><rp>(</rp></ruby>\n",
+    "<textarea>ta {i}</textarea><select><option>opt {i}</option></select>\n",
+    "<svg viewBox=\"0 0 1 1\"><text>svg</text><style>x{}</style></svg><noscript>ns</noscript>\n",
+    "<div class=\"card related-posts\">related {i} <a href=\"https://lnkd.in/r{i}\">r</a></div>\n",
+    "<![if !IE]><p>conditional {i}</p><![endif]>",
+    "<footer>section footer {i}</footer></section>\n",
+);
+
+/// Appends `template` with `{i}` and `{m}` replaced by `i` and `m`. The warm-up runs first in a
+/// new isolate, where `core::fmt` would have to be compiled before it could be used.
+fn fill_template(out: &mut String, template: &str, i: usize, m: usize) {
+    let mut rest = template;
+    while let Some(p) = rest.find('{') {
+        let (head, tail) = rest.split_at(p);
+        out.push_str(head);
+        if let Some(after) = tail.strip_prefix("{i}") {
+            push_decimal(out, i);
+            rest = after;
+        } else if let Some(after) = tail.strip_prefix("{m}") {
+            push_decimal(out, m);
+            rest = after;
+        } else {
+            out.push('{');
+            rest = tail.get(1..).unwrap_or("");
+        }
+    }
+    out.push_str(rest);
+}
+
+/// Appends the decimal digits of `n`.
+fn push_decimal(out: &mut String, mut n: usize) {
+    let mut digits = [0u8; 20];
+    let mut len = 0;
+    for d in digits.iter_mut() {
+        // `n % 10` is below 10.
+        *d = b'0' + (n % 10) as u8;
+        len += 1;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    for d in digits.iter().take(len).rev() {
+        out.push(char::from(*d));
+    }
 }
 
 /// Dense markup, one-character text nodes and one unique root-relative link per card
@@ -170,6 +207,18 @@ mod tests {
         assert!(dense(50_000).len() >= 50_000);
         assert!(spa(200_000).len() >= 200_000);
         assert!(page("nope", 10).is_none());
+    }
+
+    #[test]
+    fn template_fill_matches_format() {
+        let mut s = String::new();
+        fill_template(&mut s, "a{i}b{m}{c}{{}}{", 1234, 5);
+        assert_eq!(s, "a1234b5{c}{{}}{");
+        for n in [0usize, 7, 10, 99, 100, 65_535, usize::MAX] {
+            let mut d = String::new();
+            push_decimal(&mut d, n);
+            assert_eq!(d, n.to_string());
+        }
     }
 
     #[test]

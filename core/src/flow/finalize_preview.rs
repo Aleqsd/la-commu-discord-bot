@@ -58,7 +58,7 @@ pub async fn run<R: Runtime>(
         .guild_channels(&plan.request.guild_id, MAX_ATTEMPTS, ATTEMPT_TIMEOUT_MS)
         .await
     {
-        Ok(success) => channel_ids(&success.data),
+        Ok(success) => channel_ids(&success),
         Err(_) => plan
             .channels
             .iter()

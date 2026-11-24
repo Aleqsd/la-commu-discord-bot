@@ -129,7 +129,7 @@ pub async fn status<R: Runtime>(ctx: &Ctx<R>, interaction: &Interaction) -> Http
         .map(|row| row.channel_id.as_str())
         .collect();
     let found: Vec<String> = match channels {
-        Ok(success) => channel_ids(&success.data),
+        Ok(success) => channel_ids(&success),
         Err(_) => configured_rows.iter().map(|s| s.to_string()).collect(),
     };
     let lines: Vec<String> = ctx

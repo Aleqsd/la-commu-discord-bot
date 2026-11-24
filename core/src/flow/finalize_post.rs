@@ -296,7 +296,7 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
         }
         let failed = match self.client.get_channel(&configured).await {
             Ok(success) => {
-                let value = success.data.to_value().unwrap_or(Value::Null);
+                let value = success.parse::<Value>().unwrap_or(Value::Null);
                 let guild_of = value.get("guild_id").and_then(Value::as_str);
                 if guild_of == Some(gid) {
                     let name = value

@@ -190,7 +190,9 @@ impl OJson {
     }
 }
 
-/// A response body: JSON when `Content-Type` is exactly `application/json` (`json_or_text`).
+/// An error response body: JSON when `Content-Type` is exactly `application/json`
+/// (`json_or_text`). Only error and 429 bodies are parsed this way, since the error text needs
+/// Python's key order; successful bodies stay raw ([`Success`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Data {
     Json(OJson),
@@ -199,34 +201,18 @@ pub enum Data {
 
 impl Data {
     pub fn from_response(response: &DiscordHttpResponse) -> Data {
-        if response.content_type.as_deref() == Some("application/json") && !response.body.is_empty()
-        {
+        if is_json(response) && !response.body.is_empty() {
             if let Ok(v) = serde_json::from_str::<OJson>(&response.body) {
                 return Data::Json(v);
             }
         }
         Data::Text(response.body.clone())
     }
+}
 
-    /// The body as a plain JSON value (key order lost).
-    pub fn to_value(&self) -> Option<serde_json::Value> {
-        fn conv(v: &OJson) -> serde_json::Value {
-            match v {
-                OJson::Null => serde_json::Value::Null,
-                OJson::Bool(b) => serde_json::Value::Bool(*b),
-                OJson::Num(n) => serde_json::Value::Number(n.clone()),
-                OJson::Str(s) => serde_json::Value::String(s.clone()),
-                OJson::Arr(a) => serde_json::Value::Array(a.iter().map(conv).collect()),
-                OJson::Obj(o) => {
-                    serde_json::Value::Object(o.iter().map(|(k, v)| (k.clone(), conv(v))).collect())
-                }
-            }
-        }
-        match self {
-            Data::Json(v) => Some(conv(v)),
-            Data::Text(_) => None,
-        }
-    }
+/// `json_or_text`: only an exact `application/json` is JSON.
+fn is_json(response: &DiscordHttpResponse) -> bool {
+    response.content_type.as_deref() == Some("application/json")
 }
 
 /// `_flatten_error_dict`: dotted paths, `_errors` messages joined by spaces.
@@ -452,11 +438,24 @@ impl fmt::Display for DiscordError {
     }
 }
 
-/// A successful response.
-#[derive(Debug, Clone, PartialEq)]
+/// A successful response. The body stays raw: each caller parses only the fields it needs
+/// (design F2: the guild channel list keeps only `id`).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Success {
     pub status: u16,
-    pub data: Data,
+    pub body: String,
+    /// `Content-Type` is exactly `application/json` (`json_or_text`).
+    pub json: bool,
+}
+
+impl Success {
+    /// The body as `T` when it is JSON; `None` for a text body or a body `T` does not fit.
+    pub fn parse<T: serde::de::DeserializeOwned>(&self) -> Option<T> {
+        if !self.json {
+            return None;
+        }
+        serde_json::from_str(&self.body).ok()
+    }
 }
 
 /// `X-RateLimit-Reset-After`, else `Reset − now` (`_parse_ratelimit_header`), capped at 10 s.
@@ -586,7 +585,6 @@ impl<'a, T: DiscordTransport, Tm: Timer, L: Logger> DiscordClient<'a, T, Tm, L> 
                     continue;
                 }
             };
-            let data = Data::from_response(&response);
             if response.ratelimit_remaining.as_deref() == Some("0") && response.status != 429 {
                 let delay = pacing_delay_ms(&response, self.timer.now_ms());
                 if delay > 0 {
@@ -597,9 +595,11 @@ impl<'a, T: DiscordTransport, Tm: Timer, L: Logger> DiscordClient<'a, T, Tm, L> 
             if (200..300).contains(&response.status) {
                 return Ok(Success {
                     status: response.status,
-                    data,
+                    json: is_json(&response),
+                    body: response.body,
                 });
             }
+            let data = Data::from_response(&response);
             let error = HttpError::from_response(&response, &data);
             if response.status == 429 {
                 let via = response.via.as_deref().is_some_and(|v| !v.is_empty());
@@ -739,23 +739,18 @@ pub fn redact_path(path: &str) -> String {
     parts.join("/")
 }
 
-/// The ids of a `GET /guilds/{id}/channels` answer (a typed parse that keeps only `id`).
-pub fn channel_ids(data: &Data) -> Vec<String> {
+/// The ids of a `GET /guilds/{id}/channels` answer: a typed parse of the raw body that keeps
+/// only `id` and skips every other field (design F2). A body that is not a channel list gives
+/// no id.
+pub fn channel_ids(success: &Success) -> Vec<String> {
     #[derive(serde::Deserialize)]
     struct Channel {
         #[serde(default)]
         id: Option<String>,
     }
-    match data {
-        Data::Json(_) => data
-            .to_value()
-            .and_then(|v| serde_json::from_value::<Vec<Channel>>(v).ok())
-            .map(|list| list.into_iter().filter_map(|c| c.id).collect())
-            .unwrap_or_default(),
-        Data::Text(t) => serde_json::from_str::<Vec<Channel>>(t)
-            .map(|list| list.into_iter().filter_map(|c| c.id).collect())
-            .unwrap_or_default(),
-    }
+    serde_json::from_str::<Vec<Channel>>(&success.body)
+        .map(|list| list.into_iter().filter_map(|c| c.id).collect())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -829,12 +824,24 @@ mod tests {
             "/webhooks/77/[redacted]/messages/@original"
         );
         assert_eq!(redact_path("/channels/1/messages"), "/channels/1/messages");
-        let r = resp(
-            200,
-            Some("application/json"),
-            r#"[{"id":"1","name":"a"},{"id":"2"},{"x":1}]"#,
-        );
-        assert_eq!(channel_ids(&Data::from_response(&r)), ["1", "2"]);
+        let list = |body: &str, json: bool| Success {
+            status: 200,
+            body: body.to_string(),
+            json,
+        };
+        // Only `id` is read; every other field, nested or not, is skipped.
+        let body = r#"[{"id":"1","name":"a","permission_overwrites":[{"id":"9","allow":"0"}]},{"id":"2"},{"x":1}]"#;
+        assert_eq!(channel_ids(&list(body, true)), ["1", "2"]);
+        // The same body with a non-exact content type is still read; a non-list gives nothing.
+        assert_eq!(channel_ids(&list(body, false)), ["1", "2"]);
+        assert!(channel_ids(&list(r#"{"message": "x"}"#, true)).is_empty());
+        assert!(channel_ids(&list("", true)).is_empty());
+        // `parse` reads JSON bodies only.
+        let one = list(r#"{"id":"1","guild_id":"5"}"#, true);
+        let value: serde_json::Value = one.parse().unwrap();
+        assert_eq!(value["guild_id"], "5");
+        let text = list(r#"{"id":"1"}"#, false);
+        assert!(text.parse::<serde_json::Value>().is_none());
     }
 
     #[test]

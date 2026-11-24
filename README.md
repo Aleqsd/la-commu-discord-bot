@@ -1,272 +1,172 @@
 # la-commu-discord-bot
 
-`la-commu-discord-bot` is a Discord bot that exposes slash commands to scrape job links (and referenced images), extract structured data with the OpenAI API, and redistribute formatted embeds to speciality channels (`art`, `game-design`, `dev`, `others`). The production instance runs on an OVH VPS as a `systemd` service (see [Production (OVH VPS)](#production-ovh-vps)); a Docker image and a Scaleway Serverless Containers workflow are kept as alternatives.
+`la-commu-discord-bot` is a Discord bot for the la-commu community. Members give it job links or job posters with
+`/jobbot`; it reads each page (or sends each poster to the model), extracts every job offer with the OpenAI API, and
+posts one formatted embed per job in the matching team channel (`art`, `game_design`, `dev`, `others`), skipping
+offers that were already shared.
 
-## Quick Start
+It runs on **Cloudflare Workers** (Free plan) as one Rust Worker (workers-rs) with a SQLite Durable Object and four
+Queues, receiving Discord interactions over HTTP. Until November 2026 it was a Python gateway bot on an OVH VPS; that
+code is preserved under the git tag `python-final`.
 
-1. Clone the repo and copy `.env.example` to `.env` with your Discord token, OpenAI key, and channel IDs.
-2. Install dependencies globally:
-   ```bash
-   python -m pip install -r requirements.txt
-   ```
-3. Run the bot locally:
-   ```bash
-   python main.py
-   ```
-   Optional helpers via `make`: `make build`, `make test`, `make deploy`.
-   Logs are also written to `job-caster.log` in the project root; use `--log-file logs/bot.log` (or another path) to change the destination.
+## Slash commands
 
-## Features
+All `/jobbot` commands are open to every member of the server; answers are ephemeral (only the caller sees them) and
+never ping anyone.
 
-- `/jobbot post` ingests job links or posters and fans them out to the right team channels.
-- Fetches and cleans job posting pages via `httpx` + `BeautifulSoup`.
-- Understands `image: https://...` references pointing to posters with multiple offers.
-- Summarises and classifies **every** job found (text or image) using OpenAI.
-- Routes postings to the appropriate channel with consistent emoji-rich embeds.
-- Provides `/jobbot` slash commands to inspect status, resync channels, and dry-run parsing.
-- Slash commands return friendly, developer-focused feedback (with troubleshooting notes when parsing fails).
-- Configurable channel mapping and OpenAI models (separate text vs. vision) via environment variables.
-- Ready-to-run Docker image.
-- Reads only the post itself on LinkedIn post pages (the "More Relevant Posts" block of other people's offers is dropped).
-- Links each job to its own posting when the page links to it (the model sees every link with its text); when several offers from one page would get the same link, they link to the page itself instead.
-- Skips reposting jobs that were already shared by tracking them in `data/posted_jobs.log` (normalized job URL; URL + company + title when several offers from one source share a link).
+- `/jobbot post reference:<text>`: parses the job URLs (and `image: https://…` poster URLs) in the text and posts
+  every job found to its team channel. The caller sees "thinking…", then a summary of what was posted and why
+  anything was not. If the work takes more than 13 minutes, the caller gets an interim message and the jobs are still
+  posted when they are ready.
+- `/jobbot preview reference:<text>`: the same parsing, but only shows where each job would be posted.
+- `/jobbot status`: the configured team channels, whether each exists in this server, and how many verified routes
+  are cached.
 
-## Requirements
+`post` and `preview` are rate-limited per member (20 per hour and 100 per day by default, sliding windows that
+survive deploys) and read at most 20 URLs per request. Members with Manage Server or Administrator, and users listed
+in `JOBBOT_TRUSTED_USER_IDS`, skip the rate limit and may send 50 URLs. `JOBBOT_GUILD_IDS` restricts `post` and
+`preview` to the community's server.
 
-- Python 3.12+ (or Docker)
-- Discord bot token with the **Message Content Intent** enabled.
-- OpenAI API key (default model: `gpt-6.1-terra`; optional vision model override).
+## What it does with a reference
 
-## Setup (Local)
+- URLs are taken from the reference in order: pages first, then posters (`image: https://…`), each at most once.
+- Each page is fetched with the bot's User-Agent (redirects followed hop by hop, private and local addresses
+  refused), decoded with the charset of its `Content-Type`, and turned into text plus its links with the same rules
+  as Python's `html.parser` + BeautifulSoup (scripts, styles, navigation and page headers and footers dropped). On
+  LinkedIn post pages only the post itself is read: the "More Relevant Posts" block of other people's offers is
+  dropped.
+- The model (`gpt-6.1-terra` by default, Responses API, JSON output) gets the page text and its links with their
+  labels, or the poster URL, and returns every job it finds.
+- Each job links to its own posting when the page links to it; when several offers from one page would get the same
+  link, they link to the page itself.
+- A job is classified into a team from the model's answer, posted in that team's channel, and recorded in the
+  duplicate history (normalized job URL, or URL + company + title when offers share a link). A job already in the
+  history is skipped and reported.
+- Up to 50 jobs per source and 100 per request are processed; a daily guard protects the account's free quotas.
 
-1. Copy `.env.example` to `.env` and fill in your secrets.
-2. Install dependencies globally (or with your preferred tool):
-   ```bash
-   python3 -m ensurepip --upgrade        # only if pip is missing
-   python3 -m pip install --upgrade pip
-   python3 -m pip install -r requirements.txt
-   ```
-3. Run the bot:
-   ```bash
-   python3 main.py
-   ```
-   Tip: set `JOB_TEAM_CHANNEL_IDS` (see below) before launching so the bot knows where to route each specialty (art, game_design, dev, others).
-   Logs also go to `job-caster.log` by default; override with `--log-file path/to/log.log` if you prefer another location.
-
-## Testing
-
-1. Install test tooling (after the runtime deps above):
-   ```bash
-   python -m pip install -r requirements-test.txt
-   ```
-2. Run the full suite:
-   ```bash
-   python -m pytest
-   ```
-   Or simply run `make test`.
-
-## Environment Variables
-
-| Variable                       | Description                                                                                                            | Default                |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| `DISCORD_BOT_TOKEN`            | Discord bot token.                                                                                                     | —                      |
-| `OPENAI_API_KEY`               | OpenAI API key.                                                                                                        | —                      |
-| `OPENAI_MODEL`                 | OpenAI text model name.                                                                                                | `gpt-6.1-terra`        |
-| `OPENAI_IMAGE_MODEL`           | Optional OpenAI vision-capable model.                                                                                  | mirrors `OPENAI_MODEL` |
-| `OPENAI_TEMPERATURE`           | Model temperature. Leave unset for gpt-5.4+ / gpt-6 models, which reject it.                                           | unset                  |
-| `JOB_TEAM_CHANNEL_IDS`         | Comma-separated mapping of team→channel ID (e.g. `art:123,...`). IDs must belong to the same guild where the bot runs. | —                      |
-| `MAX_SCRAPE_BYTES`             | Max bytes downloaded from a page (larger pages are cut off or refused).                                                | `3000000`              |
-| `REQUEST_TIMEOUT`              | Page fetch timeout in seconds.                                                                                         | `30`                   |
-| `RESPONSE_TIMEOUT`             | OpenAI request timeout in seconds (one retry).                                                                         | `60`                   |
-| `PORT`                         | HTTP health port for hosting platforms (Scaleway expects 8080).                                                        | `8080`                 |
-| `LOG_LEVEL`                    | Root logging level (`DEBUG`, `INFO`, ...).                                                                             | `INFO`                 |
-| `JOBBOT_TRUSTED_USER_IDS`      | Comma-separated Discord user IDs that bypass the `/jobbot` limits (as do Manage Server / Administrator members).       | —                      |
-| `JOBBOT_MAX_REQUESTS_PER_HOUR` | `/jobbot post` + `preview` requests per member per hour (sliding window, `0` disables).                                | `20`                   |
-| `JOBBOT_MAX_REQUESTS_PER_DAY`  | `/jobbot post` + `preview` requests per member per 24 h (sliding window, `0` disables).                                | `100`                  |
-
-## How It Works
-
-1. Members trigger `/jobbot post` or `/jobbot preview`, providing URLs or image references (including `image: https://...` syntax).
-2. The bot fetches each URL/image, cleans the content, and primes it for OpenAI.
-3. OpenAI returns a JSON object (`{"jobs": [...]}`); the bot classifies each job into a team bucket.
-4. For `/jobbot post`, embeds are dropped into the mapped channels with consistent formatting; `/jobbot preview` reports what _would_ happen.
-5. Detailed logs keep track of progress (`🌐`, `🖼️`, `📤`, etc.), while command responses surface any parsing or routing issues.
-
-Supported teams by default are `art`, `game_design`, `dev`, and `others`. You can extend this list by adding additional `team:id` pairs to `JOB_TEAM_CHANNEL_IDS`; any unmapped team falls back to posting issues in-command.
-
-## Production (OVH VPS)
-
-Production runs on an OVH VPS (Ubuntu) as the `systemd` unit `la-commu-discord-bot`, set up as described in [Running as a Systemd Service](#running-as-a-systemd-service-ubuntu-server):
-
-| What              | Where                                                         |
-| ----------------- | ------------------------------------------------------------- |
-| Checkout (`main`) | `/home/ubuntu/GitHub/la-commu-discord-bot`                    |
-| Virtualenv        | `.venv/` in the checkout                                      |
-| Secrets           | `la-commu-discord-bot.env` in the checkout (not committed)    |
-| Duplicate history | `data/posted_jobs.log` in the checkout                        |
-| Logs              | `sudo journalctl -u la-commu-discord-bot` and `job-caster.log` |
-
-To deploy, push to `main`, then on the VPS:
-
-```bash
-cd ~/GitHub/la-commu-discord-bot
-git pull --ff-only origin main
-.venv/bin/pip install -r requirements.txt        # only when requirements.txt changed
-sudo systemctl restart la-commu-discord-bot
-sudo journalctl -u la-commu-discord-bot -n 30 --no-pager   # expect "🚀 Logged in as ..."
-```
-
-Unfinished `/jobbot post` requests are resumed on startup, so a restart does not lose submissions.
-
-## Scaleway Delivery Model
-
-Production runs on the OVH VPS (see above); the project still ships with the Scaleway workflow if you want to deploy there instead.
-
-- Docker image is built locally (`make build`) and pushed to the Scaleway Container Registry (`make push`).
-- Serverless container (Always On) pulls `rg.fr-par.scw.cloud/la-commu-discord-bot/la-commu-discord-bot:latest` and runs the bot.
-- `PORT` exposes a lightweight health server so Scaleway health checks succeed.
-- `make deploy` combines push + redeploy and tails logs to confirm startup.
-
-## Slash Commands
-
-- `/jobbot post [reference]` — Parse job URLs/posters and publish embeds to the team channels.
-- `/jobbot preview [reference]` — Inspect how the bot would route jobs (no posting).
-- `/jobbot status` — View the configured source + destination channels and cached routes.
-
-All `/jobbot` commands are available to every server member. `post` and `preview` are rate-limited per member (`JOBBOT_MAX_REQUESTS_PER_HOUR` / `JOBBOT_MAX_REQUESTS_PER_DAY`, in memory, reset on restart) and read at most 20 URLs per request. Members with Manage Server or Administrator, and users listed in `JOBBOT_TRUSTED_USER_IDS`, skip the rate limit and may send up to 50 URLs. Server admins can still restrict who sees the commands under Server Settings > Integrations.
-
-## Sharing Multi-Offer Sources
-
-- Use `/jobbot post image: https://cdn.../offer.jpg` or attach the poster directly to the command.
-- The parser will scan for multiple roles in the capture or web page and fan them out automatically.
-
-## Customising Channel Mapping
-
-Set `JOB_TEAM_CHANNEL_IDS` in your environment. Example:
+## Architecture
 
 ```
-JOB_TEAM_CHANNEL_IDS=art:111111111111111111,game_design:222222222222222222,dev:333333333333333333,others:444444444444444444
+Discord ──POST /interactions (Ed25519)──▶ Worker fetch ──▶ Store DO /v1/admit (rate limit, budget, persist)
+                                              ├──▶ lacommu-timers   13-minute interim message, 2-hour hard stop
+                                              ├──▶ lacommu-sources  page fetch + extraction, then OpenAI + post-processing
+                                              └──▶ "thinking…" (deferred, ephemeral)
+lacommu-sources ──▶ Store (page records, results) ──▶ lacommu-dispatch: post the jobs, then the summary (PATCH @original)
+lacommu-dlq: dead letters end their source with a note, or retry a finalize once
+UptimeRobot ──▶ GET /health          Operator ──▶ /admin/* (Bearer ADMIN_TOKEN): history, probes
 ```
 
-## Updating the Scaleway Container
+- **Two invocations per page:** phase 1 fetches and extracts (the CPU-heavy part), phase 2 calls OpenAI. Each queue
+  message has its own CPU and subrequest budget, so a slow page never blocks the others, and each request processes
+  at most two sources at a time (never two pages of the same host).
+- **The `Store` Durable Object** is the only state: duplicate history, rate-limit stamps, requests, page records,
+  channel cache and daily budget, in one SQLite instance. Posting is reserve → post → commit, so a redelivered
+  message cannot post a job twice (Discord's `nonce` + `enforce_nonce` covers the last gap).
+- **Discord REST** follows discord.py's retry rules and error texts, with breakers that stop calling Discord after a
+  401 or a Cloudflare-level 429.
+- **Code layout:** all behaviour is in the `core/` crate (`la-commu-core`, no Workers dependency, tested natively);
+  `src/glue/` only adapts it to workers-rs.
 
-After changing code locally:
-
-```bash
-docker build -t la-commu-discord-bot:latest .
-docker tag la-commu-discord-bot:latest rg.fr-par.scw.cloud/la-commu-discord-bot/la-commu-discord-bot:latest
-docker push rg.fr-par.scw.cloud/la-commu-discord-bot/la-commu-discord-bot:latest
-scw container container deploy 2fed6267-5ce1-4331-80f8-241f411a782e
+```
+Cargo.toml / Cargo.lock      workspace + the Worker crate (cdylib)
+wrangler.jsonc               Worker, Durable Object, queues, vars (wrangler 4.156.0 pinned in package.json)
+src/lib.rs, src/glue/        entrypoints, Store DO, transports (fetch, OpenAI, Discord, queues, DO stub), config, logs
+core/src/                    the bot: config, interactions, admission, fetch, extractor, OpenAI, jobs, history,
+                             embeds, Discord client, Store logic, flows; core/tests/ (fakes + SQLite)
+bench/                       extraction benchmark (gate 5.7.1)
+scripts/                     commands.json and the operator / local-dev scripts
+tools/                       generators of the Unicode, entity and charset tables, golden vectors, parity check
+docs/operations.md           deploy, migration, cutover, monitoring and rollback runbook
 ```
 
-If you rotate registry credentials, run `docker login rg.fr-par.scw.cloud/la-commu-discord-bot` again before the push.
+## Configuration
 
-## Publishing to GitHub Container Registry
+Secrets (`npx wrangler secret put NAME`): `DISCORD_BOT_TOKEN`, `OPENAI_API_KEY`, `DISCORD_PUBLIC_KEY` (the
+application's verify key), `JOB_TEAM_CHANNEL_IDS`, and optionally `JOBBOT_TRUSTED_USER_IDS`, `JOBBOT_GUILD_IDS` and
+`ADMIN_TOKEN`. Vars live in `wrangler.jsonc`:
 
-1. Generate a GitHub Personal Access Token (classic) with the `write:packages` scope and keep it handy.
-2. Authenticate Docker once:
-   ```bash
-   echo "$GITHUB_PAT" | docker login ghcr.io -u <your-github-username> --password-stdin
-   ```
-3. Push using the Makefile helper (override `GHCR_NAMESPACE` with your username or organisation):
-   ```bash
-   make GHCR_NAMESPACE=<your-github-namespace> ghcr-push
-   ```
+| Var | Default | Meaning |
+|---|---|---|
+| `LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` |
+| `OPENAI_MODEL` / `OPENAI_IMAGE_MODEL` | `gpt-6.1-terra` | Text pages / posters |
+| `OPENAI_TEMPERATURE`, `OPENAI_REASONING_EFFORT` | unset | Sent only when set |
+| `MAX_SCRAPE_BYTES` | `3000000` | Bytes read from a page |
+| `REQUEST_TIMEOUT` / `RESPONSE_TIMEOUT` | `30` / `120` | Page fetch / OpenAI attempt timeout, in seconds |
+| `JOBBOT_MAX_REQUESTS_PER_HOUR` / `_PER_DAY` | `20` / `100` | Per member, `post` + `preview` (`0` disables) |
+| `SOURCE_LANES` | `2` | Sources of one request processed at once (1 = strictly sequential) |
+| `MAX_JOBS_PER_SOURCE` / `MAX_JOBS_PER_REQUEST` | `50` / `100` | Job caps |
+| `DAILY_SOURCES_MAX` / `DAILY_ROWS_MAX` | `400` / `20000` | Daily account guard |
+| `EXTRACT_MAX_TAGS`, `EXTRACT_MAX_SCANNED_TAGS`, `EXTRACT_MAX_LINKS`, `EXTRACT_MAX_HREFS` | `25000`, `60000`, `500`, `1500` | Extraction CPU caps |
+| `FETCH_ACCEPT_ENCODING` | `default` | `identity` disables compressed page downloads |
 
-The helper tags the local image as `ghcr.io/<namespace>/<IMAGE>` (defaults to `la-commu-discord-bot:latest`) before pushing. Re-run the `docker login` step whenever the token changes or expires.
+`JOB_TEAM_CHANNEL_IDS` maps teams to channel ids of the server, for example
+`art:111111111111111111,game_design:222222222222222222,dev:333333333333333333,others:444444444444444444`; all four
+teams are required. An invalid configuration makes every command answer "The bot is misconfigured" and `/health`
+answer 503; the reason is in the logs (`🛑 Invalid configuration: …`).
 
-## Notes
+## Local development
 
-- Ensure your Discord guild has text channels matching the IDs you provide.
-- The OpenAI API call runs in a background thread to avoid blocking the event loop.
-- The bot adds a ✅ reaction when at least one job is posted; otherwise it replies with diagnostics.
-- Tests mock external services; avoid running them while the bot is logged into production to keep logs clean.
-- Slash-command submissions are persisted; if the bot restarts mid-process they are retried automatically (up to three attempts).
-- A lightweight health server responds on `PORT` (default `8080`) so hosting platforms can probe readiness.
-- UptimeRobot watches the public health check at https://stats.uptimerobot.com/Q2aJxylmN9/801513961 to alert if the production server stops responding.
-- Duplicate protection stores identifiers in `data/posted_jobs.log`; remove a line if you need to re-post a specific offer.
+Prerequisites: Rust 1.91.0 (`rust-toolchain.toml` installs it with the `wasm32-unknown-unknown` target), Node 22 or
+newer, then `npm ci`, which installs the pinned wrangler.
 
-## Future Enhancements
-
-- Persisted caching to avoid re-processing the same URL or image.
-- Automatic thread creation per job for discussion.
-- Additional validation checks before posting embeds.
-
----
-
-## Running as a Systemd Service (Ubuntu server)
-
-This is how production runs on the OVH VPS: **systemd** keeps the bot alive in the
-background, restarts it on crash or reboot, and collects its logs.
-
-### 1. Create a virtualenv (once per machine)
-
-```bash
-git clone https://github.com/Aleqsd/la-commu-discord-bot.git ~/GitHub/la-commu-discord-bot
-cd ~/GitHub/la-commu-discord-bot
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -U pip
-pip install -r requirements.txt
-deactivate
+```sh
+cp .dev.vars.example .dev.vars                 # gitignored
+node scripts/dev-interaction.mjs keygen        # prints the public key: put it in DISCORD_PUBLIC_KEY in .dev.vars
+# in .dev.vars: dummy DISCORD_BOT_TOKEN / OPENAI_API_KEY, and OPENAI_BASE_URL=http://127.0.0.1:8788/v1
+node scripts/openai-stub.mjs                   # terminal 1: offline stand-in for the Responses API
+npm run dev                                    # terminal 2: wrangler dev on :8787; the DO and queues run locally
+node scripts/dev-interaction.mjs send ping
+node scripts/dev-interaction.mjs send status
+node scripts/dev-interaction.mjs send preview "https://jobs.lever.co/…"
+node scripts/dev-interaction.mjs send post "https://jobs.lever.co/…"
+node scripts/dev-interaction.mjs send ping --tamper            # 401
 ```
 
-### 2. Create the systemd unit
+With `DEV_MODE=1` and `DISCORD_DRY_RUN=1` (the example's defaults) nothing reaches Discord: every call is logged as
+`🧪 Dry run: {method} {route} {payload}` (webhook tokens redacted) and answered like Discord would, with the
+configured team channels present in the server. Watch the logs for `📥`, `🌐`, `🤖`, `📤`, `📚`. Wrangler lets the
+process environment override `.dev.vars`, so start it from a shell without real keys in the environment.
 
-Create `/etc/systemd/system/la-commu-discord-bot.service` (requires `sudo`) with:
+## Tests and checks
 
-```ini
-[Unit]
-Description=Discord Bot La Commu
-After=network.target
-
-[Service]
-Type=simple
-User=ubuntu
-WorkingDirectory=/home/ubuntu/GitHub/la-commu-discord-bot
-ExecStart=/home/ubuntu/GitHub/la-commu-discord-bot/.venv/bin/python main.py
-EnvironmentFile=/home/ubuntu/GitHub/la-commu-discord-bot/la-commu-discord-bot.env
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=multi-user.target
+```sh
+npm test                    # cargo test --workspace (native, Windows included)
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p la-commu-discord-bot --target wasm32-unknown-unknown -- -D warnings
+npm run bench               # extraction benchmark gate (run on a quiet machine)
+npm run dry-run             # wrangler deploy --dry-run --outdir dist
 ```
 
-> `EnvironmentFile` loads the secrets (Discord token, OpenAI key, channel IDs, etc.): create
-> `la-commu-discord-bot.env` from `.env.example`.
-> Console output also goes to `job-caster.log` in the checkout; add `--log-file <path>` to `ExecStart` to change it.
+The tests cover every Python test of the old bot plus the new behaviour (Store state machine over real SQLite, the
+queue flows through a simulator, the Discord retry policies, the fetch rules) and the golden vectors generated with
+CPython 3.13.2 + BeautifulSoup 4.13.5. CI (`.github/workflows/ci.yml`) runs the same checks on every push and pull
+request, without any secret.
 
-### 3. Enable and start the service
+## Deploy
 
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable la-commu-discord-bot       # start at boot
-sudo systemctl start la-commu-discord-bot        # launch immediately
-```
+Deploys are local: `npm run deploy` builds the Worker (`worker-build --release`) and uploads it with your
+`CLOUDFLARE_API_TOKEN`. Queue messages and the Store's data survive deploys. The first deploy (queues, secrets,
+history import) and the cutover from the VPS are described step by step in [docs/operations.md](docs/operations.md),
+with monitoring and rollback.
 
-### 4. Useful commands
+## Admin and duplicate history
 
-```bash
-sudo systemctl stop la-commu-discord-bot         # stop the bot
-sudo systemctl restart la-commu-discord-bot      # restart after code/config change
-sudo systemctl status la-commu-discord-bot       # see current status
-sudo journalctl -u la-commu-discord-bot -f       # follow logs live (Ctrl-C to quit)
-```
+`/admin/*` routes need `Authorization: Bearer $ADMIN_TOKEN` and answer 404 otherwise:
 
-Inside the repository you can also run:
+- `node scripts/import-history.mjs <posted_jobs.log> [--dry-run]` imports a history file (idempotent);
+- `node scripts/export-history.mjs [out]` exports the posted keys;
+- `DELETE /admin/history?key=…` removes one key so a job can be posted again;
+- `GET /admin/history/count`, `GET /admin/requests` give counts;
+- `node scripts/probe.mjs …` runs the CPU and page probes used to tune the extraction caps.
 
-```bash
-make systemd-restart  # wraps systemctl restart $SYSTEMD_UNIT (default: la-commu-discord-bot)
-make systemd-tail     # tails journalctl for the same unit
-```
+The scripts read `ADMIN_TOKEN` and `LACOMMU_URL` from the environment and never print them. Discord-side scripts
+(`register-commands.mjs`, `set-interactions-endpoint.mjs`, `check-channels.mjs`) read `DISCORD_BOT_TOKEN`.
 
-Override `SYSTEMD_UNIT`, `SYSTEMCTL`, or `JOURNALCTL` when invoking `make` if your setup differs, e.g. `make SYSTEMD_UNIT=my-bot systemd-restart`.
+## Monitoring
 
-### 5. Updating code or dependencies
-
-See [Production (OVH VPS)](#production-ovh-vps) for the deploy commands
-(`git pull --ff-only origin main`, `pip install` when needed, then `systemctl restart`).
-
-The service will automatically restart if it crashes or after a reboot,
-and logs will always be available through `journalctl`.
+- `GET /health` (also `/` and `/healthz`) answers `{"status": "ok"}`, or 503 `{"status": "misconfigured"}` when the
+  configuration or the public key does not parse. UptimeRobot watches it
+  (https://stats.uptimerobot.com/Q2aJxylmN9/801513961).
+- Workers Logs keep every log line (emoji-prefixed, as before); `npm run tail` follows them live. Dead letters show
+  as `🪦`, refused work because of the daily guard as `📊 Daily capacity reached`.

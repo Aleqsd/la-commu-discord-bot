@@ -1,0 +1,256 @@
+# Operations runbook
+
+This is how la-commu-discord-bot is deployed, migrated, cut over, watched and rolled back on Cloudflare Workers
+(Free plan). Every command runs from the repository root. Secrets are read from the environment or from stdin and
+never printed; nothing in this repository holds a real value.
+
+## What runs where
+
+| Piece | What it is |
+|---|---|
+| Worker `la-commu-discord-bot` | Rust (workers-rs 0.9.0). `fetch` serves `POST /interactions`, `GET`/`HEAD` `/`, `/health`, `/healthz` and `/admin/*`. `queue` consumes the four queues below. `start` installs the panic hook and warms the extractor up |
+| Durable Object `Store` | One SQLite instance (`STORE.get_by_name("main")`): duplicate history, rate-limit stamps, requests and their sources, page records, channel cache, daily budget. Storage only: no fetch, timers or alarms |
+| Queue `lacommu-sources` | Page fetch and extraction (`fetch`), then the OpenAI call and post-processing (`parse`); CPU probes |
+| Queue `lacommu-dispatch` | `finalize`: posting jobs to the team channels and the summary (post), the preview embed (preview) |
+| Queue `lacommu-timers` | The 13-minute interim message and the 2-hour collection hard stop |
+| Queue `lacommu-dlq` | Dead letters of the three queues above, consumed: a dead source ends with an "internal error" note, a dead finalize gets one more try |
+| Public URL | `https://la-commu-discord-bot.aleqsd.workers.dev` (`workers_dev: true`, no routes) |
+
+### Secrets and vars
+
+| Name | Kind | Notes |
+|---|---|---|
+| `DISCORD_BOT_TOKEN` | secret, required | Bot REST calls (channel lookups and posts) |
+| `OPENAI_API_KEY` | secret, required | |
+| `DISCORD_PUBLIC_KEY` | secret, required | The application's hex `verify_key`. Missing or invalid: every interaction gets 401 and `/health` answers 503 |
+| `JOB_TEAM_CHANNEL_IDS` | secret, required | `art:…,game_design:…,dev:…,others:…`, same syntax and errors as the Python bot |
+| `JOBBOT_TRUSTED_USER_IDS` | secret, optional | Members who skip the rate limit and may send 50 URLs |
+| `JOBBOT_GUILD_IDS` | secret, optional | Guilds allowed to run `post`/`preview`. Unset means every guild |
+| `ADMIN_TOKEN` | secret, optional | At least 32 characters; enables `/admin/*` |
+| `LOG_LEVEL`, `OPENAI_MODEL`, `OPENAI_IMAGE_MODEL`, `MAX_SCRAPE_BYTES`, `REQUEST_TIMEOUT`, `RESPONSE_TIMEOUT`, `JOBBOT_MAX_REQUESTS_PER_HOUR`, `JOBBOT_MAX_REQUESTS_PER_DAY` | vars (`wrangler.jsonc`) | As in the Python bot |
+| `SOURCE_LANES` (2), `MAX_JOBS_PER_SOURCE` (50), `MAX_JOBS_PER_REQUEST` (100), `DAILY_SOURCES_MAX` (400), `DAILY_ROWS_MAX` (20000) | vars | Concurrency per request, job caps, daily account guard |
+| `EXTRACT_MAX_TAGS` (25000), `EXTRACT_MAX_SCANNED_TAGS` (60000), `EXTRACT_MAX_LINKS` (500), `EXTRACT_MAX_HREFS` (1500), `FETCH_ACCEPT_ENCODING` (`default`) | vars | CPU tuning without a code change (edge gate, below) |
+| `OPENAI_TEMPERATURE`, `OPENAI_REASONING_EFFORT` | optional vars, unset | Sent only when set |
+| `DEV_MODE`, `OPENAI_BASE_URL`, `DISCORD_DRY_RUN` | `.dev.vars` only | Honoured only with `DEV_MODE=1`; elsewhere ignored with `⚠️ Ignoring {name} outside DEV_MODE` |
+
+A var changes with an edit of `wrangler.jsonc` and `npm run deploy`; a secret with `npx wrangler secret put NAME`
+(stdin). The configuration is parsed once per isolate: an error is logged as `🛑 Invalid configuration: …`, every
+command then answers "The bot is misconfigured", and `/health` answers 503.
+
+## 1. Local checks before any deploy
+
+```sh
+npm ci                                   # wrangler 4.156.0, pinned
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p la-commu-discord-bot --target wasm32-unknown-unknown -- -D warnings
+cargo test --workspace
+npm run bench                            # gate 5.7.1 (quiet machine)
+npm run dry-run                          # wrangler deploy --dry-run --outdir dist
+```
+
+The real-page parity check (gate 5.7.3) runs `tools/compare_extract.py` from a worktree of the `python-final` tag.
+
+## 2. Resources, secrets and the first deploy
+
+Run with `CLOUDFLARE_API_TOKEN` already in the environment.
+
+```sh
+npm ci
+npx wrangler queues create lacommu-sources  --message-retention-period-secs 86400
+npx wrangler queues create lacommu-dispatch --message-retention-period-secs 86400
+npx wrangler queues create lacommu-timers   --message-retention-period-secs 86400
+npx wrangler queues create lacommu-dlq      --message-retention-period-secs 86400
+```
+
+Secrets go through stdin so their values are never shown. The current values live in the VPS env file; run this
+block in Git Bash and the values go straight from the VPS into wrangler (double quotes are stripped as systemd does,
+empty values are skipped):
+
+```sh
+ENV_FILE='~/GitHub/la-commu-discord-bot/la-commu-discord-bot.env'      # "~" expands on the VPS
+get() { ssh ovh "sed -n 's/^$1=//p' $ENV_FILE | head -n1 | tr -d '\"'"; }
+for k in DISCORD_BOT_TOKEN OPENAI_API_KEY JOB_TEAM_CHANNEL_IDS JOBBOT_TRUSTED_USER_IDS; do
+  v="$(get "$k")"
+  if [ -n "$v" ]; then printf '%s' "$v" | npx wrangler secret put "$k"; else echo "skipped $k (empty)"; fi
+done; unset v
+DISCORD_BOT_TOKEN="$(get DISCORD_BOT_TOKEN)" node scripts/set-interactions-endpoint.mjs --verify-key \
+  | npx wrangler secret put DISCORD_PUBLIC_KEY
+node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))" > .admin-token   # gitignored
+npx wrangler secret put ADMIN_TOKEN < .admin-token     # keep it in the password manager; delete the file after cutover
+```
+
+In PowerShell, one value is `$env:OPENAI_API_KEY | npx wrangler secret put OPENAI_API_KEY` (wrangler trims the
+trailing newline). The first `secret put` creates a draft Worker, which the deploy replaces.
+
+```sh
+npx wrangler secret list            # names only: 6 secrets (5 if JOBBOT_TRUSTED_USER_IDS was empty)
+npm run deploy                      # worker-build + upload; creates the Store class (exports)
+curl -fsS -A "la-commu-ops/2.0" https://la-commu-discord-bot.aleqsd.workers.dev/health    # {"status": "ok"}; 503 = misconfigured
+```
+
+Requests to `*.workers.dev` from scripts need a descriptive `User-Agent` (Browser Integrity Check answers library
+defaults with error 1010); the scripts send `la-commu-ops/2.0 (+https://github.com/Aleqsd/la-commu-discord-bot)`.
+
+## 3. Data migration
+
+**`posted_jobs.log`** (1,124 lines on the VPS):
+
+1. `scp ovh:/home/ubuntu/GitHub/la-commu-discord-bot/data/posted_jobs.log ./migration/` (`migration/` is gitignored).
+2. `node scripts/import-history.mjs migration/posted_jobs.log --dry-run`: expect at most 1,124 unique non-blank lines.
+3. The import, in chunks of 200 lines:
+   `ADMIN_TOKEN="$(cat .admin-token)" LACOMMU_URL=https://la-commu-discord-bot.aleqsd.workers.dev node scripts/import-history.mjs migration/posted_jobs.log`.
+
+Lines are stored verbatim. Legacy URL lines keep matching through the legacy key; legacy text lines are imported and
+never match, which is harmless. The import is an upsert to "posted", so re-running it is safe. The final delta
+import happens **after the VPS stops and before the endpoint switch** (cutover, below).
+
+**`pending_requests.json`** is not migrated: its entries have no valid interaction token, and their retries were
+silent. Check it before stopping the VPS: empty, or only entries with `attempts >= 3`, means nothing to do; entries
+with `attempts < 3` mean restarting the VPS bot once before cutover so it retries them, or asking the requesters to
+run the command again after cutover.
+
+Rate-limit windows, the channel cache and the daily budget start empty, as after a restart today.
+
+## 4. Edge gate (after the first deploy, before the endpoint switch)
+
+The probes run the real consumer path with no Discord interaction and no rate limit (they count toward the daily
+budget). Results are read in Workers Logs (`cpuTime`, `outcome`) and with `node scripts/probe.mjs --get <id>`.
+
+```sh
+export ADMIN_TOKEN="$(cat .admin-token)" LACOMMU_URL=https://la-commu-discord-bot.aleqsd.workers.dev
+node scripts/probe.mjs --cpu <iterations> queue        # also: do, http (the control)
+echo '{"pages":["https://fr.wikipedia.org/wiki/France"],"openai":"canned","accept_encoding":"identity"}' > probe.json
+node scripts/probe.mjs probe.json                      # prints the probe id
+node scripts/probe.mjs --get probe-0123456789abcdef    # sources, issues, jobs, page debug data
+```
+
+Synthetic pages: `{"pages":[{"synthetic":"adversarial"}]}` (also `dense`, `spa`). `"openai":"canned"` replaces the
+OpenAI call with an embedded 3-job answer at no cost; `"real"` calls OpenAI.
+
+| Step | What is measured | Decision |
+|---|---|---|
+| a. CPU ceiling | `--cpu` with iteration counts calibrated locally to about 15, 30 and 60 ms of desktop CPU, 10 runs each, in `queue` and `do` (`http` as the control) | Consumers survive 30 ms consistently: keep the defaults. Kills above about 10-15 ms: apply c-e |
+| b. Decompression | Wikipedia France with `accept_encoding` `default` and `identity` | More than 1 ms of `cpuTime` per MB for decompression: set `FETCH_ACCEPT_ENCODING=identity` |
+| c. Phase-1 CPU | Wikipedia France, a Lever board, a LinkedIn post, `{synthetic:"adversarial"}`, `{synthetic:"spa"}`, canned OpenAI, cold (first probe after each of 3 deploys) and warm (10 each) | Warm p99 ≤ 7 ms and no `exceededCpu`: keep the caps. Otherwise set `EXTRACT_MAX_TAGS` 15000, `EXTRACT_MAX_SCANNED_TAGS` 40000, `EXTRACT_MAX_HREFS` 1000, `EXTRACT_MAX_LINKS` 300, `MAX_SCRAPE_BYTES` 2000000 and re-measure. Cold `exceededCpu` on at most 1 of 5 pages is accepted (the crash-degraded redelivery recovers it); on more, halve those caps once more |
+| d. Phase-2 CPU | Canned OpenAI | p99 ≤ 5 ms; otherwise `MAX_JOBS_PER_SOURCE` 25 |
+| e. Memory | Three probe requests at once (5 × 3 MB pages in flight) | No `exceededMemory` |
+| f. Egress | Canned probes on the ~20 real URLs of gate 5.7.3 | A page that Python fetches locally must fetch from the Worker too. Hosts that fail only from Cloudflare are recorded below; the cutover proceeds |
+
+Hosts that fail only from Cloudflare egress (fill in after the gate): _none recorded yet_.
+
+## 5. Cutover
+
+1. **Local gates pass** (section 1) and the real-page parity of gate 5.7.3.
+2. **Deploy** (section 2). `/health` answers 200. Run the first history import and check that
+   `GET /admin/history/count` matches the dry-run count.
+3. **Edge gate** (section 4). Apply its decisions (vars) and redeploy if anything changed.
+4. **Register the commands:** `node scripts/register-commands.mjs` (the same command the VPS registers at start;
+   idempotent). Run `node scripts/set-interactions-endpoint.mjs --show`; if `bot_public` is true, turn "Public Bot"
+   off in the Developer Portal.
+5. **Restrict to the guild:** `node scripts/check-channels.mjs`, then
+   `printf '%s' '<guild id>' | npx wrangler secret put JOBBOT_GUILD_IDS`.
+6. **Stop the VPS.** Wait until its logs show no request in flight, handle `pending_requests.json` (section 3), then
+   `sudo systemctl stop la-commu-discord-bot && sudo systemctl disable la-commu-discord-bot` (disabling prevents its
+   `tree.sync()` on reboot). **Downtime starts here**: commands answer "The application did not respond".
+7. **Delta import:** copy `posted_jobs.log` again and re-run the import (an idempotent upsert).
+8. **Switch the endpoint:**
+   `node scripts/set-interactions-endpoint.mjs https://la-commu-discord-bot.aleqsd.workers.dev/interactions`.
+   Discord now delivers interactions over HTTP. **Downtime ends** (typically 2-5 minutes). The VPS is stopped and the
+   history is complete, so nothing can be posted twice.
+9. **If Discord refuses the URL** because Browser Integrity Check blocks its probe: add
+   `"routes": [{"pattern": "la-commu-bot.zqsdev.com", "custom_domain": true}]` (keeping `"workers_dev": true`),
+   deploy, and repeat step 8 with that hostname.
+10. **Canary in Discord:** `/jobbot status`, then `/jobbot preview` on a known Lever URL and on a poster, then one
+    real `/jobbot post`. Check Workers Logs for errors and compare `cpuTime` with the design's budgets (admission
+    ≤ 0.5 ms, phase 1 typical 1.5 ms, phase 2 ≤ 1.5 ms, dispatch ≤ 2 ms per chunk, desktop figures; edge ≈ ×2).
+11. **UptimeRobot:** change the monitor URL to `https://la-commu-discord-bot.aleqsd.workers.dev/health` (keyword `ok`).
+12. **Keep the VPS checkout, env file and data for 30 days**, and keep the Message Content intent on until then (the
+    gateway bot cannot log in without it).
+
+## 6. Health and monitoring
+
+- **Liveness:** UptimeRobot watches `/health`, which answers 503 when the configuration or `DISCORD_PUBLIC_KEY` does
+  not parse (the details are in the logs).
+- **Interactions and consumers:** Workers Logs (observability is on, head sampling 1) with its error view
+  (`exceededCpu`, `exceededMemory`, exceptions), and `npm run tail` for a live view.
+- **Dead letters:** search Workers Logs for `🪦`. `npx wrangler queues info lacommu-dlq` shows the backlog, which
+  stays at zero because the DLQ consumer drains it.
+- **Daily capacity:** `📊 Daily capacity reached` means the account guard refused work (the quotas are shared with
+  the other Workers of the account); the user saw a "try again tomorrow" notice.
+- **Requests in flight:** `GET /admin/requests` gives the counts by state.
+
+## 7. Logging
+
+- Levels: `LOG_LEVEL` = `DEBUG`, `INFO`, `WARNING` (`WARN`), `ERROR` (`CRITICAL`/`FATAL` count as ERROR). An unknown
+  value falls back to INFO with `⚠️ Invalid LOG_LEVEL '{value}'; using INFO`. Lines go to `console.debug/log/warn/
+  error`, so Workers Logs and `wrangler tail` show the level.
+- The Python bot's lines are kept wherever the event still exists: `🎯`, `📝`, `📚`, `🔁`, `🏷️`, `🚫`, `📤`, `⚠️`,
+  `📌`, `⏳`, `🌐`, `📦`, `🖼️`, `↪️`, `✂️`, `🕸️`, `✅`, `🤖`, `📭`, `🔗`. Gone with their events: `🚀 Logged in`,
+  `🔁 Session resumed`, `🗂️ Caching…`, the health server and retry-store lines, the PORT warnings.
+- New lines worth searching for:
+
+  | Level | Line |
+  |---|---|
+  | INFO | `📥 Queued {n} source(s) for interaction {id}` |
+  | WARNING | `⏳ Retrying {url} in {s}s (attempt {n}/3): {type}` |
+  | WARNING | `⏰ Stopped waiting for {url}: request {id} passed its deadline` |
+  | WARNING | `⏰ Request {id} still collecting at 13 min: {k}/{n} source(s) done` |
+  | WARNING | `⏰ Request {id}: {k} source(s) did not finish by the {stage} deadline` |
+  | INFO | `🧾 Summary for interaction {id} not delivered: posted={n} issues={m}` |
+  | INFO | `🗄️ History import: {received} line(s), {upserted} upserted` |
+  | WARNING | `✂️ Stopped parsing {url} after {n} tags at byte {b} of {len}`, `✂️ Kept {max} of {n} jobs from {url}`, `🔗 Kept {n} links from {url}` |
+  | WARNING | `📊 Daily capacity reached ({meter})` |
+  | WARNING | `⚠️ Transient error in {what} for request {rid}: {e}; retrying in 15s` |
+  | ERROR | `🔌 Discord refused the bot ({status}); no more calls in this dispatch` |
+  | ERROR | `🧨 Skipped job {seq} of request {id} after 2 crashed deliveries` |
+  | ERROR | `🪦 Dead-lettered {t} for request {id} after {n} deliveries`, `🪦 Gave up on request {id}` |
+  | ERROR | `🛑 Invalid configuration: {error}`, `🛑 panic: {info}`, `🛑 Unreadable message on {queue}: {e}` |
+  | WARNING | `⚠️ Ignoring {name} outside DEV_MODE`, `⚠️ Store schema v{n} is newer than this code (v{m})` |
+  | DEBUG | `🔐 Rejected interaction: {reason}`, `🗃️ DO {route}: rows_written={n}`, `🧪 Dry run: {method} {route} {payload}` |
+
+- Never logged: tokens, keys, interaction tokens (redacted as `[redacted]` in dry-run paths) and full references (only
+  the first line, at most 200 characters).
+
+## 8. Routine operations
+
+- **Deploy a change:** `npm run deploy` (local; there is no deploy workflow, so no account-wide token sits in CI).
+  Queue messages and DO data survive deploys; the Store schema only ever grows (additive changes).
+- **Live logs:** `npm run tail`.
+- **Allow a re-post of one job** (the old "remove a line from posted_jobs.log"):
+  `curl -X DELETE -A "la-commu-ops/2.0" -H "Authorization: Bearer $ADMIN_TOKEN" "$LACOMMU_URL/admin/history?key=<url-encoded key>"`.
+  The keys are what `node scripts/export-history.mjs` prints.
+- **History size:** `GET /admin/history/count` → `{"posted": n, "reserved": m}`.
+- **Tune CPU caps or job caps:** edit the vars in `wrangler.jsonc`, then `npm run deploy`.
+- **Admin routes** answer 404 to anything without the right bearer (also for unknown paths), so a typo in the token
+  looks like a missing route.
+
+## 9. Rollback
+
+**Back to the VPS** (minutes):
+
+1. `node scripts/set-interactions-endpoint.mjs --unset`. If Discord refuses an empty value, clear the field in the
+   Developer Portal.
+2. Wait until `GET /admin/requests` shows no `collecting`, `ready` or `dispatching` request.
+3. `node scripts/export-history.mjs worker-history.log`, then append it to the VPS `data/posted_jobs.log` (set
+   semantics; duplicates are harmless).
+4. `sudo systemctl enable --now la-commu-discord-bot`. Its start re-registers the commands with `tree.sync()`.
+
+**Worker code:** `npx wrangler rollback <version-id> --message "…"`. It is allowed because the DO class lifecycle
+never changes after the first deploy; DO data is unaffected and the additive-schema rule keeps old code working (a
+newer stored schema only logs `⚠️ Store schema v{n} is newer than this code`).
+
+**Queued messages** keep their format (`v: 1`) across versions.
+
+## 10. Local development
+
+See the README ("Local development"). In short: `cp .dev.vars.example .dev.vars`, put the key printed by
+`node scripts/dev-interaction.mjs keygen` in `DISCORD_PUBLIC_KEY`, run `node scripts/openai-stub.mjs` and
+`npm run dev`, then `node scripts/dev-interaction.mjs send …`. With `DEV_MODE=1` and `DISCORD_DRY_RUN=1` no call
+reaches Discord: every call is logged as `🧪 Dry run: …` and answered like Discord would. In that mode the configured
+team channels are reported in the guild of `JOBBOT_GUILD_IDS` (its smallest id), or in `100000000000000001`, the
+default guild of `dev-interaction.mjs`, when it is unset.
+
+Wrangler lets the process environment override `.dev.vars`: start `npm run dev` from a shell without real
+`OPENAI_API_KEY`, `DISCORD_BOT_TOKEN` or Cloudflare variables (for example
+`env -u OPENAI_API_KEY -u CLOUDFLARE_API_TOKEN npm run dev`).

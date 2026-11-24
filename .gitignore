@@ -1,40 +1,38 @@
-# Python
-__pycache__/
-*.py[cod]
-*.pyo
-*.egg-info/
-.venv/
-venv/
+# Secrets and local configuration
 .env
-.env.local
 .env.*
-!.env.example
-
-# IDE / editor
-.vscode/
-.idea/
-*.swp
-
-# OS files
-.DS_Store
-Thumbs.db
-
-# Docker
-*.log
-
-# Rust / Workers
-/target
-/build
-/dist
-/.wrangler
-/node_modules
 .dev.vars
 .dev.vars.*
 !.dev.vars.example
 .dev-keys/
 .admin-token
+
+# Logs and migration data (posted_jobs.log copies live in migration/)
+*.log
 migration/
+# Synthetic test fixtures are committed
+!core/tests/fixtures/*.log
+
+# Rust / Workers build output
+/target
+/build
+/dist
+/.wrangler
+/node_modules
 
 # Benchmark pages and results (downloaded or generated, never committed)
 /bench/pages/
 /bench/results/
+
+# Python tools (tools/*.py)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# IDE / editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

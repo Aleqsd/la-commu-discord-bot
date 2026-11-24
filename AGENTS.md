@@ -1,44 +1,75 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-- `main.py` boots the `LaCommuDiscordBot`, wiring config, the OpenAI parser, and the aiohttp health server used by Scaleway.
-- `bot/` hosts core modules: `client.py` (Discord logic and slash commands), `formatter.py` (embeds & error cards), `scraping.py` (HTTP + HTML/image handling), `openai_client.py` (text/vision parsing), `health.py` (health endpoint), and `models.py`/`utils.py`.
-- `requirements.txt`, `.env.example`, `Dockerfile`, `Makefile`, and `README.md` sit at root for dependency management, automation, and docs.
+- A Cargo workspace. The root crate `la-commu-discord-bot` (`src/`) is the Cloudflare Worker: `src/lib.rs` declares
+  the `fetch`, `queue` and `start` entrypoints and re-exports the `Store` Durable Object; `src/glue/` adapts workers-rs
+  types to the ports of the core (`http.rs` routing and body caps, `interactions.rs` signature check, `admin.rs`,
+  `consumer.rs`, `store_do.rs`, `store_client.rs`, `page_client.rs`, `openai_http.rs`, `discord_http.rs` with the
+  DEV_MODE dry run, `queues.rs`, `timer.rs`, `env.rs` config cache, `log.rs`, `crypto.rs` WebCrypto, `outbound.rs`).
+  No business rule lives in the glue.
+- `core/` (crate `la-commu-core`, **no `worker` dependency**) holds all behaviour: config, interaction parsing,
+  admission, page fetch rules and SSRF checks, the HTML extractor (CPython 3.13.2 `html.parser` + bs4 4.13.5
+  semantics), prompts and OpenAI handling, job post-processing, duplicate keys, embeds, the Discord REST client
+  (discord.py 2.6.3 retry rules and error texts), the Store logic over a `Sql` trait, and the queue flows
+  (`core/src/flow/`). `core/src/io.rs` defines the ports the glue implements.
+- `core/tests/` are the integration tests (fakes, a queue simulator, rusqlite for the Store); `core/tests/fixtures/`
+  holds the golden vectors and synthetic fixtures. `bench/` is the extraction benchmark, `scripts/` the operator and
+  local-dev scripts (`commands.json` is the registered `/jobbot` payload), `tools/` the table generators and the
+  parity check, `docs/operations.md` the runbook.
+- `wrangler.jsonc` declares the Worker, the `Store` class (`exports`, SQLite), the queues `lacommu-sources`,
+  `lacommu-dispatch`, `lacommu-timers` and `lacommu-dlq`, and the vars. `package.json` pins wrangler 4.156.0.
 
 ## Operational Workflow
-- Primary entrypoints are `/jobbot post` (parse & publish) and `/jobbot preview` (parse-only).
-- `reference` text can include regular URLs or `image: https://...` markers; images are sent directly to OpenAI via `image_url`.
-- `/jobbot status` reveals current routing (open to every member; `post`/`preview` are rate-limited for members without Manage Server/Administrator or a `JOBBOT_TRUSTED_USER_IDS` entry).
-- A lightweight `aiohttp` health server listens on env `PORT` (default 8080) to satisfy Scaleway probes.
-- Production runs on an OVH VPS as the systemd unit `la-commu-discord-bot` (checkout `/home/ubuntu/GitHub/la-commu-discord-bot` on `main`): deploy by pushing `main`, then `git pull --ff-only` and `sudo systemctl restart la-commu-discord-bot` there (see README "Production (OVH VPS)").
-- Makefile targets (`build`, `push`, `deploy`, `test`) automate the alternative Docker/Scaleway flow. Container `2fed6267-5ce1-4331-80f8-241f411a782e` deploys `rg.fr-par.scw.cloud/la-commu-discord-bot/la-commu-discord-bot:latest`.
-- Slash-command requests are persisted; unfinished `/jobbot post` submissions are retried automatically on startup (max 3 attempts).
+- Production is the Cloudflare Worker `la-commu-discord-bot` (`https://la-commu-discord-bot.aleqsd.workers.dev`):
+  Discord delivers `/jobbot` interactions to `POST /interactions`. Deploys are local with `npm run deploy` (there is
+  no deploy workflow); first deploy, cutover from the old OVH VPS, monitoring and rollback are in
+  `docs/operations.md`.
+- `/jobbot post` and `/jobbot preview` are admitted by the Store DO (rate limit, daily guard, persistence), then run
+  through the queues: page fetch and extraction, OpenAI, dispatch to the team channels, summary by `PATCH @original`.
+  `/jobbot status` answers directly. `GET /health` serves UptimeRobot.
+- `/admin/*` (Bearer `ADMIN_TOKEN`, 404 otherwise) handles history import/export/delete, counts and the probes.
+- The Python bot is preserved under the tag `python-final`; regenerate golden vectors or run
+  `tools/compare_extract.py` from a worktree of that tag.
 
 ## Build, Test, and Development Commands
-- `python -m pip install -r requirements.txt` — install runtime dependencies.
-- `python main.py` — run the bot locally.
-- `python -m compileall .` — quick syntax smoke check.
-- `docker build -t la-commu-discord-bot .` / `docker push ...` — container workflow.
-- `make build|push|deploy|test` — convenience targets.
+- `npm ci` installs the pinned wrangler; Rust 1.91.0 comes from `rust-toolchain.toml` (with `wasm32-unknown-unknown`).
+- `npm test` (`cargo test --workspace`), `cargo fmt --all --check`,
+  `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo clippy -p la-commu-discord-bot --target wasm32-unknown-unknown -- -D warnings`.
+- `npm run dry-run` builds the Worker with worker-build and checks the bundle without uploading.
+- `npm run dev` runs `wrangler dev` locally (DO and queues local). Use `.dev.vars` (from `.dev.vars.example`), the key
+  from `node scripts/dev-interaction.mjs keygen`, `node scripts/openai-stub.mjs`, `DEV_MODE=1` and
+  `DISCORD_DRY_RUN=1`, then `node scripts/dev-interaction.mjs send status|preview|post …`.
+- `npm run bench` is the extraction benchmark gate; run it on a quiet machine.
 
 ## Coding Style & Naming Conventions
-- Target Python 3.12+, use annotations and type hints.
-- Dataclasses for structured data; async/await for I/O.
-- Keep logging consistent with emoji-prefixed messages.
-- snake_case for modules/functions, PascalCase for classes.
+- Rust 2021, edition-default rustfmt. Non-test code never uses `unwrap`, `expect`, `panic!`, `todo!`,
+  `unimplemented!` or unchecked indexing (denied by clippy lints in `core/src/lib.rs` and `src/lib.rs`); model output
+  and network input go through total functions.
+- Keep logging consistent with emoji-prefixed messages (`🎯`, `📥`, `🌐`, `🤖`, `📤`, `📚`, `⚠️`, `🚫`, `🛑`, …) and
+  never log tokens, keys or interaction tokens.
+- **Python semantics rule:** user-visible behaviour reproduces the old Python bot byte for byte where the spec says so:
+  `str.strip`/`splitlines`/`casefold`, `urllib.parse` for history keys (never WHATWG `url` there), `html.parser` + bs4
+  for extraction, Python float and `repr` formatting in texts. Use the helpers in `core::pystr` and `core::pyurl`, and
+  check changes against the golden vectors.
+- New behaviour goes in `core` behind the ports in `core::io`; the glue only adapts. snake_case for modules and
+  functions, PascalCase for types.
 
 ## Testing Guidelines
-- Tests live under `tests/` and use pytest + pytest-asyncio.
-- Install deps via `python -m pip install -r requirements-test.txt` and run `python -m pytest` (or `make test`).
-- Prefer mocking over live HTTP/Discord calls; manually validate slash commands in staging.
+- Tests are native (`cargo test --workspace`, Windows included) and never call Discord, OpenAI or Cloudflare: flows use
+  the fakes in `core/tests/common/`, the Store runs over rusqlite.
+- Add a test for every behaviour change; golden-vector groups must all stay consumed (`golden_vectors.rs` checks it).
+- Validate glue changes with `wrangler dev` and the dev scripts in dry-run mode.
 
 ## Commit & Pull Request Guidelines
 - Write imperative commit subjects.
-- For PRs include summary, testing notes, and screenshots/log excerpts for Discord-facing changes.
-- Call out env/config changes explicitly.
+- For PRs include a summary, testing notes, and log excerpts for Discord-facing changes.
+- Call out var, secret and `wrangler.jsonc` changes explicitly.
 
 ## Security & Configuration Tips
-- Never commit secrets; rely on `.env.example`.
-- Ensure the Discord bot has Message Content intent enabled.
-- Keep `JOB_TEAM_CHANNEL_IDS` in sync with live channel IDs.
-- Rotate registry tokens and Discord/OpenAI keys as needed.
+- Never commit secrets: real values are Worker secrets (`npx wrangler secret put`), local ones live in the gitignored
+  `.dev.vars`, `.dev-keys/` and `.admin-token`.
+- Keep `JOB_TEAM_CHANNEL_IDS` in sync with the live channel ids and `JOBBOT_GUILD_IDS` with the server
+  (`node scripts/check-channels.mjs`).
+- The Message Content intent is not needed by the Worker; keep it on only while the VPS bot may still run.
+- Rotate the Discord, OpenAI and admin tokens as needed (`wrangler secret put`, then no redeploy is required).

@@ -1,0 +1,59 @@
+# Checks only: no secrets and no deploy step (deploys are local, `npm run deploy`).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install the pinned Rust toolchain (rust-toolchain.toml)
+        run: |
+          rustup toolchain install 1.91.0 --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+          rustup show
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/worker-build
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy (native, every target)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Clippy (Worker crate, wasm32)
+        run: cargo clippy -p la-commu-discord-bot --target wasm32-unknown-unknown -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install wrangler (pinned)
+        run: npm ci
+
+      - name: Build and check the Worker bundle (no upload)
+        run: npx wrangler deploy --dry-run --outdir dist

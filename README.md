@@ -6,8 +6,8 @@ posts one formatted embed per job in the matching team channel (`art`, `game_des
 offers that were already shared.
 
 It runs on **Cloudflare Workers** (Free plan) as one Rust Worker (workers-rs) with a SQLite Durable Object and four
-Queues, receiving Discord interactions over HTTP. Until November 2026 it was a Python gateway bot on an OVH VPS; that
-code is preserved under the git tag `python-final`.
+Queues, receiving Discord interactions over HTTP. It used to be a Python gateway bot on an OVH VPS; that code is
+preserved under the git tag `python-final`, and [docs/operations.md](docs/operations.md) describes the cutover.
 
 ## Slash commands
 

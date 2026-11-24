@@ -808,8 +808,8 @@ impl BaseJoin {
             let dir = urljoin(base, "X").ok()?;
             let dir_prefix = dir.strip_suffix('X')?.to_string();
             Some(FastBase {
-                origin: format!("{}://{}", p.scheme, p.netloc),
-                scheme_colon: format!("{}:", p.scheme),
+                origin: concat(&[&p.scheme, "://", &p.netloc]),
+                scheme_colon: concat(&[&p.scheme, ":"]),
                 scheme: p.scheme,
                 self_link: absolute_link_stripped(base, "#"),
                 dir_prefix,

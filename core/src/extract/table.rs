@@ -176,6 +176,41 @@ impl U64Map {
     }
 }
 
+/// Byte strings mapped to `u32` values, looked up by content (for the rare long tag names).
+pub(crate) struct ByteMap {
+    /// [`hash_bytes`] of a key -> index of the newest item with that hash.
+    slots: U64Map,
+    /// `(key, value, previous item with the same hash)`.
+    items: Vec<(Box<[u8]>, u32, u32)>,
+}
+
+impl ByteMap {
+    pub(crate) fn new() -> Self {
+        ByteMap {
+            slots: U64Map::new(4),
+            items: Vec::new(),
+        }
+    }
+
+    pub(crate) fn get(&self, key: &[u8]) -> Option<u32> {
+        let mut i = self.slots.get(hash_bytes(key))?;
+        while let Some((k, value, next)) = self.items.get(i as usize) {
+            if **k == *key {
+                return Some(*value);
+            }
+            i = *next;
+        }
+        None
+    }
+
+    /// Adds `key` (not present yet).
+    pub(crate) fn insert(&mut self, key: &[u8], value: u32) {
+        let idx = u32::try_from(self.items.len()).unwrap_or(EMPTY);
+        let next = self.slots.insert(hash_bytes(key), idx).unwrap_or(EMPTY);
+        self.items.push((key.into(), value, next));
+    }
+}
+
 /// Strings (stored once, in insertion order) with exact lookup by content.
 pub(crate) struct StrSet {
     slots: U64Map,
@@ -266,6 +301,15 @@ mod tests {
             assert_eq!(s.find_parts(hash_bytes(w.as_bytes()), "", w), Some(i));
         }
         assert_eq!(s.len(), 3002);
+        let mut names = ByteMap::new();
+        for (i, w) in words.iter().enumerate() {
+            assert_eq!(names.get(w.as_bytes()), None);
+            names.insert(w.as_bytes(), u32::try_from(i).unwrap());
+        }
+        for (i, w) in words.iter().enumerate() {
+            assert_eq!(names.get(w.as_bytes()), Some(u32::try_from(i).unwrap()));
+        }
+        assert_eq!(names.get(b"nope"), None);
         assert_ne!(hash_bytes(b"abcdefgh1"), hash_bytes(b"abcdefgh2"));
         // hash_parts and find_parts agree with the whole string, at every split point.
         let whole = "https://en.wikipedia.org/wiki/Special:Random?x=1";

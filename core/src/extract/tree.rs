@@ -20,13 +20,12 @@
 
 use std::borrow::Cow;
 
-use memchr::{memmem, memrchr};
-use rustc_hash::FxHashMap;
+use memchr::memrchr;
 
-use super::table::{hash_bytes, hash_parts, hash_plain_ascii, StrSet, U64Map};
+use super::table::{hash_bytes, hash_parts, hash_plain_ascii, ByteMap, StrSet, U64Map};
 use super::tokenizer::{Enc, RawText, SingleByte, Utf8, Val};
 use super::{entities, Extracted, Limits, PageInput, Stop, TextSink, MAX_LINK_LABEL_CHARS};
-use crate::bytesearch::find1;
+use crate::bytesearch::{contains, find1};
 use crate::pyurl::BaseJoin;
 use crate::{links, pystr};
 
@@ -160,7 +159,8 @@ pub(crate) struct Scanner<'a, E: Enc> {
     pub(crate) stop: Option<Stop>,
     pub(crate) tag_attrs: TagAttrs,
     lim: Limits,
-    names: FxHashMap<Vec<u8>, u32>,
+    /// Lowercased names that have no packed key (longer than 8 bytes, or not ASCII).
+    long_names: ByteMap,
     /// Lowercase ASCII names of at most 8 bytes, packed in a `u64` (names never contain NUL).
     short_names: U64Map,
     name_buf: Vec<u8>,
@@ -219,11 +219,9 @@ pub(crate) fn scan_single_byte(
 
 impl<'a, E: Enc> Scanner<'a, E> {
     fn new(b: &'a [u8], enc: E, input: &PageInput<'_>, lim: &Limits) -> Self {
-        let mut names = FxHashMap::default();
         let mut short_names = U64Map::new(7);
         for (i, &(name, _)) in KNOWN.iter().enumerate() {
             let id = u32::try_from(i).unwrap_or(u32::MAX);
-            names.insert(name.to_vec(), id);
             if let Some(key) = short_key(name) {
                 short_names.insert(key, id);
             }
@@ -238,7 +236,7 @@ impl<'a, E: Enc> Scanner<'a, E> {
             stop: None,
             tag_attrs: TagAttrs::default(),
             lim: *lim,
-            names,
+            long_names: ByteMap::new(),
             short_names,
             name_buf: Vec::with_capacity(32),
             info: KNOWN
@@ -322,7 +320,9 @@ impl<'a, E: Enc> Scanner<'a, E> {
         self.intern_new_name(start, end, key)
     }
 
-    /// [`Self::intern_name`] for a name that is long, not ASCII or not seen yet.
+    /// [`Self::intern_name`] for a name that is long, not ASCII or not seen yet. Every known name
+    /// is short ASCII, so a name lowercases to one only through a non-ASCII spelling (the Kelvin
+    /// sign `\u{212A}` lowercases to `k`), which the packed key of the lowercased name finds.
     #[inline(never)]
     fn intern_new_name(&mut self, start: usize, end: usize, key: Option<u64>) -> u32 {
         let raw = self.b.get(start..end).unwrap_or(&[]);
@@ -334,16 +334,26 @@ impl<'a, E: Enc> Scanner<'a, E> {
             self.enc.push_decoded(raw, &mut s);
             self.name_buf.extend_from_slice(pystr::lower(&s).as_bytes());
         }
-        if let Some(&id) = self.names.get(self.name_buf.as_slice()) {
+        let lower_key = short_key(&self.name_buf);
+        let known = match lower_key {
+            Some(k) => self.short_names.get(k),
+            None => self.long_names.get(&self.name_buf),
+        };
+        if let Some(id) = known {
             return id;
         }
         let id = u32::try_from(self.info.len()).unwrap_or(u32::MAX);
-        self.names.insert(self.name_buf.clone(), id);
+        match lower_key {
+            Some(k) => {
+                self.short_names.insert(k, id);
+            }
+            None => self.long_names.insert(&self.name_buf, id),
+        }
         if let Some(k) = key {
             self.short_names.insert(k, id);
         }
         self.info.push(NameInfo {
-            key: key.unwrap_or(0),
+            key: lower_key.unwrap_or(0),
             open: 0,
             flags: 0,
         });
@@ -439,7 +449,7 @@ impl<'a, E: Enc> Scanner<'a, E> {
         if find1(b'&', raw).is_some() {
             return pystr::split_whitespace(&self.attr_text(v)).any(|t| t == "related-posts");
         }
-        if memmem::find(raw, b"related-posts").is_none() {
+        if !contains(raw, b"related-posts") {
             return false;
         }
         let mut i = s;

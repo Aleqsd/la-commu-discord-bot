@@ -44,6 +44,23 @@ pub(crate) fn find_pair(a: u8, b: u8, hay: &[u8]) -> Option<usize> {
 #[cfg(target_arch = "wasm32")]
 pub(crate) use swar::find_pair;
 
+/// Whether `needle` occurs in `hay`.
+#[inline]
+pub(crate) fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    let Some((&first, rest)) = needle.split_first() else {
+        return true;
+    };
+    let mut from = 0;
+    while let Some(p) = hay.get(from..).and_then(|h| find1(first, h)) {
+        let at = from + p;
+        if hay.get(at + 1..at + 1 + rest.len()) == Some(rest) {
+            return true;
+        }
+        from = at + 1;
+    }
+    false
+}
+
 /// Position of the first byte below 0x20 or above 0x7F (control characters, which include
 /// the ASCII line breaks, and the bytes of non-ASCII characters).
 #[inline]
@@ -398,6 +415,16 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn contains_finds_subslices() {
+        assert!(contains(b"card related-posts x", b"related-posts"));
+        assert!(contains(b"related-posts", b"related-posts"));
+        assert!(!contains(b"related-post", b"related-posts"));
+        assert!(contains(b"rrelated-posts", b"related-posts"));
+        assert!(contains(b"abc", b""));
+        assert!(!contains(b"", b"a"));
     }
 
     #[test]

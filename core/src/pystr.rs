@@ -232,7 +232,11 @@ pub fn casefold(s: &str) -> String {
 /// only characters new in Unicode 16 can differ from Python 3.13 (design 8.4).
 #[inline]
 pub fn lower(s: &str) -> String {
-    s.to_lowercase()
+    if s.is_ascii() {
+        s.to_ascii_lowercase()
+    } else {
+        s.to_lowercase()
+    }
 }
 
 /// Python `repr(x)` for a float (`float_repr_style == "short"`): the shortest digits that round

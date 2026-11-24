@@ -1074,32 +1074,66 @@ impl FastBase {
                             // newlines elsewhere cannot change its clean scheme.
                             return Some(None);
                         }
-                        if has_unusual_byte(b) {
-                            return None;
-                        }
-                        let after = h.get(i + 1..)?;
-                        let rest = after.strip_prefix("//")?;
-                        let end = find3(b'/', b'?', b'#', rest.as_bytes()).unwrap_or(rest.len());
-                        let netloc = rest.get(..end)?;
-                        if netloc.is_empty() || !netloc.is_ascii() {
-                            return None;
-                        }
-                        if scheme == self.scheme {
-                            Some(Some(Joined::Parts(
-                                Prefix::Empty,
-                                drop_empty_query(split_fragment(h)),
-                            )))
-                        } else if find1(b'#', b).is_some() {
-                            None
-                        } else {
-                            Some(Some(Joined::Parts(Prefix::Empty, h)))
-                        }
+                        self.absolute(h, i, scheme == self.scheme)
                     }
                     Some(_) => None,
                     None => self.relative(h),
                 }
             }
             _ => self.relative(h),
+        }
+    }
+
+    /// An absolute `http(s)://netloc...` href whose lowercase scheme ends at `colon`, in one pass
+    /// over its bytes: no unusual byte anywhere, a non-empty ASCII netloc, then the fragment and
+    /// the query. With the base's scheme the link drops its fragment and an empty query;
+    /// otherwise `urljoin` keeps the href as it is, which the fast path takes only without a
+    /// fragment.
+    fn absolute<'h>(
+        &self,
+        h: &'h str,
+        colon: usize,
+        same_scheme: bool,
+    ) -> Option<Option<Joined<'h>>> {
+        let b = h.as_bytes();
+        let start = colon + 3;
+        if b.get(colon + 1..start) != Some(b"//") {
+            return None;
+        }
+        let class = |c: u8| HREF_CLASS.get(usize::from(c)).copied().unwrap_or(0);
+        let mut k = start;
+        while let Some(&c) = b.get(k) {
+            match class(c) {
+                C_UNUSUAL => return None,
+                C_HASH | C_QUERY | C_SLASH => break,
+                _ if c >= 0x80 => return None,
+                _ => k += 1,
+            }
+        }
+        if k == start {
+            return None;
+        }
+        let mut fragment = b.len();
+        let mut query = None;
+        while let Some(&c) = b.get(k) {
+            match class(c) {
+                C_UNUSUAL => return None,
+                C_HASH if fragment == b.len() => fragment = k,
+                C_QUERY if query.is_none() && fragment == b.len() => query = Some(k),
+                _ => {}
+            }
+            k += 1;
+        }
+        if same_scheme {
+            let end = match query {
+                Some(q) if q + 1 == fragment => q,
+                _ => fragment,
+            };
+            Some(Some(Joined::Parts(Prefix::Empty, h.get(..end)?)))
+        } else if fragment < b.len() {
+            None
+        } else {
+            Some(Some(Joined::Parts(Prefix::Empty, h)))
         }
     }
 

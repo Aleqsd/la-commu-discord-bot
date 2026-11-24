@@ -234,11 +234,17 @@ mod tests {
     }
 
     #[test]
-    fn tie_keeps_hour_and_notice_time() {
-        let b = decide(&[0], 1, 1, 1).unwrap();
-        assert_eq!(b.window, "day");
-        let b = decide(&[0], 1, 1, 0).unwrap();
-        assert_eq!(b.window, "hour");
+    fn longest_wait_wins_and_a_tie_keeps_the_hour() {
+        // The day blocks longer: day wins.
+        assert_eq!(decide(&[0], 1, 1, 1).unwrap().window, "day");
+        assert_eq!(decide(&[0], 1, 1, 0).unwrap().window, "hour");
+        // Equal waits: hour 1 with a stamp at 23 h, day 2 with stamps at 0 and 23 h; at 23 h + 1 ms
+        // both reopen 3,599,999 ms later. Strictly greater wins, so the hour is kept.
+        let h23 = 23 * HOUR_MS;
+        let b = decide(&[0, h23], h23 + 1, 1, 2).unwrap();
+        assert_eq!((b.window, b.limit), ("hour", 1));
+        assert_eq!(b.retry_after_s, 3_599.999);
+        // STR-02's timestamp: floor(now_s + ceil(retry_after)).
         assert_eq!(retry_unix(1_000_500, 1.2), 1002);
     }
 }

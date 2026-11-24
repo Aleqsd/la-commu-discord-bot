@@ -6,7 +6,7 @@ mod common;
 
 use common::world::*;
 use la_commu_core::flow::{self, ConsumerQueue, MessageMeta};
-use la_commu_core::io::{HttpMethod, Level, TransportError};
+use la_commu_core::io::{HttpMethod, Level, Sql, TransportError};
 use la_commu_core::queue_msg::Message;
 use la_commu_core::store_api::{PlanRequest, PlanResponse, StoreClient};
 use serde_json::{json, Value};
@@ -730,4 +730,57 @@ fn transport_errors_on_the_channel_lookup_are_reported() {
     post_poster(&w, POSTER, json!([job("A", "art")]));
     assert!(w.logs.contains("⚠️ Failed HTTP fetch for channel 1 team art in guild 123: Discord request failed: timed out after 10000 ms"));
     assert!(notes(&summary(&w)).contains("No destination channel mapped for team `art`"));
+}
+
+#[test]
+fn extra_configured_teams_never_receive_posts() {
+    // Q4 kept: `audio:5` is listed by status but `post` routes `audio` to `others`.
+    let w = World::with_config(test_config(&[(
+        "JOB_TEAM_CHANNEL_IDS",
+        "art:1,dev:2,game_design:3,others:4,audio:5",
+    )]));
+    w.discord.add_channel("4", GUILD, "others");
+    w.discord.add_channel("5", GUILD, "audio");
+    post_poster(&w, POSTER, json!([job("Sound Designer", "audio")]));
+    assert!(w.discord.posts("5").is_empty());
+    assert_eq!(w.discord.posts("4").len(), 1);
+}
+
+#[test]
+fn every_attempt_has_the_ten_second_timeout() {
+    // 8.4.10: 10 s per attempt on bot and webhook routes.
+    let w = World::new();
+    post_poster(&w, POSTER, json!([job("A", "art")]));
+    let requests = w.discord.requests.borrow();
+    assert!(requests.len() >= 3);
+    assert!(requests.iter().all(|r| r.timeout_ms == 10_000));
+}
+
+#[test]
+fn a_job_missing_from_its_chunk_is_reported() {
+    let w = World::new();
+    w.openai
+        .push(openai_jobs(json!([job("A", "art"), job("B", "art")])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"parse\""))
+    {
+        w.step();
+    }
+    // Corrupt the stored array: one job left for a job_count of 2.
+    w.store
+        .store
+        .sql()
+        .exec(&format!("UPDATE sources SET jobs = '[{{\"job_title\": \"A\", \"team\": \"art\"}}]' WHERE request_id = '{id}'"), &[])
+        .unwrap();
+    w.drain();
+    assert_eq!(w.discord.all_posts().len(), 1);
+    assert!(notes(&summary(&w)).contains(&format!(
+        "Couldn't post a job from {POSTER} because of an internal error."
+    )));
+    assert_eq!(w.state(&id), "closed");
 }

@@ -131,6 +131,19 @@ pub fn chunk_jobs(plan: &Plan) -> FxHashMap<u32, (Value, String)> {
     out
 }
 
+/// The URL of the source that holds job `seq` (seqs follow `(idx, n)` over done sources).
+pub fn source_url_of(plan: &Plan, seq: u32) -> &str {
+    let mut first = 0u32;
+    for s in plan.sources.iter().filter(|s| s.status == "done") {
+        let end = first.saturating_add(s.job_count);
+        if seq >= first && seq < end {
+            return &s.url;
+        }
+        first = end;
+    }
+    ""
+}
+
 pub(super) async fn close<R: Runtime>(
     ctx: &Ctx<R>,
     rid: &str,
@@ -556,9 +569,27 @@ async fn dispatch<R: Runtime>(
             continue;
         }
         let Some((job_value, _)) = jobs.get(&seq) else {
-            // The chunk did not cover this seq (it cannot happen with a consistent plan):
-            // continue in a new invocation with a fresh plan.
-            return d.continue_later(pending.take(), seq, 0, 0).await;
+            // The chunk does not hold this seq (an inconsistent row): report the job like a
+            // poison job rather than looping on continuations.
+            let mut request = d.step_request();
+            request.done = pending.take();
+            if request.done.is_some() && d.step(request).await? == StepResponse::LeaseLost {
+                return Ok(Disposition::Ack);
+            }
+            ctx.log.error(&format!(
+                "🧨 Skipped job {seq} of request {rid}: it is missing from its source"
+            ));
+            let mut request = d.step_request();
+            request.done = Some(StepDone {
+                seq,
+                kind: DoneKind::Issue,
+                key: None,
+                line: messages::poison_job(source_url_of(plan, seq)),
+            });
+            if d.step(request).await? == StepResponse::LeaseLost {
+                return Ok(Disposition::Ack);
+            }
+            continue;
         };
         match d.job(seq, job_value, pending.take()).await? {
             JobEnd::Outcome(done) => pending = Some(done),

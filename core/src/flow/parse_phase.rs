@@ -6,7 +6,7 @@ use serde_json::value::RawValue;
 
 use super::fetch_phase::{finish_without_jobs, stopped, PageRecord};
 use super::{hand_off, send_messages, settle, Ctx, Disposition, FlowError, Runtime};
-use crate::io::{Level, Logger, Timer};
+use crate::io::{Logger, Timer};
 use crate::jobs::{self, JobObject};
 use crate::openai::{self, OpenAiFailure};
 use crate::queue_msg::{Message, ProbeOptions, SourceKind};
@@ -262,11 +262,4 @@ async fn run_inner<R: Runtime>(
         })
         .await?;
     after_source_done(ctx, rid, answer, probe).await
-}
-
-/// Logs a `_extract_jobs` line at its level (helper for callers outside this module).
-pub fn log_extraction<L: Logger>(log: &L, line: Option<&(Level, String)>) {
-    if let Some((level, text)) = line {
-        log.log(*level, text);
-    }
 }

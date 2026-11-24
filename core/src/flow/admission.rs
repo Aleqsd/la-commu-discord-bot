@@ -387,7 +387,9 @@ async fn admit<R: Runtime>(
         }) => {
             let unix = limits::retry_unix(now, retry_after_s);
             let until = now + (retry_after_s.max(0.0) * 1000.0).ceil() as u64;
-            ctx.isolate.blocked.borrow_mut().insert(
+            let mut memo = ctx.isolate.blocked.borrow_mut();
+            memo.retain(|_, m| m.until_ms > now);
+            memo.insert(
                 user.id.clone(),
                 BlockedMemo {
                     until_ms: until,
@@ -396,6 +398,7 @@ async fn admit<R: Runtime>(
                     window: window.clone(),
                 },
             );
+            drop(memo);
             rate_limited_reply(&ctx.log, &user_label, limit, &window, retry_after_s, unix)
         }
         Admission::Answer(AdmitResponse::OverBudget { meter, reset_unix }) => {

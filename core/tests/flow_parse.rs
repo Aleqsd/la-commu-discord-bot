@@ -393,3 +393,32 @@ fn image_request_shape_and_logs() {
     assert!(w.logs.contains(&format!("🖼️ Parsing job image: {POSTER}")));
     assert!(w.logs.contains("🤖 OpenAI responded with "));
 }
+
+#[test]
+fn job_links_are_checked_against_the_original_url() {
+    // Q25 kept: page links come from the final URL, the same-site rule uses the original URL.
+    let w = World::new();
+    let short = "https://short.example/x";
+    w.pages
+        .serve(short, redirect(301, "https://careers.studio.com/jobs"));
+    w.serve_html(
+        "https://careers.studio.com/jobs",
+        "<p>Jobs</p><a href=\"/jobs/1\">One</a>",
+    );
+    w.openai.push(openai_jobs(json!([
+        {"job_title": "A", "job_url": "https://careers.studio.com/jobs/1"},
+        {"job_title": "B", "job_url": "https://careers.studio.com/other"}
+    ])));
+    let (id, _) = w.post(short);
+    run_sources(&w);
+    let jobs = jobs_of(&w, &id, 0);
+    assert_eq!(
+        field(&jobs, "job_url"),
+        [json!("https://careers.studio.com/jobs/1"), json!(short)]
+    );
+    assert_eq!(field(&jobs, "source_url"), [json!(short), json!(short)]);
+    assert!(w.openai.prompts()[0].contains(&format!(
+        "Source URL: {short}
+"
+    )));
+}

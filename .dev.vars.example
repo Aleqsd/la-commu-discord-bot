@@ -1,0 +1,13 @@
+# Copy to .dev.vars (gitignored). Never commit real values.
+# With DISCORD_DRY_RUN=1 and the OpenAI stub, any non-empty dummy works for the two keys below.
+DISCORD_BOT_TOKEN=
+OPENAI_API_KEY=
+# Local test key printed by: node scripts/dev-interaction.mjs keygen   (prod: the app's verify_key)
+DISCORD_PUBLIC_KEY=
+JOB_TEAM_CHANNEL_IDS=art:1,game_design:2,dev:3,others:4
+JOBBOT_TRUSTED_USER_IDS=
+ADMIN_TOKEN=dev-admin-token
+DEV_MODE=1
+DISCORD_DRY_RUN=1
+# OPENAI_BASE_URL=http://127.0.0.1:8788/v1
+LOG_LEVEL=DEBUG

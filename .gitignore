@@ -21,3 +21,20 @@ Thumbs.db
 
 # Docker
 *.log
+
+# Rust / Workers
+/target
+/build
+/dist
+/.wrangler
+/node_modules
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.dev-keys/
+.admin-token
+migration/
+
+# Benchmark pages and results (downloaded or generated, never committed)
+/bench/pages/
+/bench/results/

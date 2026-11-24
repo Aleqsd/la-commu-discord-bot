@@ -1,0 +1,33 @@
+[workspace]
+members = ["core"]
+resolver = "2"
+
+[package]
+name = "la-commu-discord-bot"
+version = "2.0.0"
+edition = "2021"
+rust-version = "1.91"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+la-commu-core = { path = "core" }
+worker = { version = "=0.9.0", features = ["queue"] }
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4.80"
+js-sys = "0.3.107"
+web-sys = { version = "0.3.107", features = ["Crypto", "SubtleCrypto", "CryptoKey", "WorkerGlobalScope", "AbortSignal"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["std", "async-await-macro"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+
+[profile.release]
+opt-level = 3        # runtime speed first (PC §1.2)
+lto = true
+codegen-units = 1
+panic = "abort"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O3"]   # ["-O3", "-g"] temporarily when CPU-profiling; never strip = true (PC §1.2)

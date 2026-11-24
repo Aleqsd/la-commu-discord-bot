@@ -184,10 +184,25 @@ impl<'a> Iterator for SplitLines<'a> {
     }
 }
 
-/// Python `len(s)`: the number of code points.
+/// Python `len(s)`: the number of code points (bytes that are not UTF-8 continuation bytes,
+/// counted 8 at a time).
 #[inline]
 pub fn char_len(s: &str) -> usize {
-    s.bytes().filter(|&b| (b & 0xC0) != 0x80).count()
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let b = s.as_bytes();
+    let mut chunks = b.chunks_exact(8);
+    let mut continuation = 0usize;
+    for chunk in chunks.by_ref() {
+        let w = u64::from_le_bytes(<[u8; 8]>::try_from(chunk).unwrap_or([0; 8]));
+        // Bit 7 set and bit 6 clear: `10xxxxxx`.
+        continuation += (w & !(w << 1) & HI).count_ones() as usize;
+    }
+    continuation += chunks
+        .remainder()
+        .iter()
+        .filter(|&&c| (c & 0xC0) == 0x80)
+        .count();
+    b.len() - continuation
 }
 
 /// Python `s[:n]`: the first `n` code points.
@@ -341,6 +356,13 @@ mod tests {
     fn code_point_lengths_and_slices() {
         assert_eq!(char_len("⚠️"), 2);
         assert_eq!(char_len("Café"), 4);
+        let mixed = "Développeur·se Rust ⚠️ 日本語のテキスト 🎮 plain ascii tail, é";
+        for (start, _) in mixed.char_indices() {
+            for (end, _) in mixed.char_indices().skip_while(|&(e, _)| e < start) {
+                let s = &mixed[start..end];
+                assert_eq!(char_len(s), s.chars().count(), "{s:?}");
+            }
+        }
         assert_eq!(prefix_chars("Café au lait", 4), "Café");
         assert_eq!(prefix_chars("abc", 10), "abc");
         assert_eq!(prefix_chars("abc", 0), "");

@@ -43,6 +43,7 @@ impl Enc for Utf8 {
         pystr::utf8_space_len(b, i)
     }
 
+    #[inline]
     fn space_before(self, b: &[u8], i: usize) -> bool {
         let Some(last) = i.checked_sub(1) else {
             return false;
@@ -186,8 +187,23 @@ impl<E: Enc> Scanner<'_, E> {
     }
 
     /// `(?:\s|/(?!>))*`.
-    #[inline]
-    fn skip_seps(&self, mut k: usize) -> usize {
+    #[inline(always)]
+    fn skip_seps(&self, k: usize) -> usize {
+        // Most calls start on a name byte or `>` (ASCII above the space, other than `/`), or on
+        // one space followed by one.
+        let plain = |c: u8| c > b' ' && c < 0x80 && c != b'/';
+        match self.b.get(k) {
+            Some(&c) if plain(c) => k,
+            Some(b' ') => match self.b.get(k + 1) {
+                Some(&c) if plain(c) => k + 1,
+                _ => self.skip_seps_from(k + 1),
+            },
+            _ => self.skip_seps_from(k),
+        }
+    }
+
+    /// [`Self::skip_seps`] past its first byte check.
+    fn skip_seps_from(&self, mut k: usize) -> usize {
         while let Some(&c) = self.b.get(k) {
             if c < 0x80 {
                 if pystr::is_ascii_space(c) || (c == b'/' && self.at(k + 1) != Some(b'>')) {
@@ -398,22 +414,26 @@ impl<E: Enc> Scanner<'_, E> {
         }
 
         let mut k = self.skip_seps(name_end);
+        // `(?<=['"\s/])` holds at `k` when separators were skipped just before it, or when a
+        // quoted value ends there.
+        let mut after_sep = k > name_end;
         loop {
             let Some(c) = self.at(k) else { break };
-            if is_simple_attr_byte(c) && self.attr_lookbehind(k) {
+            if c == b'>' {
+                break;
+            }
+            let lookbehind = after_sep || self.attr_lookbehind(k);
+            if lookbehind && is_simple_attr_byte(c) {
                 if let Some((an_end, v)) = self.fast_attr(k) {
                     if interest.any() {
                         self.record_attr(interest, k, an_end, Some(v));
                     }
                     k = self.skip_seps(v.end);
+                    after_sep = true;
                     continue;
                 }
             }
-            if !self.attr_lookbehind(k)
-                || c == b'>'
-                || c == b'/'
-                || self.enc.space_len(self.b, k) > 0
-            {
+            if !lookbehind || c == b'/' || self.enc.space_len(self.b, k) > 0 {
                 break;
             }
             let an_start = k;
@@ -427,6 +447,7 @@ impl<E: Enc> Scanner<'_, E> {
                 self.record_attr(interest, an_start, an_end, value);
             }
             k = self.skip_seps(k);
+            after_sep = false;
         }
 
         let (endpos, startend) = match self.at(k) {
@@ -452,7 +473,7 @@ impl<E: Enc> Scanner<'_, E> {
     /// value whose closing quote exists. `attrfind_tolerant` matches it the same way (the name
     /// stops at the `=`, `\s*=+\s*` takes that one `=`, and the quoted alternative wins), so
     /// `(name end, value)` is what the general path computes. `None` for anything else.
-    #[inline]
+    #[inline(always)]
     fn fast_attr(&self, k: usize) -> Option<(usize, Val)> {
         let b = self.b;
         let mut e = k;

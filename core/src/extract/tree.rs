@@ -82,11 +82,6 @@ const ID_SCRIPT: u32 = 1;
 const ID_STYLE: u32 = 2;
 const NO_DROP: usize = usize::MAX;
 
-#[inline]
-fn flags_of(id: u32) -> u8 {
-    KNOWN.get(id as usize).map_or(0, |&(_, f)| f)
-}
-
 /// Which attributes of the current start tag matter.
 #[derive(Clone, Copy)]
 pub(crate) struct Interest {
@@ -114,6 +109,16 @@ impl TagAttrs {
     pub(crate) fn clear(&mut self) {
         *self = TagAttrs::default();
     }
+}
+
+/// What the scanner keeps per interned name (index = id).
+#[derive(Clone, Copy)]
+struct NameInfo {
+    /// The packed name (`short_key`), 0 for longer names.
+    key: u64,
+    /// Open elements with this name (bs4's `open_tag_counter`).
+    open: u32,
+    flags: u8,
 }
 
 #[derive(Clone, Copy)]
@@ -159,9 +164,7 @@ pub(crate) struct Scanner<'a, E: Enc> {
     /// Lowercase ASCII names of at most 8 bytes, packed in a `u64` (names never contain NUL).
     short_names: U64Map,
     name_buf: Vec<u8>,
-    open_count: Vec<u32>,
-    /// `short_key` of each interned name (0 when it has none).
-    name_keys: Vec<u64>,
+    info: Vec<NameInfo>,
     void_closed: [u32; KNOWN.len()],
     stack: Vec<Open>,
     drop_at: usize,
@@ -238,10 +241,13 @@ impl<'a, E: Enc> Scanner<'a, E> {
             names,
             short_names,
             name_buf: Vec::with_capacity(32),
-            open_count: vec![0; KNOWN.len()],
-            name_keys: KNOWN
+            info: KNOWN
                 .iter()
-                .map(|&(n, _)| short_key(n).unwrap_or(0))
+                .map(|&(n, flags)| NameInfo {
+                    key: short_key(n).unwrap_or(0),
+                    open: 0,
+                    flags,
+                })
                 .collect(),
             void_closed: [0; KNOWN.len()],
             stack: Vec::with_capacity(256),
@@ -307,7 +313,7 @@ impl<'a, E: Enc> Scanner<'a, E> {
     }
 
     /// The lowercased name (`.lower()`), interned.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn intern_name(&mut self, start: usize, end: usize) -> u32 {
         let key = short_key_at(self.b, start, end);
         if let Some(id) = key.and_then(|k| self.short_names.get(k)) {
@@ -331,18 +337,22 @@ impl<'a, E: Enc> Scanner<'a, E> {
         if let Some(&id) = self.names.get(self.name_buf.as_slice()) {
             return id;
         }
-        let id = u32::try_from(self.open_count.len()).unwrap_or(u32::MAX);
+        let id = u32::try_from(self.info.len()).unwrap_or(u32::MAX);
         self.names.insert(self.name_buf.clone(), id);
         if let Some(k) = key {
             self.short_names.insert(k, id);
         }
-        self.open_count.push(0);
-        self.name_keys.push(key.unwrap_or(0));
+        self.info.push(NameInfo {
+            key: key.unwrap_or(0),
+            open: 0,
+            flags: 0,
+        });
         id
     }
 
     /// [`Self::intern_name`] for an end tag: most end tags close the current element, whose
     /// packed name is compared first.
+    #[inline(always)]
     pub(crate) fn intern_end_name(&mut self, start: usize, end: usize) -> u32 {
         if let (Some(k), Some(top)) = (short_key_at(self.b, start, end), self.stack.last()) {
             if top.key == k {
@@ -368,6 +378,9 @@ impl<'a, E: Enc> Scanner<'a, E> {
         }
     }
 
+    /// Keeps the value of an attribute that matters (names compared as `attrname.lower()`: no
+    /// non-ASCII character lowercases into these names).
+    #[inline]
     pub(crate) fn record_attr(
         &mut self,
         interest: Interest,
@@ -375,24 +388,24 @@ impl<'a, E: Enc> Scanner<'a, E> {
         name_end: usize,
         value: Option<Val>,
     ) {
-        let name = self.b.get(name_start..name_end).unwrap_or(&[]);
-        let v = value.unwrap_or(Val {
+        let b: &'a [u8] = self.b;
+        let name = b.get(name_start..name_end).unwrap_or(&[]);
+        let slot = match name.len() {
+            4 if interest.anchor && name.eq_ignore_ascii_case(b"href") => &mut self.tag_attrs.href,
+            5 if interest.anchor && name.eq_ignore_ascii_case(b"title") => {
+                &mut self.tag_attrs.title
+            }
+            10 if interest.anchor && name.eq_ignore_ascii_case(b"aria-label") => {
+                &mut self.tag_attrs.aria
+            }
+            5 if interest.class && name.eq_ignore_ascii_case(b"class") => &mut self.tag_attrs.class,
+            _ => return,
+        };
+        *slot = Some(value.unwrap_or(Val {
             start: name_end,
             end: name_end,
             quoted: false,
-        });
-        if interest.anchor {
-            if name.eq_ignore_ascii_case(b"href") {
-                self.tag_attrs.href = Some(v);
-            } else if name.eq_ignore_ascii_case(b"title") {
-                self.tag_attrs.title = Some(v);
-            } else if name.eq_ignore_ascii_case(b"aria-label") {
-                self.tag_attrs.aria = Some(v);
-            }
-        }
-        if interest.class && name.eq_ignore_ascii_case(b"class") {
-            self.tag_attrs.class = Some(v);
-        }
+        }));
     }
 
     /// An attribute's value as bs4 stores it: decoded, then `html.unescape`d. Borrowed from the
@@ -456,7 +469,13 @@ impl<'a, E: Enc> Scanner<'a, E> {
             self.stop_at(Stop::Depth, endpos);
             return;
         }
-        let flags = flags_of(id);
+        let (flags, key) = match self.info.get_mut(id as usize) {
+            Some(n) => {
+                n.open += 1;
+                (n.flags, n.key)
+            }
+            None => (0, 0),
+        };
         let idx = self.stack.len();
         let mut anchor = false;
         if !self.in_drop() {
@@ -478,16 +497,12 @@ impl<'a, E: Enc> Scanner<'a, E> {
         if flags & F_STRING != 0 {
             self.string_containers += 1;
         }
-        let key = self.name_keys.get(id as usize).copied().unwrap_or(0);
         self.stack.push(Open {
             id,
             flags,
             anchor,
             key,
         });
-        if let Some(c) = self.open_count.get_mut(id as usize) {
-            *c += 1;
-        }
         let void = flags & F_VOID != 0;
         if void && !startend {
             self.pop_to(id);
@@ -514,8 +529,8 @@ impl<'a, E: Enc> Scanner<'a, E> {
         if !self.in_drop() {
             self.kept_tags += 1;
         }
-        let swallowed =
-            flags_of(id) & F_VOID != 0 && self.void_closed.get(id as usize).is_some_and(|&c| c > 0);
+        let swallowed = self.flags(id) & F_VOID != 0
+            && self.void_closed.get(id as usize).is_some_and(|&c| c > 0);
         if swallowed {
             if let Some(c) = self.void_closed.get_mut(id as usize) {
                 *c -= 1;
@@ -543,8 +558,14 @@ impl<'a, E: Enc> Scanner<'a, E> {
         self.stop_offset = pos;
     }
 
+    #[inline]
+    fn flags(&self, id: u32) -> u8 {
+        self.info.get(id as usize).map_or(0, |n| n.flags)
+    }
+
+    #[inline(always)]
     fn pop_to(&mut self, id: u32) {
-        if self.open_count.get(id as usize).copied().unwrap_or(0) == 0 {
+        if self.info.get(id as usize).is_none_or(|n| n.open == 0) {
             return;
         }
         while let Some(top) = self.pop_one() {
@@ -554,11 +575,12 @@ impl<'a, E: Enc> Scanner<'a, E> {
         }
     }
 
+    #[inline]
     fn pop_one(&mut self) -> Option<u32> {
         let top = self.stack.pop()?;
         let idx = self.stack.len();
-        if let Some(c) = self.open_count.get_mut(top.id as usize) {
-            *c = c.saturating_sub(1);
+        if let Some(n) = self.info.get_mut(top.id as usize) {
+            n.open = n.open.saturating_sub(1);
         }
         if top.flags & F_CONTAINER != 0 {
             self.containers = self.containers.saturating_sub(1);
@@ -596,6 +618,7 @@ impl<'a, E: Enc> Scanner<'a, E> {
     }
 
     /// `handle_data` with raw bytes `start..end`.
+    #[inline]
     pub(crate) fn data_raw(&mut self, start: usize, end: usize) {
         if self.cdata.is_some() || !self.begin_piece() {
             return;
@@ -666,11 +689,18 @@ impl<'a, E: Enc> Scanner<'a, E> {
     }
 
     /// `endData`: the current string is complete.
+    #[inline(always)]
     fn end_data(&mut self) {
-        let state = std::mem::replace(&mut self.node, Node::Idle);
-        if state != Node::Collect {
-            return;
+        if self.node == Node::Collect {
+            self.end_collected_data();
+        } else {
+            self.node = Node::Idle;
         }
+    }
+
+    /// [`Self::end_data`] for a string that is collected.
+    fn end_collected_data(&mut self) {
+        self.node = Node::Idle;
         if let Some((s, e)) = self.node_range.take() {
             let b: &'a [u8] = self.b;
             let raw = b.get(s..e).unwrap_or(&[]);

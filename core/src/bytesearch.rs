@@ -35,16 +35,36 @@ pub(crate) fn in_table(table: &[bool; 256], c: u8) -> bool {
 }
 
 /// Position of the first `a` immediately followed by `b`.
+#[cfg(not(target_arch = "wasm32"))]
 #[inline]
 pub(crate) fn find_pair(a: u8, b: u8, hay: &[u8]) -> Option<usize> {
-    let mut from = 0;
-    loop {
-        let p = from + find1(a, hay.get(from..)?)?;
-        if hay.get(p + 1) == Some(&b) {
-            return Some(p);
+    memchr::memmem::find(hay, &[a, b])
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use swar::find_pair;
+
+/// Position of the first byte below 0x20 or above 0x7F (control characters, which include
+/// the ASCII line breaks, and the bytes of non-ASCII characters).
+#[inline]
+pub(crate) fn find_control_or_non_ascii(hay: &[u8]) -> Option<usize> {
+    use swar::{lane, word, HI, LO};
+    let mut chunks = hay.chunks_exact(8);
+    let mut base = 0;
+    for chunk in chunks.by_ref() {
+        let w = word(chunk);
+        // Lanes below 0x20 (exact for the lowest one), or with the high bit set.
+        let m = (w.wrapping_sub(LO.wrapping_mul(0x20)) & !w & HI) | (w & HI);
+        if m != 0 {
+            return Some(base + lane(m));
         }
-        from = p + 1;
+        base += 8;
     }
+    chunks
+        .remainder()
+        .iter()
+        .position(|&c| !(0x20..0x80).contains(&c))
+        .map(|p| base + p)
 }
 
 /// Position of the first `</` at or after the start of `hay`.
@@ -135,6 +155,37 @@ pub(crate) mod swar {
             .map(|p| base + p)
     }
 
+    /// Bit 7 of every zero byte of `x` is set, and nothing else (no false positives).
+    #[inline(always)]
+    pub(crate) fn exact_zero_mask(x: u64) -> u64 {
+        const LOW7: u64 = 0x7F7F_7F7F_7F7F_7F7F;
+        !((((x & LOW7).wrapping_add(LOW7)) | x) | LOW7)
+    }
+
+    /// First position of `a` immediately followed by `b`: every `a` of a word is tried without
+    /// restarting the search.
+    #[inline]
+    pub(crate) fn find_pair(a: u8, b: u8, hay: &[u8]) -> Option<usize> {
+        let ra = LO.wrapping_mul(u64::from(a));
+        let mut chunks = hay.chunks_exact(8);
+        let mut base = 0;
+        for chunk in chunks.by_ref() {
+            let mut m = exact_zero_mask(word(chunk) ^ ra);
+            while m != 0 {
+                let p = base + lane(m);
+                if hay.get(p + 1) == Some(&b) {
+                    return Some(p);
+                }
+                m &= m - 1;
+            }
+            base += 8;
+        }
+        let rem = chunks.remainder();
+        (0..rem.len())
+            .map(|j| base + j)
+            .find(|&p| hay.get(p) == Some(&a) && hay.get(p + 1) == Some(&b))
+    }
+
     /// First position of `a`, `b` or `c` in `hay`.
     #[inline]
     pub(crate) fn find3(a: u8, b: u8, c: u8, hay: &[u8]) -> Option<usize> {
@@ -183,6 +234,25 @@ mod tests {
                 assert_eq!(swar::find2(n, m, &hay), memchr::memchr2(n, m, &hay));
                 assert_eq!(swar::find3(n, m, o, &hay), memchr::memchr3(n, m, o, &hay));
                 assert_eq!(find_pair(n, m, &hay), memchr::memmem::find(&hay, &[n, m]));
+                assert_eq!(
+                    swar::find_pair(n, m, &hay),
+                    memchr::memmem::find(&hay, &[n, m])
+                );
+                assert_eq!(
+                    swar::find_pair(n, n, &hay),
+                    memchr::memmem::find(&hay, &[n, n])
+                );
+            }
+            assert_eq!(
+                find_control_or_non_ascii(&hay),
+                hay.iter().position(|&c| !(0x20..0x80).contains(&c))
+            );
+            for w in hay.chunks_exact(8) {
+                let x = swar::word(w);
+                let exact = swar::exact_zero_mask(x);
+                for (lane, &byte) in w.iter().enumerate() {
+                    assert_eq!(exact >> (8 * lane + 7) & 1 == 1, byte == 0);
+                }
             }
             assert_eq!(find_lt_slash(&hay), memchr::memmem::find(&hay, b"</"));
         }
@@ -192,6 +262,28 @@ mod tests {
             swar::partial_word(b"ab"),
             u64::from_le_bytes(*b"ab\0\0\0\0\0\0")
         );
+    }
+
+    #[test]
+    fn control_or_non_ascii_at_every_byte_and_lane() {
+        for special in 0..=255u8 {
+            for len in 1..=19 {
+                for at in 0..len {
+                    let mut hay = vec![b'x'; len];
+                    hay[at] = special;
+                    // A later control byte must not hide behind a borrow from an earlier lane.
+                    if at + 1 < len {
+                        hay[at + 1] = 0x00;
+                    }
+                    let want = hay.iter().position(|&c| !(0x20..0x80).contains(&c));
+                    assert_eq!(
+                        find_control_or_non_ascii(&hay),
+                        want,
+                        "{special:#x} {len} {at}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

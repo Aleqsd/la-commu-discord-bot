@@ -20,6 +20,7 @@ mod table;
 mod tokenizer;
 mod tree;
 
+use crate::bytesearch::find_control_or_non_ascii;
 use crate::{links, pystr, pyurl};
 use charset::Kind;
 
@@ -301,7 +302,9 @@ impl TextSink {
         let bytes = s.as_bytes();
         let mut start = 0;
         let mut i = 0;
-        while i < bytes.len() {
+        // Line breaks are control characters or start with a byte above 0x7F.
+        while let Some(off) = bytes.get(i..).and_then(find_control_or_non_ascii) {
+            i += off;
             let lb = pystr::utf8_line_break_len(bytes, i);
             if lb == 0 {
                 i += 1;

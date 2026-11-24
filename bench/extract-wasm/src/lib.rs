@@ -135,6 +135,13 @@ pub extern "C" fn wb_warmup() -> u32 {
     u32::try_from(la_commu_core::warmup::run() & 0xFFFF_FFFF).unwrap_or(u32::MAX)
 }
 
+/// The five steps of design 5.5 (`core::warmup::run_full`): [`wb_warmup`], then the response
+/// parsing, post-processing, keys and embeds. Reported for edge gate 5.7.4 d, not gated.
+#[no_mangle]
+pub extern "C" fn wb_warmup_full() -> u32 {
+    u32::try_from(la_commu_core::warmup::run_full() & 0xFFFF_FFFF).unwrap_or(u32::MAX)
+}
+
 /// The extractor part of the warm-up alone (step 1 of design 5.5), for comparison.
 #[no_mangle]
 pub extern "C" fn wb_warmup_extractor() -> u32 {

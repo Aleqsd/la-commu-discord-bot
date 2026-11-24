@@ -8,6 +8,8 @@
 // followed by the links section, which phase 2 builds, is reported beside it (not gated).
 //   cold                (bench-cold.mjs)         a fresh process per call, no warm-up
 //   cold after warm-up  (bench-cold-warmup.mjs)  fresh process, isolate warm-up, 200 ms wait, first call
+// Also reported, not gated: the five-step warm-up of design 5.5 (`core::warmup::run_full`,
+// bench-warmup.mjs, one fresh process per call), which edge gate 5.7.4 d may switch on.
 // Pass criteria: warm median <= 2.0 ms and max <= 3.0 ms per page; warm-up <= 5 ms; first
 // extraction after the warm-up <= 4 ms; no regression over 20 % against bench/baseline.json (a
 // value regresses when it is more than 20 % and more than 0.25 ms above the baseline: 0.25 ms is
@@ -146,6 +148,8 @@ async function main() {
   }
   const warmupMedian = median(warmups);
   const warmupMax = Math.max(...warmups);
+  const fullWarmups = Array.from({ length: COLD_RUNS }, () => nodeJson("bench-warmup.mjs", [wasm, "wb_warmup_full"])[0].ms);
+  const fullWarmupMedian = median(fullWarmups);
 
   const failures = [];
   console.log(
@@ -165,6 +169,10 @@ async function main() {
       failures.push(`${r.page}: first extraction after warm-up ${r.after_warmup_median.toFixed(2)} ms > ${LIMITS.afterWarmup} ms`);
   }
   console.log(`warm-up (core::warmup::run): median ${warmupMedian.toFixed(2)} ms, max ${warmupMax.toFixed(2)} ms`);
+  console.log(
+    `five-step warm-up (core::warmup::run_full, not gated; edge gate 5.7.4 d): median ${fullWarmupMedian.toFixed(2)} ms, ` +
+      `max ${Math.max(...fullWarmups).toFixed(2)} ms`,
+  );
   if (warmupMedian > LIMITS.warmup) failures.push(`warm-up ${warmupMedian.toFixed(2)} ms > ${LIMITS.warmup} ms`);
 
   const baselinePath = join(here, "baseline.json");
@@ -189,7 +197,11 @@ async function main() {
   }
   writeFileSync(
     join(resultsDir, "latest.json"),
-    JSON.stringify({ date: new Date().toISOString(), node: process.version, wasm_opt: Boolean(wasmOpt), rows, warmupMedian, warmupMax, failures }, null, 2),
+    JSON.stringify(
+      { date: new Date().toISOString(), node: process.version, wasm_opt: Boolean(wasmOpt), rows, warmupMedian, warmupMax, fullWarmupMedian, failures },
+      null,
+      2,
+    ),
   );
   if (failures.length) {
     console.log(`\nFAIL\n- ${failures.join("\n- ")}`);

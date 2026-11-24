@@ -22,6 +22,10 @@ use wasm_bindgen::JsValue;
 /// Isolate start (design 1.2, 5.5): a panic hook that logs `🛑 panic: {info}` before the
 /// runtime's own hook (which marks the instance for re-initialization), then the warm-up, which
 /// compiles the hot paths while the isolate starts instead of during the first request.
+///
+/// The warm-up is steps 1-2 of design 5.5 (`warmup::run`, gate 5.7.1's 5 ms). Edge gate 5.7.4 d
+/// switches this call to `warmup::run_full` (all five steps) when the first invocation is shown
+/// not to pay for start-up CPU (`docs/operations.md`).
 pub fn start() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {

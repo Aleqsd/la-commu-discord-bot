@@ -9,7 +9,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use crate::bytesearch::{byte_table, find1, find3, find_pair, in_table};
+use crate::bytesearch::{byte_table, find1, find3, in_table};
 use crate::pystr;
 use crate::unicode_tables::NFKC_NETLOC;
 
@@ -876,13 +876,6 @@ fn split_fragment(h: &str) -> &str {
     }
 }
 
-fn path_of(path_query: &str) -> &str {
-    match find1(b'?', path_query.as_bytes()) {
-        Some(i) => path_query.get(..i).unwrap_or(path_query),
-        None => path_query,
-    }
-}
-
 /// `x?` becomes `x`: `urlunsplit` drops an empty query.
 fn drop_empty_query(path_query: &str) -> &str {
     match find1(b'?', path_query.as_bytes()) {
@@ -926,21 +919,119 @@ fn concat(parts: &[&str]) -> String {
 static UNUSUAL_HREF: [bool; 256] =
     byte_table!(|c| matches!(c, 0..=0x1f | 0x7f | b';' | b'[' | b']' | b'\\'));
 
+#[inline]
+fn has_unusual_byte(b: &[u8]) -> bool {
+    b.iter().any(|&c| in_table(&UNUSUAL_HREF, c))
+}
+
+/// Byte classes for [`PathShape::of`]: 0 is any other byte.
+const C_UNUSUAL: u8 = 1;
+const C_HASH: u8 = 2;
+const C_QUERY: u8 = 3;
+const C_DOT: u8 = 4;
+const C_SLASH: u8 = 5;
+static HREF_CLASS: [u8; 256] = {
+    let mut table = [0u8; 256];
+    let mut rest: &mut [u8] = &mut table;
+    let mut c: u8 = 0;
+    while let [first, tail @ ..] = rest {
+        *first = match c {
+            0..=0x1f | 0x7f | b';' | b'[' | b']' | b'\\' => C_UNUSUAL,
+            b'#' => C_HASH,
+            b'?' => C_QUERY,
+            b'.' => C_DOT,
+            b'/' => C_SLASH,
+            _ => 0,
+        };
+        rest = tail;
+        c = c.wrapping_add(1);
+    }
+    table
+};
+
+/// Where the path, query and fragment of a relative or root-relative href end, found in one
+/// pass (what `split_fragment`, `path_of`, `has_dot_segment` and `//` searches compute).
+struct PathShape {
+    /// Start of the fragment (`#`), or the length.
+    fragment: usize,
+    /// The `?` that starts the query, when it comes before the fragment.
+    query: Option<usize>,
+    /// The path has a `.`.
+    dot: bool,
+    /// The path has `//`.
+    double_slash: bool,
+}
+
+impl PathShape {
+    /// `None` when the href has an unusual byte (see [`UNUSUAL_HREF`]).
+    #[inline]
+    fn of(b: &[u8]) -> Option<PathShape> {
+        let mut shape = PathShape {
+            fragment: b.len(),
+            query: None,
+            dot: false,
+            double_slash: false,
+        };
+        let mut in_path = true;
+        let mut prev = 0u8;
+        for (i, &c) in b.iter().enumerate() {
+            let class = HREF_CLASS.get(usize::from(c)).copied().unwrap_or(0);
+            if class != 0 {
+                match class {
+                    C_UNUSUAL => return None,
+                    C_HASH if shape.fragment == b.len() => {
+                        shape.fragment = i;
+                        in_path = false;
+                    }
+                    C_QUERY if in_path => {
+                        shape.query = Some(i);
+                        in_path = false;
+                    }
+                    C_DOT if in_path => shape.dot = true,
+                    C_SLASH if in_path && prev == b'/' => shape.double_slash = true,
+                    _ => {}
+                }
+            }
+            prev = c;
+        }
+        Some(shape)
+    }
+
+    /// The path (before the query and the fragment).
+    fn path<'h>(&self, h: &'h str) -> Option<&'h str> {
+        h.get(..self.query.unwrap_or(self.fragment))
+    }
+
+    /// The path and query without the fragment, minus an empty query's `?` (`urlunsplit` drops
+    /// it).
+    fn path_query<'h>(&self, h: &'h str) -> Option<&'h str> {
+        match self.query {
+            Some(q) if q + 1 == self.fragment => h.get(..q),
+            _ => h.get(..self.fragment),
+        }
+    }
+}
+
 impl FastBase {
     /// `Some(result)` when a fast path applies, `None` to use the full port.
     fn try_join<'h>(&self, h: &'h str) -> Option<Option<Joined<'h>>> {
         let b = h.as_bytes();
-        if b.iter().any(|&c| in_table(&UNUSUAL_HREF, c)) {
-            return None;
-        }
         let first = *b.first()?;
         match first {
-            b'#' => Some(
-                self.self_link
-                    .as_ref()
-                    .map(|_| Joined::Parts(Prefix::SelfLink, "")),
-            ),
+            b'#' => {
+                if has_unusual_byte(b) {
+                    return None;
+                }
+                Some(
+                    self.self_link
+                        .as_ref()
+                        .map(|_| Joined::Parts(Prefix::SelfLink, "")),
+                )
+            }
             b'/' if b.get(1) == Some(&b'/') => {
+                if has_unusual_byte(b) {
+                    return None;
+                }
                 // Scheme-relative `//netloc/...`: the base scheme, the href's netloc.
                 let rest = h.get(2..)?;
                 let end = find3(b'/', b'?', b'#', rest.as_bytes()).unwrap_or(rest.len());
@@ -956,14 +1047,11 @@ impl FastBase {
                 )))
             }
             b'/' => {
-                let path_query = split_fragment(h);
-                if has_dot_segment(path_of(path_query)) {
+                let shape = PathShape::of(b)?;
+                if shape.dot && has_dot_segment(shape.path(h)?) {
                     return None;
                 }
-                Some(Some(Joined::Parts(
-                    Prefix::Origin,
-                    drop_empty_query(path_query),
-                )))
+                Some(Some(Joined::Parts(Prefix::Origin, shape.path_query(h)?)))
             }
             b'?' => None,
             c if c.is_ascii_alphabetic() => {
@@ -981,8 +1069,13 @@ impl FastBase {
                             return None;
                         }
                         if scheme != "http" && scheme != "https" {
-                            // mailto:, javascript:, tel:, ftp:... never give an http(s) link.
+                            // mailto:, javascript:, tel:, ftp:... never give an http(s) link:
+                            // `urljoin` returns such an href unchanged, and removing tabs and
+                            // newlines elsewhere cannot change its clean scheme.
                             return Some(None);
+                        }
+                        if has_unusual_byte(b) {
+                            return None;
                         }
                         let after = h.get(i + 1..)?;
                         let rest = after.strip_prefix("//")?;
@@ -1011,19 +1104,16 @@ impl FastBase {
     }
 
     fn relative<'h>(&self, h: &'h str) -> Option<Option<Joined<'h>>> {
-        let path_query = split_fragment(h);
-        let path = path_of(path_query);
+        let shape = PathShape::of(h.as_bytes())?;
+        let path = shape.path(h)?;
         if path.is_empty()
             || path.starts_with('.')
-            || find_pair(b'/', b'/', path.as_bytes()).is_some()
-            || has_dot_segment(path)
+            || shape.double_slash
+            || (shape.dot && has_dot_segment(path))
         {
             return None;
         }
-        Some(Some(Joined::Parts(
-            Prefix::Dir,
-            drop_empty_query(path_query),
-        )))
+        Some(Some(Joined::Parts(Prefix::Dir, shape.path_query(h)?)))
     }
 }
 

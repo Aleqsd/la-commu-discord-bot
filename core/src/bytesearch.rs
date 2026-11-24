@@ -67,10 +67,36 @@ pub(crate) fn find_control_or_non_ascii(hay: &[u8]) -> Option<usize> {
         .map(|p| base + p)
 }
 
-/// Position of the first `</` at or after the start of `hay`.
+/// Whether the byte after `</` can begin `\s*NAME` for a name that starts with `first` (an ASCII
+/// lowercase letter): that letter in either case, whitespace (any byte that is not an ASCII
+/// letter, digit or punctuation could start one), or the end of the input.
+#[inline(always)]
+fn may_open_end_tag(next: Option<u8>, first: u8) -> bool {
+    match next {
+        Some(c) => (c | 0x20) == first || !c.is_ascii_graphic(),
+        None => true,
+    }
+}
+
+/// Position of the first `</` that may start `</\s*NAME`, where NAME starts with `first` (an
+/// ASCII lowercase letter): `</b>` in a script is skipped without leaving the search.
 #[inline]
-pub(crate) fn find_lt_slash(hay: &[u8]) -> Option<usize> {
-    find_pair(b'<', b'/', hay)
+pub(crate) fn find_end_tag_open(hay: &[u8], first: u8) -> Option<usize> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut from = 0;
+        loop {
+            let p = from + memchr::memmem::find(hay.get(from..)?, b"</")?;
+            if may_open_end_tag(hay.get(p + 2).copied(), first) {
+                return Some(p);
+            }
+            from = p + 2;
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        swar::find_end_tag_open(hay, first)
+    }
 }
 
 /// Position of the first `--` at or after the start of `hay`.
@@ -186,6 +212,32 @@ pub(crate) mod swar {
             .find(|&p| hay.get(p) == Some(&a) && hay.get(p + 1) == Some(&b))
     }
 
+    /// [`super::find_end_tag_open`] over words: every `<` of a word is tried in place.
+    #[inline]
+    pub(crate) fn find_end_tag_open(hay: &[u8], first: u8) -> Option<usize> {
+        let lt = LO.wrapping_mul(u64::from(b'<'));
+        let hit = |p: usize| {
+            hay.get(p + 1) == Some(&b'/') && super::may_open_end_tag(hay.get(p + 2).copied(), first)
+        };
+        let mut chunks = hay.chunks_exact(8);
+        let mut base = 0;
+        for chunk in chunks.by_ref() {
+            let mut m = exact_zero_mask(word(chunk) ^ lt);
+            while m != 0 {
+                let p = base + lane(m);
+                if hit(p) {
+                    return Some(p);
+                }
+                m &= m - 1;
+            }
+            base += 8;
+        }
+        let rem = chunks.remainder();
+        (0..rem.len())
+            .map(|j| base + j)
+            .find(|&p| hay.get(p) == Some(&b'<') && hit(p))
+    }
+
     /// First position of `a`, `b` or `c` in `hay`.
     #[inline]
     pub(crate) fn find3(a: u8, b: u8, c: u8, hay: &[u8]) -> Option<usize> {
@@ -226,7 +278,23 @@ mod tests {
         for _ in 0..20_000 {
             let len = (next() % 70) as usize;
             let alphabet = [b'a', b'<', b'&', b'"', 0x80, 0xff, 0x00, 0x01];
-            let hay: Vec<u8> = (0..len).map(|_| alphabet[(next() % 8) as usize]).collect();
+            let mut hay: Vec<u8> = (0..len).map(|_| alphabet[(next() % 8) as usize]).collect();
+            // Some end-tag openings: `</` then a letter, a space or the end.
+            for _ in 0..(next() % 3) {
+                if len > 0 {
+                    let at = (next() as usize) % len;
+                    let tail = [
+                        b'<',
+                        b'/',
+                        [b'A', b's', b'S', b' ', b'b'][(next() % 5) as usize],
+                    ];
+                    for (k, &c) in tail.iter().enumerate() {
+                        if let Some(slot) = hay.get_mut(at + k) {
+                            *slot = c;
+                        }
+                    }
+                }
+            }
             for (i, &n) in alphabet.iter().enumerate() {
                 assert_eq!(swar::find1(n, &hay), memchr::memchr(n, &hay));
                 let m = alphabet[(i + 3) % 8];
@@ -254,7 +322,18 @@ mod tests {
                     assert_eq!(exact >> (8 * lane + 7) & 1 == 1, byte == 0);
                 }
             }
-            assert_eq!(find_lt_slash(&hay), memchr::memmem::find(&hay, b"</"));
+            assert_eq!(
+                find_pair(b'<', b'/', &hay),
+                memchr::memmem::find(&hay, b"</")
+            );
+            for first in [b'a', b's'] {
+                let want = (0..hay.len()).find(|&p| {
+                    hay.get(p..p + 2) == Some(b"</")
+                        && may_open_end_tag(hay.get(p + 2).copied(), first)
+                });
+                assert_eq!(find_end_tag_open(&hay, first), want);
+                assert_eq!(swar::find_end_tag_open(&hay, first), want);
+            }
         }
         assert_eq!(find_dash_dash(b"a-b--c"), Some(3));
         assert_eq!(find_dash_dash(b"a-b-c-"), None);

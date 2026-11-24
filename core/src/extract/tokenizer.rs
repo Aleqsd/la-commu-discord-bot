@@ -10,7 +10,7 @@
 //! closes `name`, comments end at `--\s*>`, an unterminated construct at EOF becomes text, and
 //! an `&#` that starts no valid reference ends normal parsing.
 
-use crate::bytesearch::{byte_table, find1, find2, find_dash_dash, find_lt_slash, in_table};
+use crate::bytesearch::{byte_table, find1, find2, find_dash_dash, find_end_tag_open, in_table};
 
 use super::charset::table_char;
 use super::entities;
@@ -739,9 +739,13 @@ impl<E: Enc> Scanner<'_, E> {
     /// name and keeps the raw text going, which is what skipping them does.
     fn find_raw_close(&self, from: usize, raw: RawText) -> Option<usize> {
         let name = raw.name();
+        let first = name.first().copied().unwrap_or(b's');
         let mut from = from;
         loop {
-            let off = self.b.get(from..).and_then(find_lt_slash)?;
+            let off = self
+                .b
+                .get(from..)
+                .and_then(|r| find_end_tag_open(r, first))?;
             let p = from + off;
             let q = self.skip_ws(p + 2);
             if self

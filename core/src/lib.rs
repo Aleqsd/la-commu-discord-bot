@@ -16,6 +16,10 @@
     )
 )]
 
+pub mod links;
 pub mod pystr;
+pub mod pyurl;
+pub mod reference;
+pub mod ssrf;
 #[rustfmt::skip]
 pub mod unicode_tables;

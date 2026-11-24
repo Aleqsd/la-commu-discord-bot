@@ -258,25 +258,32 @@ pub(crate) mod swar {
             .find(|&p| hay.get(p) == Some(&a) && hay.get(p + 1) == Some(&b))
     }
 
-    /// [`super::find_end_tag_open`] over words: every `<` of a word is tried in place.
+    /// [`super::find_end_tag_open`] over 16-byte blocks: a block without `<` costs one cheap
+    /// test, and every `<` of a block is tried in place.
     #[inline]
     pub(crate) fn find_end_tag_open(hay: &[u8], first: u8) -> Option<usize> {
         let lt = LO.wrapping_mul(u64::from(b'<'));
         let hit = |p: usize| {
             hay.get(p + 1) == Some(&b'/') && super::may_open_end_tag(hay.get(p + 2).copied(), first)
         };
-        let mut chunks = hay.chunks_exact(8);
+        let mut chunks = hay.chunks_exact(16);
         let mut base = 0;
         for chunk in chunks.by_ref() {
-            let mut m = exact_zero_mask(word(chunk) ^ lt);
-            while m != 0 {
-                let p = base + lane(m);
-                if hit(p) {
-                    return Some(p);
+            let (lo, hi) = chunk.split_at_checked(8).unwrap_or((chunk, chunk));
+            let (a, b) = (word(lo) ^ lt, word(hi) ^ lt);
+            if zero_mask(a) | zero_mask(b) != 0 {
+                for (x, at) in [(a, base), (b, base + 8)] {
+                    let mut m = exact_zero_mask(x);
+                    while m != 0 {
+                        let p = at + lane(m);
+                        if hit(p) {
+                            return Some(p);
+                        }
+                        m &= m - 1;
+                    }
                 }
-                m &= m - 1;
             }
-            base += 8;
+            base += 16;
         }
         let rem = chunks.remainder();
         (0..rem.len())

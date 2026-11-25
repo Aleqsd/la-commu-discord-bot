@@ -523,8 +523,10 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
             if lease != self.lease_id {
                 // The continuation may not exist: take the lease back, so that this message's
                 // redelivery resumes at once instead of waiting for the lease to expire. A
-                // continuation that went out after all then finds the lease taken and waits.
-                // If this step fails too, the redelivery waits for the lease to expire (180 s).
+                // continuation that went out after all and has not planned yet then finds the
+                // lease taken and waits; one that has started keeps it (the Store refuses the
+                // take-back), and the redelivery waits for it. If this step fails too, the
+                // redelivery waits for the lease to expire (180 s).
                 let back = StepRequest {
                     lease_id: lease,
                     lease_to: Some(self.lease_id.to_string()),

@@ -292,6 +292,102 @@ fn a_continuation_that_could_not_be_sent_gives_the_lease_back() {
     );
 }
 
+/// Takes the first queued message whose body contains `needle`.
+fn take(w: &World, needle: &str) -> Queued {
+    let mut pending = w.queues.pending.borrow_mut();
+    let i = pending
+        .iter()
+        .position(|q| q.body.contains(needle))
+        .expect("a message");
+    pending.remove(i).unwrap()
+}
+
+/// The first finalize of a 40-job post hands over, and the continuation's send reports an
+/// error although the message went out. The continuation runs at once, beside the sender; a
+/// take-back step from the sender (if it sends one) lands `take_back_ms` later than it would.
+/// The sender is then delivered again. Returns the posts' nonces and the summary PATCHes.
+fn continuation_sent_despite_an_error(take_back_ms: u64) -> (Vec<String>, Vec<Value>, String) {
+    let w = forty_jobs();
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"t\":\"parse\""))
+    {
+        w.step();
+    }
+    let first = take(&w, "\"t\":\"finalize\"");
+    w.clock.set(first.due_ms);
+    w.store.latency_ms.set(5);
+    w.queues.fail_after_next.set(1);
+    w.store
+        .slow_body
+        .borrow_mut()
+        .push(("\"lease_to\"".into(), take_back_ms));
+    let ctx = w.ctx();
+    let first_meta = MessageMeta {
+        id: first.id.clone(),
+        attempts: 1,
+    };
+    let sender = flow::consume(&ctx, ConsumerQueue::Dispatch, &first.body, &first_meta);
+    let continuation = async {
+        loop {
+            let found = {
+                let mut pending = w.queues.pending.borrow_mut();
+                pending
+                    .iter()
+                    .position(|q| q.body.contains("\"lease\""))
+                    .map(|i| pending.remove(i).unwrap())
+            };
+            if let Some(c) = found {
+                let meta = MessageMeta {
+                    id: c.id.clone(),
+                    attempts: 1,
+                };
+                return flow::consume(&ctx, ConsumerQueue::Dispatch, &c.body, &meta).await;
+            }
+            w.clock.sleep(1).await;
+        }
+    };
+    let (sent, _) = run(&w.clock, join(sender, continuation));
+    if let Disposition::Retry { delay_s } = sent {
+        let mut again = first.clone();
+        again.attempts = 1;
+        again.due_ms = w.clock.now() + u64::from(delay_s) * 1000;
+        w.queues.pending.borrow_mut().push_back(again);
+    }
+    w.store.latency_ms.set(0);
+    w.drain();
+    let nonces = w
+        .discord
+        .all_posts()
+        .iter()
+        .map(|p| p["nonce"].as_str().unwrap().to_string())
+        .collect();
+    (nonces, w.discord.patches(), w.state(&id))
+}
+
+#[test]
+fn a_continuation_that_started_keeps_its_lease() {
+    // F6: the continuation's send reported an error after the message went out. Whenever the
+    // sender's take-back lands (before the continuation planned, while it posts, or after its
+    // final flush), one dispatcher posts each job once and one summary is sent.
+    for take_back_ms in [0, 2, 6, 12, 20, 40, 400] {
+        let (nonces, patches, state) = continuation_sent_despite_an_error(take_back_ms);
+        let unique: BTreeSet<&String> = nonces.iter().collect();
+        assert_eq!(
+            (nonces.len(), unique.len()),
+            (40, 40),
+            "take-back {take_back_ms} ms later"
+        );
+        assert_eq!(patches.len(), 1, "take-back {take_back_ms} ms later");
+        assert_eq!(patches[0]["embeds"][0]["fields"][0]["value"], "40");
+        assert_eq!(state, "closed");
+    }
+}
+
 #[test]
 fn a_dead_finalize_hands_its_lease_to_the_retry_at_once() {
     // F10: every delivery of a finalize planned (taking the lease under its message id), then

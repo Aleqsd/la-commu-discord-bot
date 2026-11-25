@@ -313,6 +313,8 @@ pub struct FakeStore {
     pub down: Rc<Cell<bool>>,
     /// Calls take this long.
     pub latency_ms: Rc<Cell<u64>>,
+    /// The next call whose body contains the text waits this much longer first (once).
+    pub slow_body: Rc<RefCell<Vec<(String, u64)>>>,
 }
 
 impl FakeStore {
@@ -330,6 +332,7 @@ impl FakeStore {
             fail_after: Rc::default(),
             down: Rc::default(),
             latency_ms: Rc::default(),
+            slow_body: Rc::default(),
         }
     }
 
@@ -359,6 +362,17 @@ impl StoreApi for FakeStore {
         let latency = self.latency_ms.get();
         if latency > 0 {
             self.clock.sleep(latency).await;
+        }
+        let extra = {
+            let body = String::from_utf8_lossy(&request.body);
+            let mut slow = self.slow_body.borrow_mut();
+            match slow.iter().position(|(n, _)| body.contains(n.as_str())) {
+                Some(i) => slow.remove(i).1,
+                None => 0,
+            }
+        };
+        if extra > 0 {
+            self.clock.sleep(extra).await;
         }
         self.calls.borrow_mut().push(request.route.clone());
         if self.down.get() {
@@ -423,6 +437,8 @@ pub struct FakeQueues {
     pub fail_next: Rc<Cell<u32>>,
     /// Sends that succeed before `fail_next` applies.
     pub pass_first: Rc<Cell<u32>>,
+    /// The next sends enqueue their messages, then report an error.
+    pub fail_after_next: Rc<Cell<u32>>,
     next_id: Rc<Cell<u64>>,
 }
 
@@ -434,6 +450,7 @@ impl FakeQueues {
             sent: Rc::default(),
             fail_next: Rc::default(),
             pass_first: Rc::default(),
+            fail_after_next: Rc::default(),
             next_id: Rc::new(Cell::new(1)),
         }
     }
@@ -484,6 +501,10 @@ impl QueueApi for FakeQueues {
                 attempts: 0,
                 dlq: false,
             });
+        }
+        if self.fail_after_next.get() > 0 {
+            self.fail_after_next.set(self.fail_after_next.get() - 1);
+            return Err(QueueError("injected failure after the send".into()));
         }
         Ok(())
     }

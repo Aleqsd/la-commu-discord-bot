@@ -2241,6 +2241,129 @@ fn a_handover_gives_the_continuation_a_lease_of_its_own() {
 }
 
 #[test]
+fn a_take_back_is_refused_once_the_continuation_has_started() {
+    // F6: a sender whose continuation's send reported an error takes its lease back
+    // (`lease_to`). The send may have gone out after all: once the continuation has planned it
+    // may be posting, and after its final flush it is sending the summary, so the take-back is
+    // refused in both cases; the sender's redelivery then waits behind it.
+    let store = new_store();
+    let issue = |seq: u32| StepDone {
+        seq,
+        kind: DoneKind::Issue,
+        key: None,
+        line: format!("issue {seq}"),
+    };
+    let hand_over = |rid: &str, lease: &str, done: Option<StepDone>, now: i64| -> String {
+        match step(
+            &store,
+            &StepRequest {
+                rid: rid.into(),
+                lease_id: lease.into(),
+                done,
+                flush: true,
+                handover: true,
+                ..StepRequest::default()
+            },
+            now,
+        ) {
+            StepResponse::Ok {
+                lease: Some(lease), ..
+            } => lease,
+            other => panic!("{other:?}"),
+        }
+    };
+    let take_back = |rid: &str, from: &str, to: &str, now: i64| -> StepResponse {
+        step(
+            &store,
+            &StepRequest {
+                rid: rid.into(),
+                lease_id: from.into(),
+                lease_to: Some(to.into()),
+                ..StepRequest::default()
+            },
+            now,
+        )
+    };
+    // Before the continuation plans: the sender takes the lease back, and the continuation
+    // waits behind it.
+    ready_request(&store, "345", json!([{}, {}, {}]), T);
+    plan(&store, "345", "m1", T);
+    let cont = hand_over("345", "m1", Some(issue(0)), T);
+    assert!(matches!(
+        take_back("345", &cont, "m1", T + 10),
+        StepResponse::Ok { lease: Some(ref l), .. } if l == "m1"
+    ));
+    assert!(matches!(
+        plan(&store, "345", &cont, T + 20),
+        PlanResponse::Busy { .. }
+    ));
+    // Once the continuation has planned (and reserved a job it may now be posting): refused,
+    // and its commit goes through.
+    ready_request(&store, "346", json!([{}, {}, {}]), T);
+    plan(&store, "346", "m1", T);
+    let cont = hand_over("346", "m1", Some(issue(0)), T);
+    assert!(matches!(
+        plan(&store, "346", &cont, T + 10),
+        PlanResponse::Ok(_)
+    ));
+    reserve(&store, "346", &cont, 1, vec!["k1".into()], None, T + 20);
+    assert_eq!(
+        take_back("346", &cont, "m1", T + 30),
+        StepResponse::LeaseLost
+    );
+    assert_eq!(
+        text(&store, "SELECT lease_id FROM requests WHERE id = '346'"),
+        cont
+    );
+    reserve(
+        &store,
+        "346",
+        &cont,
+        2,
+        vec!["k2".into()],
+        Some(posted("k1", 1, "• one")),
+        T + 40,
+    );
+    assert!(matches!(
+        plan(&store, "346", "m1", T + 15_000),
+        PlanResponse::Busy { .. }
+    ));
+    // After the continuation's final flush (cursor at the end, summary on its way): refused.
+    let StepResponse::Ok {
+        outcomes: Some(_), ..
+    } = step(
+        &store,
+        &StepRequest {
+            rid: "346".into(),
+            lease_id: cont.clone(),
+            done: Some(posted("k2", 2, "• two")),
+            flush: true,
+            outcomes: true,
+            ..StepRequest::default()
+        },
+        T + 50,
+    )
+    else {
+        panic!("no final step")
+    };
+    assert_eq!(
+        take_back("346", &cont, "m1", T + 60),
+        StepResponse::LeaseLost
+    );
+    let closed: OkResponse = call(
+        &store,
+        "close",
+        &CloseRequest {
+            rid: "346".into(),
+            lease_id: cont.clone(),
+            delivered: true,
+        },
+        T + 70,
+    );
+    assert!(closed.ok);
+}
+
+#[test]
 fn the_final_step_answers_every_recorded_outcome() {
     // F6 step 6: the summary comes from the Store's outcome lines, read by the final step, not
     // from the copy in the plan.

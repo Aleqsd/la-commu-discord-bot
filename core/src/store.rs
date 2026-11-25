@@ -226,6 +226,14 @@ impl RequestRow {
     fn live_lease(&self, now: i64) -> bool {
         self.lease_id.is_some() && self.lease_until > now
     }
+
+    /// The last chunk ended with a handover (`/step {handover}`) and no continuation has
+    /// planned since: nobody dispatches. A continuation's `/plan` opens a chunk again, and the
+    /// final flush, after which the summary is still being sent, leaves the cursor at
+    /// `jobs_total`.
+    fn between_chunks(&self) -> bool {
+        !self.plan_open && self.cursor < self.jobs_total
+    }
 }
 
 /// The light columns of a source row.
@@ -1253,11 +1261,18 @@ impl<S: Sql> Store<S> {
     /// `handover` replaces the lease with a fresh id for a continuation and `lease_to` gives it
     /// to a named id (both only for the holder: the compare-and-set below), so a lease id is
     /// always carried by one message. `outcomes` answers with every outcome line recorded.
+    ///
+    /// `lease_to` (a sender taking its lease back from a continuation it could not send) is
+    /// refused once the continuation has started: it may be posting, or sending the summary
+    /// after its final flush, and a second dispatcher would post its jobs again.
     fn step(&self, req: &StepRequest, now: i64) -> R<StepResponse> {
         let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
             return Ok(StepResponse::LeaseLost);
         };
         if r.lease_id.as_deref() != Some(req.lease_id.as_str()) {
+            return Ok(StepResponse::LeaseLost);
+        }
+        if req.lease_to.is_some() && !r.between_chunks() {
             return Ok(StepResponse::LeaseLost);
         }
         let done_applies = match &req.done {

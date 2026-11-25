@@ -61,6 +61,9 @@
 - Tests are native (`cargo test --workspace`, Windows included) and never call Discord, OpenAI or Cloudflare: flows use
   the fakes in `core/tests/common/`, the Store runs over rusqlite.
 - Add a test for every behaviour change; golden-vector groups must all stay consumed (`golden_vectors.rs` checks it).
+- `core/tests/chaos.rs` sweeps seeded fault-injection runs (racing requests, Store/Queue/Discord faults, kills, lost
+  acks) and must find no anomaly; run the long sweep (`cargo test --release --test chaos -- --ignored`, more seeds
+  with `CHAOS_SEEDS`) after any change to the flows or the Store.
 - Validate glue changes with `wrangler dev` and the dev scripts in dry-run mode.
 
 ## Commit & Pull Request Guidelines

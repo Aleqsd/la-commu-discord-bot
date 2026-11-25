@@ -64,7 +64,8 @@ impl Clock {
         self.0.slept.borrow().clone()
     }
 
-    fn earliest(&self) -> Option<u64> {
+    /// The earliest pending sleep deadline (the chaos simulator advances time to it).
+    pub fn earliest(&self) -> Option<u64> {
         self.0.sleepers.borrow().iter().map(|(d, _)| *d).min()
     }
 }

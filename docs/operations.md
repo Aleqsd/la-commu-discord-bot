@@ -97,10 +97,12 @@ the dropped dead letters, the failed admission undos and the DLQ give-ups below,
   for 15 minutes only. A request finalized later (typically at its 2-hour hard stop, after a lost source) can then
   post the job a second time. The same happens when the DLQ gives the request up before that job was recorded.
   The `safety-nets` chaos profile (lost source messages, crashing timers, 2 % Store faults, kills) sees it in 2 runs
-  of 3,000, and the profiles with heavy faults and dead letters under new ids in 2 (`heavy-lost+new-ids`) and 2
-  (`everything-max`) of 3,000; other profiles never did. Not fixed, because each remedy costs more than it saves:
-  keeping such a reservation fresh longer (24 h, or while its request is open)
-  gives false "already posted" notes for jobs that were not posted, beyond the 15 minutes the design accepts;
+  of 3,000, and the profiles with heavy faults and dead letters under new ids in 2 (`heavy-lost+new-ids`) and 3
+  (`everything-max`) of 3,000; the profiles whose dispatches stay open for hours between long 429s, with deliveries
+  killed right after a post, in 13 (`x4-intermittent`), 12 (`x4-everything`), 6 (`x4-intermittent-high`) and 1
+  (`x4-heavy-copies`) of 3,000; other profiles never did. Not fixed, because each remedy costs more than it saves:
+  keeping such a reservation fresh longer (24 h, or while its request is open) gives false "already posted" notes
+  for jobs that were not posted, beyond the 15 minutes the design accepts;
   counting a crash only when the dead delivery had reserved the job makes a deterministic crash before the first
   reservation of a chunk loop until the DLQ closes the request without a summary, instead of skipping one job; and
   recording a failed delivery as clean (so that it never counts) keeps re-posting the job under its nonce for as
@@ -124,8 +126,9 @@ the dropped dead letters, the failed admission undos and the DLQ give-ups below,
   the 48 h GC when that timer has already run; if it carried the give-up, `🪦 Gave up` is never logged. A sender
   whose handover answer was lost and whose dead letter is dropped also leaves its continuation's lease holding the
   request for up to 3 minutes. The chaos profiles see it in up to 2 runs of 100 with heavy Store faults
-  (`handover+heavy` 5, `heavy-lost+new-ids` 15, `everything-max` 47 of 3,000), and with Store outages of 30-150 s,
-  in which every delivery of a dead letter can fail (`outage` 11, `outage-lost` 33, `r3-outage+new-ids` 4 of 3,000).
+  (`handover+heavy` 4, `heavy-lost+new-ids` 16, `everything-max` 50, `x4-everything` 49, `x4-heavy-copies` 10,
+  `x4-persist-any-heavy` 4, `r3-fork+new-ids` 1 of 3,000), and with Store outages of 30-150 s, in which every
+  delivery of a dead letter can fail (`outage` 11, `outage-lost` 34, `r3-outage+new-ids` 3 of 3,000).
 - **A dead letter with a new message id can hold a request back for up to 3 minutes.** A finalize sent without a
   lease (when the request became ready, or by a timer) is recognised by its message id: when it held the lease, or
   handed the request over and died before sending its continuation, its dead letter frees the lease at once. With a

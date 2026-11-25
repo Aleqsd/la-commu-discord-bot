@@ -13,7 +13,7 @@ never printed; nothing in this repository holds a real value.
 | Queue `lacommu-sources` | Page fetch and extraction (`fetch`), then the OpenAI call and post-processing (`parse`); CPU probes |
 | Queue `lacommu-dispatch` | `finalize`: posting jobs to the team channels and the summary (post), the preview embed (preview) |
 | Queue `lacommu-timers` | The 13-minute interim message and the 2-hour collection hard stop |
-| Queue `lacommu-dlq` | Dead letters of the three queues above, consumed: a dead source ends with an "internal error" note, a dead finalize gets one more try and the next one closes the request without a summary (`🪦 Gave up`). Two kinds of dead finalize are not counted. One that handed the request over to a continuation that has not started: the Store frees the continuation's lease, and the continuation or the retry, whichever comes first, resumes the request. One that carried no lease while another finalize holds a live one: it gets one more try, at most 3 per job; past that it is counted like any other (see "Known residuals"). A dead letter delivered again gets the same answer. A dead timer still runs its stage (a dead 13-minute timer schedules the 2-hour hard stop without the interim message; a dead hard stop abandons the unfinished sources) |
+| Queue `lacommu-dlq` | Dead letters of the three queues above, consumed: a dead source ends with an "internal error" note, a dead finalize gets one more try and the next one closes the request without a summary (`🪦 Gave up`). A dead finalize is counted only when it held the request's lease, or when nobody holds a live one, so the DLQ never closes a request under a live lease. One that handed the request over to a continuation that has not started frees the continuation's lease, and the continuation or the retry, whichever comes first, resumes the request; one that did not hold the lease while another finalize holds a live one gets one more try that waits behind that lease (a running holder finishes the request; if the holder is dead, the retry resumes the request once its lease expires). Neither is counted. Each retry, like the copy a busy finalize sends of itself, carries a lease of its own (`retry-{n}`, `copy-{n}`), so its own dead letter is recognised whatever message id Queues gives it. A dead letter delivered again gets the same answer. A dead timer still runs its stage (a dead 13-minute timer schedules the 2-hour hard stop without the interim message; a dead hard stop abandons the unfinished sources) |
 | Public URL | `https://la-commu-discord-bot.aleqsd.workers.dev` (`workers_dev: true`, no routes; `preview_urls: false`, so versions get no preview URL) |
 
 ### Secrets and vars
@@ -86,8 +86,8 @@ The parity check and the golden vectors expect these differences (design 8.4); a
 
 ### Known residuals
 
-What the bot accepts under faults (Store answers lost, invocations killed). `core/tests/chaos.rs` counts the first,
-the bounded give-up and the dropped dead letters below, and flags anything else:
+What the bot accepts under faults (Store answers lost, invocations killed). `core/tests/chaos.rs` counts the first
+and the dropped dead letters below, and flags anything else:
 
 - **A job posted but never committed can be posted again after 15 minutes.** A delivery that posted a job and
   died before recording it (a kill, or a Store call that failed before it applied) leaves the job's reservation;
@@ -97,8 +97,9 @@ the bounded give-up and the dropped dead letters below, and flags anything else:
   for 15 minutes only. A request finalized later (typically at its 2-hour hard stop, after a lost source) can then
   post the job a second time. The same happens when the DLQ gives the request up before that job was recorded.
   The `safety-nets` chaos profile (lost source messages, crashing timers, 2 % Store faults, kills) sees it in 2 runs
-  of 3,000, and `new-ids+deaths` (below) in about 1 run of 100; other profiles never did. Not fixed, because each
-  remedy costs more than it saves: keeping such a reservation fresh longer (24 h, or while its request is open)
+  of 3,000, and the profiles with heavy faults and dead letters under new ids in 2 (`heavy-lost+new-ids`) and 4
+  (`everything-max`) of 3,000; other profiles never did. Not fixed, because each remedy costs more than it saves:
+  keeping such a reservation fresh longer (24 h, or while its request is open)
   gives false "already posted" notes for jobs that were not posted, beyond the 15 minutes the design accepts;
   counting a crash only when the dead delivery had reserved the job makes a deterministic crash before the first
   reservation of a chunk loop until the DLQ closes the request without a summary, instead of skipping one job; and
@@ -106,30 +107,29 @@ the bounded give-up and the dropped dead letters below, and flags anything else:
   long as the Store fails, past Discord's few-minute nonce window.
 - **Lost Store answers count as crashed chunks.** The Store cannot tell a delivery that died from one that lost
   the `/plan` or `/step` answer; two such at one job make it poison although it was never posted (it is reported
-  as "Couldn't post a job from …" and can be re-posted with `/jobbot post`).
+  as "Couldn't post a job from …" and can be re-posted with `/jobbot post`), and one such at the job where a
+  rate-limited dispatch gives up keeps that job's reservation (below).
 - **An admission whose five undo attempts all fail** (the Store unreachable for about 7.5 s) holds its rate slot
   and shows in `/admin/requests` until the 48 h GC (`🚫 Could not release the admission of interaction {id}`).
 - **A job whose re-post fails after a crash** is reported failed although the first post may be in the channel;
-  its reservation stops other requests for 15 minutes. The same when its re-posts are rate-limited until the
-  dispatch gives up (5 continuations without a post): the summary says ``Failed to post `{title}` to #{channel}:
-  Discord kept rate-limiting the bot`` and the job keeps its reservation.
-- **A request whose finalizes keep dying at one job can be given up while a finalize holds its lease.** A dead
-  finalize that carried no lease, while another finalize holds a live lease, may be that holder itself (if Queues
-  gives dead letters new message ids, the Store cannot match them). It gets one more try that is not counted, at
-  most 3 times per job; the next one is counted like any other (the request's one more try, then the give-up,
-  `🪦 Gave up on request {id}`) although the lease still looks live. Answering nothing instead left a dead holder's
-  request dispatching with no message until the 48 h GC, and sparing without a bound would loop when every
-  finalize dies at that job. The `new-ids+deaths` chaos profile (new ids, 45 % of the finalizes dying right after
-  `/plan`) sees such a give-up in about 5 runs of 100, nearly always after the lease holder itself had died: once in
-  3,000 runs the holder was still running, and the request lost its summary.
+  its reservation stops other requests for 15 minutes. The same when a delivery died at that job (whether it had
+  planned there or reached it after committing earlier jobs) and the re-posts are rate-limited until the dispatch
+  gives up (5 continuations without a post): the summary says ``Failed to post `{title}` to #{channel}: Discord
+  kept rate-limiting the bot`` and the job keeps its reservation.
 - **A dead letter whose three DLQ deliveries all fail is dropped by Queues** (`max_retries` 2 on `lacommu-dlq`): if
-  it carried a request's retry, the request stays dispatching until the 48 h GC; if it carried the give-up,
-  `🪦 Gave up` is never logged. The `handover+heavy` chaos profile (15 % Store failures, 3 % kills) sees it in
-  about 1 run of 100.
-- **A dead letter with a new message id can hold a request back for up to 3 minutes.** A finalize that handed the
-  request over and died before sending its continuation is recognised by its message id; with a new id, its
-  retry waits for the continuation's lease to expire (180 s). With kept ids the chaos profiles never see a
-  request held that way for more than 49 s.
+  it carried a request's retry, the request stays dispatching until its 13-minute timer sends a finalize, or until
+  the 48 h GC when that timer has already run; if it carried the give-up, `🪦 Gave up` is never logged. A sender
+  whose handover answer was lost and whose dead letter is dropped also leaves its continuation's lease holding the
+  request for up to 3 minutes. The chaos profiles see it in about 1 run of 100 with heavy Store faults
+  (`handover+heavy` 24, `heavy-lost+new-ids` 40 of 3,000), and with Store outages of 30-150 s, in which every
+  delivery of a dead letter can fail (`outage` 11, `outage-lost` 38 of 3,000).
+- **A dead letter with a new message id can hold a request back for up to 3 minutes.** A finalize sent without a
+  lease (when the request became ready, or by a timer) is recognised by its message id: when it held the lease, or
+  handed the request over and died before sending its continuation, its dead letter frees the lease at once. With a
+  new id the Store cannot tell it from another finalize, so its retry, not counted, waits for that lease to expire
+  (180 s). Busy copies, continuations and retries carry a lease of their own and are recognised either way. With
+  kept ids the chaos profiles never see a request held that way for more than 49 s outside a Store outage (during
+  one, nothing can take the lease back until the Store answers again).
 
 ## 2. Resources, secrets and the first deploy
 
@@ -296,7 +296,7 @@ from …" in both bots; posters (`image:`) of those offers work.
   | DEBUG | `📨 Re-sending {n} claimed source(s) and the finalize of request {id}` (a redelivery after a failed hand-off) |
   | ERROR | `🔌 Discord refused the bot ({status}); no more calls in this dispatch` |
   | ERROR | `🧨 Skipped job {seq} of request {id} after 2 crashed deliveries` |
-  | ERROR | `🪦 Dead-lettered {t} for request {id} after {n} deliveries` (once per delivery of the dead letter), `🪦 Gave up on request {id}`. A dead letter delivered again (a lost Store answer or a failed send) gets the same answer from the Store: its retry is not counted a second time, and a give-up is answered and logged again |
+  | ERROR | `🪦 Dead-lettered {t} for request {id} after {n} deliveries` (once per delivery of the dead letter), `🪦 Gave up on request {id}` (never while another finalize holds a live lease). A dead letter delivered again (a lost Store answer or a failed send) gets the same answer from the Store: its retry is not counted a second time, and a give-up is answered and logged again |
   | ERROR | `🛑 Invalid configuration: {error}`, `🛑 panic: {info}`, `🛑 Unreadable message on {queue}: {e}` |
   | ERROR | `🛑 Store transaction failed on {route}: {e}` (the Store could not open or commit a route's transaction; the caller gets a 500 and retries) |
   | WARNING | `⚠️ Ignoring {name} outside DEV_MODE`, `⚠️ Store schema v{n} is newer than this code (v{m})` |
@@ -333,13 +333,15 @@ from …" in both bots; posters (`image:`) of those offers work.
 never changes after the first deploy; DO data is unaffected and the additive-schema rule keeps old code working (a
 newer stored schema only logs `⚠️ Store schema v{n} is newer than this code`).
 
-Schema v2 added three columns to `requests` (`lease_prev`, `dlq_spared`, `dlq_last`). The first start of the Store
+Schema v2 added three columns to `requests` (`lease_prev`, `dlq_last`, `died_cursor`). The first start of the Store
 after the deploy adds any that are missing with `ALTER TABLE … ADD COLUMN` (checked on every start, so a half-done
 upgrade completes and nothing is added twice); no row is rewritten, and the history is untouched. Code of schema v1
 (the first deploy, `01b8dfe`) names its columns and ignores the new ones: after a rollback to it, each start of the
 Store logs `⚠️ Store schema v2 is newer than this code (v1)` and everything else works as before.
 
-**Queued messages** keep their format (`v: 1`) across versions.
+**Queued messages** keep their format (`v: 1`) across versions. A `finalize` may carry a lease minted by the Store
+(`cont-{n}` for a continuation, `copy-{n}` for a busy finalize's copy, `retry-{n}` for a dead letter's retry); the
+first deployed version reads any of them as it reads a continuation's.
 
 ## 10. Local development
 

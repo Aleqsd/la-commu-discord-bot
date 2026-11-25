@@ -32,7 +32,7 @@ pub const MIN_BUDGET_PER_JOB: u32 = 20;
 /// Continue in a new message after this much wall time.
 pub const MAX_CHUNK_MS: u64 = 10 * 60_000;
 /// Give up after this many continuations without a post (STR-N13), counted by the Store for
-/// every finalize of the request (`Plan::stalls`).
+/// every finalize of the request since its last post (`Plan::stalls`).
 pub const MAX_STALLS: u8 = 5;
 /// A cached channel is re-verified after this long.
 pub const CHANNEL_TTL_MS: i64 = 24 * 3_600_000;

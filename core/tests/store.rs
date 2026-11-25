@@ -1659,14 +1659,14 @@ fn reopening_with_a_newer_version_warns() {
             Store::open(Sqlite::new(rusqlite::Connection::open(&path).unwrap())).unwrap();
         store
             .sql()
-            .exec("UPDATE meta SET v = '3' WHERE k = 'schema_version'", &[])
+            .exec("UPDATE meta SET v = '4' WHERE k = 'schema_version'", &[])
             .unwrap();
     }
     let (store, warnings) =
         Store::open(Sqlite::new(rusqlite::Connection::open(&path).unwrap())).unwrap();
     assert_eq!(
         warnings,
-        ["⚠️ Store schema v3 is newer than this code (v2)"]
+        ["⚠️ Store schema v4 is newer than this code (v3)"]
     );
     // It still works.
     assert!(matches!(
@@ -4085,12 +4085,13 @@ fn stall_over(store: &Store<Sqlite>, rid: &str, lease: &str, stall: bool, now: i
 }
 
 #[test]
-fn stalls_are_counted_at_the_cursor_for_every_finalize_of_a_request() {
-    // F6 step 4: the Store counts the rate-limited handovers (`stall`) at the cursor, and every
-    // finalize of the request reads the count at `/plan`: a continuation, a timer's finalize or
-    // a busy copy taking over, a dead letter's retry. A handover that is not a stall (the call
-    // budget or the chunk's size ran out after progress) adds nothing; a step that moves the
-    // cursor ends the stall (the count kept with the old cursor reads 0).
+fn stalls_are_counted_since_the_last_post_for_every_finalize_of_a_request() {
+    // F6 step 4: the Store counts the rate-limited handovers (`stall`) since the request's last
+    // post, and every finalize of the request reads the count at `/plan`: a continuation, a
+    // timer's finalize or a busy copy taking over, a dead letter's retry. A handover that is
+    // not a stall (the call budget or the chunk's size ran out after progress) adds nothing; a
+    // post ends the stall (the count kept with the old number of posts reads 0), a job reported
+    // without a post does not.
     let store = new_store();
     ready_request(&store, "420", json!([{}, {}, {}]), T);
     assert_eq!(plan_stalls(&store, "420", "m0", T), Some(0));
@@ -4116,7 +4117,7 @@ fn stalls_are_counted_at_the_cursor_for_every_finalize_of_a_request() {
         ),
         (3, 0)
     );
-    // c4 posts job 0: its commit moves the cursor, and the stall is over.
+    // c4 posts job 0: its commit records a post, and the stall is over.
     reserve(
         &store,
         "420",
@@ -4140,7 +4141,8 @@ fn stalls_are_counted_at_the_cursor_for_every_finalize_of_a_request() {
     // A stall at job 1 counts from 1, whatever the count at job 0 was.
     let c6 = stall_over(&store, "420", &c5, true, later + 9_000);
     assert_eq!(plan_stalls(&store, "420", &c6, later + 10_000), Some(1));
-    // A job reported without a post (a missing channel, a duplicate) moves the cursor too.
+    // A job reported without a post (a missing channel, a duplicate, a poison skip) moves the
+    // cursor, but the dispatch still has not posted: the count goes on.
     step(
         &store,
         &StepRequest {
@@ -4157,7 +4159,17 @@ fn stalls_are_counted_at_the_cursor_for_every_finalize_of_a_request() {
         later + 11_000,
     );
     let c7 = stall_over(&store, "420", &c6, true, later + 12_000);
-    assert_eq!(plan_stalls(&store, "420", &c7, later + 13_000), Some(1));
+    assert_eq!(plan_stalls(&store, "420", &c7, later + 13_000), Some(2));
+    // Version 2's count at the cursor is kept beside it, for a rollback.
+    assert_eq!(
+        (
+            int(&store, "SELECT stalls FROM requests WHERE id = '420'"),
+            int(&store, "SELECT stall_cursor FROM requests WHERE id = '420'"),
+            int(&store, "SELECT req_stalls FROM requests WHERE id = '420'"),
+            int(&store, "SELECT stall_posts FROM requests WHERE id = '420'")
+        ),
+        (1, 2, 2, 1)
+    );
     // An older Worker's step has no `stall`: its handover counts nothing (its continuation
     // carries the count instead).
     let old = json!({"rid": "420", "lease_id": c7, "flush": true, "handover": true});
@@ -4168,7 +4180,16 @@ fn stalls_are_counted_at_the_cursor_for_every_finalize_of_a_request() {
     else {
         panic!("{answer:?}")
     };
-    assert_eq!(plan_stalls(&store, "420", &c8, later + 15_000), Some(1));
+    assert_eq!(plan_stalls(&store, "420", &c8, later + 15_000), Some(2));
+    // A count that version 2 kept alone (a rollback, then a roll-forward) is not lost.
+    store
+        .sql()
+        .exec(
+            "UPDATE requests SET stalls = 4, req_stalls = 1 WHERE id = '420'",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(plan_stalls(&store, "420", &c8, later + 16_000), Some(4));
 }
 
 #[test]

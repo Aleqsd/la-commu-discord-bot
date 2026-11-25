@@ -786,6 +786,67 @@ fn persistent_long_429s_end_in_a_give_up_whatever_finalize_takes_over() {
 }
 
 #[test]
+fn poison_skips_do_not_restart_the_stall_count() {
+    // F6 step 4 (STR-N13): the dispatch gives up after 5 rate-limited continuations without a
+    // post, counted for the request since its last post. The count was kept with the cursor,
+    // so a job that moved the cursor without a post started it again: here every channel post
+    // gets a long 429, and after 4 stalls at a job two deliveries die at its reservation, so the
+    // job is skipped as poison. The dispatch went on with 4 + 4 + 5 rate-limited chunks (two
+    // poison skips) before giving up, and with persistent 429s and dying deliveries for hours.
+    // The fifth stall since the last post gives up now, whatever job it met.
+    let w = World::new();
+    w.discord.script(
+        HttpMethod::Post,
+        "/channels/1/messages",
+        (0..200).map(|_| long_429(30.0)).collect(),
+    );
+    w.openai.push(openai_jobs(json!([
+        job("A", "art"),
+        job("B", "art"),
+        job("C", "art")
+    ])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    let cursor = || {
+        w.store
+            .int(&format!("SELECT cursor FROM requests WHERE id = '{id}'"))
+    };
+    let mut armed = Vec::new();
+    let (mut posts_before_job, mut posts_prev, mut last_cursor) = (0, 0, 0);
+    let mut deliveries = 0;
+    while w.state(&id) != "closed" {
+        w.step().expect("a message while the request is open");
+        deliveries += 1;
+        assert!(deliveries < 500, "message loop");
+        let posts = w.discord.posts("1").len();
+        let at = cursor();
+        if at != last_cursor {
+            last_cursor = at;
+            posts_before_job = posts_prev;
+        }
+        posts_prev = posts;
+        // 4 rate-limited chunks at this job: its next two deliveries die at its reservation.
+        if at < 2 && posts - posts_before_job >= 4 && !armed.contains(&at) {
+            armed.push(at);
+            for _ in 0..2 {
+                w.store
+                    .fail_body
+                    .borrow_mut()
+                    .push(format!("\"reserve\":{{\"seq\":{at}"));
+            }
+        }
+    }
+    assert_eq!(w.discord.posts("1").len(), usize::from(MAX_STALLS));
+    assert_eq!(w.logs.count("🧨 Skipped job"), 1);
+    let outcomes = w
+        .store
+        .text(&format!("SELECT outcomes FROM requests WHERE id = '{id}'"));
+    assert!(
+        outcomes.contains("Discord kept rate-limiting the bot; 2 job(s) were not posted."),
+        "{outcomes}"
+    );
+}
+
+#[test]
 fn an_older_store_leaves_the_stall_count_in_the_messages() {
     // A Store of the previous version answers `/v1/plan` without `stalls` (and ignores the
     // step's `stall`): the count travels in the continuations, as it did. Each continuation of

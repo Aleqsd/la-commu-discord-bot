@@ -360,9 +360,10 @@ pub struct Plan {
     /// before its commit. An older Store does not send it (false).
     #[serde(default)]
     pub died_at_cursor: bool,
-    /// The rate-limited handovers since the cursor last moved, counted by the Store for every
-    /// finalize of the request (F6 step 4). An older Store does not send it (`None`): the
-    /// count then travels in the messages, as it did.
+    /// The rate-limited handovers since the request's last post, counted by the Store for every
+    /// finalize of the request (F6 step 4; a Store of version 2 counts them since the cursor
+    /// last moved). An older Store does not send it (`None`): the count then travels in the
+    /// messages, as it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stalls: Option<u8>,
 }

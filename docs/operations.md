@@ -84,6 +84,33 @@ The parity check and the golden vectors expect these differences (design 8.4); a
   re-verified every 24 h (a renamed channel can keep its old name for a day); an empty reference gets its error
   card without "thinking…" first.
 
+### Known residuals
+
+What the bot accepts under faults (Store answers lost, invocations killed); `core/tests/chaos.rs` counts the first
+one and flags anything else:
+
+- **A job posted but never committed can be posted again after 15 minutes.** A delivery that posted a job and
+  died before recording it (a kill, or a Store call that failed before it applied) leaves the job's reservation;
+  its redelivery posts it again under the same nonce (Discord keeps one message) and records it. If two deliveries
+  in a row die at that job, the third skips it as poison (`🧨 Skipped job {seq} of request {id} after 2 crashed
+  deliveries`, "Couldn't post a job from …" in the summary) and keeps the reservation, which stops other requests
+  for 15 minutes only. A request finalized later (typically at its 2-hour hard stop, after a lost source) can then
+  post the job a second time. The `safety-nets` chaos profile (lost source messages, crashing timers, 2 % Store
+  faults, kills) sees it in 2 runs of 3,000; profiles without lost sources never did. Not fixed, because each
+  remedy costs more than it saves: keeping such a reservation fresh longer (24 h, or while its request is open)
+  gives false "already posted" notes for jobs that were not posted, beyond the 15 minutes the design accepts;
+  counting a crash only when the dead delivery had reserved the job makes a deterministic crash before the first
+  reservation of a chunk loop until the DLQ closes the request without a summary, instead of skipping one job; and
+  recording a failed delivery as clean (so that it never counts) keeps re-posting the job under its nonce for as
+  long as the Store fails, past Discord's few-minute nonce window.
+- **Lost Store answers count as crashed chunks.** The Store cannot tell a delivery that died from one that lost
+  the `/plan` or `/step` answer; two such at one job make it poison although it was never posted (it is reported
+  as "Couldn't post a job from …" and can be re-posted with `/jobbot post`).
+- **An admission whose five undo attempts all fail** (the Store unreachable for about 7.5 s) holds its rate slot
+  and shows in `/admin/requests` until the 48 h GC (`🚫 Could not release the admission of interaction {id}`).
+- **A job whose re-post fails after a crash** is reported failed although the first post may be in the channel;
+  its reservation stops other requests for 15 minutes.
+
 ## 2. Resources, secrets and the first deploy
 
 Run with `CLOUDFLARE_API_TOKEN` already in the environment.

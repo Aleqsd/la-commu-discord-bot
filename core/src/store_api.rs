@@ -297,9 +297,10 @@ pub struct PlanRequest {
     pub rid: String,
     pub lease_id: String,
     pub max_jobs: u32,
-    /// This Worker ends a busy finalize without a copy when the Store answers `covered`
-    /// (another copy waits): the Store keeps one copy waiting per request. An older Worker
-    /// does not send it, and the Store mints a copy for each of its busy finalizes, as before.
+    /// This Worker ends a busy copy (or continuation) without sending a copy when the Store
+    /// answers `covered` (the request's waiting copy is due): the Store keeps one chain of
+    /// copies per request. An older Worker does not send it, and the Store mints a copy for
+    /// each of its busy finalizes, as before.
     #[serde(default, skip_serializing_if = "is_false")]
     pub one_copy: bool,
 }
@@ -386,8 +387,8 @@ pub enum PlanResponse {
         /// mints none: the copy then carries no lease).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lease: Option<String>,
-        /// Another finalize's copy waits to look at the request again: this one ends without
-        /// a copy of its own (only to a Worker that sent `one_copy`).
+        /// The request's waiting copy is due to look at it again: this busy copy (or
+        /// continuation) ends without sending one (only to a Worker that sent `one_copy`).
         #[serde(default, skip_serializing_if = "is_false")]
         covered: bool,
     },

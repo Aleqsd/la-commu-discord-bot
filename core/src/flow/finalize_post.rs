@@ -81,8 +81,9 @@ async fn run_inner<R: Runtime>(
     let plan = match answer {
         PlanResponse::Closed | PlanResponse::NotReady => return Ok(Disposition::Ack),
         PlanResponse::Busy { covered: true, .. } => {
-            // Another finalize's copy waits to look at the request again (the Store keeps one
-            // per request): a copy of this one would only add a chain of deliveries.
+            // A busy copy (or a continuation whose handover was taken back or taken over), and
+            // the request's waiting copy is due to look at it again (the Store keeps one chain
+            // of copies per request): another copy would only add a chain of deliveries.
             ctx.log.debug(&format!(
                 "⏳ Request {rid} is being finalized elsewhere; another waiting copy checks again"
             ));

@@ -174,13 +174,16 @@ const SCHEMA: [&str; 10] = [
 ///   counted again, so STR-N13 counts rate-limit windows, not attempts.
 /// - `copy_lease`, `copy_prev`, `copy_due`: the request's waiting copy (F6 step 1): the lease
 ///   minted for the last copy a busy finalize was told to send of itself, the finalize that
-///   sent it, and when it is due back. While it is due, another busy finalize ends without
-///   sending a copy (`covered`), so one copy at a time looks at a busy request again, however
-///   often busy finalizes are delivered again (lost acks, sends that reported an error after
-///   they went out, kills after the send): their copies used to multiply while the request
-///   stayed open. The copy itself and its sender (delivered again, its send may have failed)
-///   keep the chain; a copy late by more than [`COPY_GRACE_MS`] is replaced; the copy that
-///   plans, or dies, gives the record up.
+///   sent it, and when it is due back. While it is due, another busy copy (or a continuation
+///   whose handover was taken back or taken over) ends without sending one (`covered`), so one
+///   chain of copies looks at a busy request again however often copies are delivered again
+///   (lost acks, sends that reported an error after they went out, kills after the send): they
+///   used to multiply while the request stayed open. The waiting copy and its sender (delivered
+///   again, its send may have failed) keep the chain; a copy late by more than
+///   [`COPY_GRACE_MS`] is replaced; the copy that plans, or dies, gives the record up. Any
+///   other busy finalize (a dead letter's retry, a timer's or a duplicate finalize) always sends
+///   one, which becomes the waiting copy: those come from events that do not multiply, and one
+///   of them may be the last message of a request whose waiting copy was never sent.
 pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 12] = [
     ("lease_prev", "TEXT"),
     ("dlq_last", "TEXT"),
@@ -385,13 +388,15 @@ impl RequestRow {
         self.cursor_crashes > 0 || self.died_cursor == self.cursor
     }
 
-    /// The request's waiting copy is due back soon (late by [`COPY_GRACE_MS`] at most), and
-    /// `planner` is neither that copy nor the finalize that sent it (whose send may have
-    /// failed): `planner`, busy, can end without a copy of its own.
+    /// `planner` is a busy copy (or a continuation, which finds the request busy only once its
+    /// handover was taken back or taken over), the request's waiting copy is due back soon
+    /// (late by [`COPY_GRACE_MS`] at most), and `planner` is neither that copy nor the finalize
+    /// that sent it (whose send may have failed): `planner` can end without a copy of its own.
     fn copy_covers(&self, planner: &str, now: i64) -> bool {
         match &self.copy_lease {
             Some(copy) => {
-                copy != planner
+                (planner.starts_with(COPY_LEASE_PREFIX) || planner.starts_with(LEASE_PREFIX))
+                    && copy != planner
                     && self.copy_prev.as_deref() != Some(planner)
                     && now <= self.copy_due.saturating_add(COPY_GRACE_MS)
             }
@@ -1382,8 +1387,9 @@ impl<S: Sql> Store<S> {
         if r.live_lease_by_other(&req.lease_id, now) && !r.may_take_back(&req.lease_id) {
             let wait = ((r.lease_until - now + 999) / 1000).max(1);
             let retry_in_s = u32::try_from(wait).unwrap_or(1);
-            // Another finalize's copy is due back soon: this one ends without a copy (a Worker
-            // that knows the answer says so; an older one always sends its copy).
+            // A busy copy (or continuation) while the request's waiting copy is due back soon:
+            // it ends without a copy of its own (a Worker that knows the answer says so; an
+            // older one always sends its copy).
             if req.one_copy && r.copy_covers(&req.lease_id, now) {
                 return Ok(PlanResponse::Busy {
                     retry_in_s,

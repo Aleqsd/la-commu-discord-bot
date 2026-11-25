@@ -24,6 +24,9 @@ use crate::store_api::{
 
 /// The admission answer must leave before Discord's 3 s deadline (m1).
 pub const ADMISSION_DEADLINE_MS: u64 = 2_300;
+/// Pauses before the second to fifth attempt to undo an admission (about 7.5 s in all, well
+/// within the time `wait_until` leaves after the answer).
+pub const UNDO_RETRY_MS: [u64; 4] = [500, 1_000, 2_000, 4_000];
 /// `status` waits this long for the guild channel list.
 pub const STATUS_TIMEOUT_MS: u64 = 1_500;
 
@@ -159,9 +162,12 @@ enum Admission {
         stamp_id: Option<i64>,
         sources: usize,
     },
-    /// Admitted, but a send failed: the admission was aborted.
-    SendFailed(String),
-    /// The Store could not be reached.
+    /// Admitted, but a send failed: the admission is to be undone.
+    SendFailed {
+        error: String,
+        stamp_id: Option<i64>,
+    },
+    /// The Store could not be reached, or its answer was lost: the admission may exist.
     StoreFailed(StoreError),
 }
 
@@ -200,16 +206,52 @@ async fn admit_and_enqueue<R: Runtime>(
             stamp_id,
             sources: request.sources.len(),
         },
-        Err(e) => {
-            // Release the slot and drop the rows (the Python release-on-expired-defer rule).
-            let _ = client
-                .abort_admission(&AbortAdmission {
-                    id: request.id.clone(),
-                    stamp_id,
-                })
-                .await;
-            Admission::SendFailed(e.to_string())
+        Err(e) => Admission::SendFailed {
+            error: e.to_string(),
+            stamp_id,
+        },
+    }
+}
+
+/// Undoes an admission the user was told did not start (`/v1/abort_admission`, the Python
+/// release-on-expired-defer rule), retried a few times. Left in place, it would hold the user's
+/// rate slot and the daily budget until the 48 h GC, show in `/admin/requests`, and run; once
+/// it is undone, its queued sources and timer find no request and do nothing. `stamp_id` is
+/// `None` when the `/admit` answer was lost: the Store then releases the stamp recorded with
+/// the request.
+async fn undo_admission<R: Runtime>(
+    store: R::Store,
+    timer: R::Timer,
+    log: R::Log,
+    id: String,
+    stamp_id: Option<i64>,
+) {
+    let client = StoreClient::new(&store);
+    let request = AbortAdmission {
+        id: id.clone(),
+        stamp_id,
+    };
+    let mut failure = None;
+    for pause in std::iter::once(0).chain(UNDO_RETRY_MS) {
+        if pause > 0 {
+            timer.sleep(pause).await;
         }
+        match client.abort_admission(&request).await {
+            Ok(answer) => {
+                if answer.kept {
+                    log.warn(&format!(
+                        "⚠️ Interaction {id} finished collecting before it could be undone; it runs to its summary"
+                    ));
+                }
+                return;
+            }
+            Err(e) => failure = Some(e),
+        }
+    }
+    if let Some(e) = failure {
+        log.error(&format!(
+            "🚫 Could not release the admission of interaction {id}: {e}"
+        ));
     }
 }
 
@@ -348,28 +390,19 @@ async fn admit<R: Runtime>(
             ctx.log.warn(&format!(
                 "⚠️ Interaction expired before defer in jobbot_{cmd}"
             ));
-            let store = ctx.store.clone();
-            let log = ctx.log.clone();
+            let (store, timer, log) = (ctx.store.clone(), ctx.timer.clone(), ctx.log.clone());
             let id = interaction.id.clone();
             let continuation: Continuation = Box::pin(async move {
                 let stamp = match work.await {
-                    Admission::Queued { stamp_id, .. } => Some(stamp_id),
+                    Admission::Queued { stamp_id, .. } | Admission::SendFailed { stamp_id, .. } => {
+                        Some(stamp_id)
+                    }
                     Admission::Answer(AdmitResponse::AdmittedEmpty { stamp_id }) => Some(stamp_id),
-                    _ => None,
+                    Admission::StoreFailed(_) => Some(None),
+                    Admission::Answer(_) => None,
                 };
                 if let Some(stamp_id) = stamp {
-                    let client = StoreClient::new(&store);
-                    if let Err(e) = client
-                        .abort_admission(&AbortAdmission {
-                            id: id.clone(),
-                            stamp_id,
-                        })
-                        .await
-                    {
-                        log.error(&format!(
-                            "🚫 Could not release the late admission of interaction {id}: {e}"
-                        ));
-                    }
+                    undo_admission::<R>(store, timer, log, id, stamp_id).await;
                 }
             });
             return InteractionReply {
@@ -379,6 +412,16 @@ async fn admit<R: Runtime>(
         }
     };
     let id = &interaction.id;
+    let undo = |stamp_id: Option<i64>| -> Continuation {
+        Box::pin(undo_admission::<R>(
+            ctx.store.clone(),
+            ctx.timer.clone(),
+            ctx.log.clone(),
+            id.clone(),
+            stamp_id,
+        ))
+    };
+    let mut continuation = None;
     let reply = match outcome {
         Admission::Answer(AdmitResponse::Blocked {
             retry_after_s,
@@ -438,17 +481,23 @@ async fn admit<R: Runtime>(
             ));
             json(embeds::deferred())
         }
-        Admission::SendFailed(e) => {
+        Admission::SendFailed { error, stamp_id } => {
             ctx.log.error(&format!(
-                "🚫 Could not queue the sources of interaction {id}: {e}"
+                "🚫 Could not queue the sources of interaction {id}: {error}"
             ));
+            continuation = Some(undo(stamp_id));
             not_started(kind)
         }
         Admission::StoreFailed(e) => {
             ctx.log
                 .error(&format!("🚫 Could not admit interaction {id}: {e}"));
+            // The answer may have been lost after the admission was stored.
+            continuation = Some(undo(None));
             not_started(kind)
         }
     };
-    InteractionReply::now(reply)
+    InteractionReply {
+        reply,
+        continuation,
+    }
 }

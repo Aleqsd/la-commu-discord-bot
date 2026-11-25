@@ -2388,3 +2388,70 @@ fn a_route_that_fails_part_way_keeps_none_of_its_writes() {
         .rollback
     );
 }
+
+#[test]
+fn an_undone_admission_releases_the_stamp_recorded_with_it() {
+    // F3: an admission whose `/admit` answer was lost is undone without its stamp id; the
+    // stamp recorded with the request is released, with the rows and the budget share.
+    let store = new_store();
+    admit(
+        &store,
+        &admit_req("370", RequestKind::Post, vec![page(0, "https://a.com/1")]),
+        T,
+    );
+    assert_eq!(int(&store, "SELECT COUNT(*) FROM rate_stamps"), 1);
+    let undone: AbortResponse = call(
+        &store,
+        "abort_admission",
+        &AbortAdmission {
+            id: "370".into(),
+            stamp_id: None,
+        },
+        T,
+    );
+    assert_eq!(
+        undone,
+        AbortResponse {
+            ok: true,
+            kept: false
+        }
+    );
+    assert_eq!(int(&store, "SELECT COUNT(*) FROM rate_stamps"), 0);
+    assert_eq!(int(&store, "SELECT COUNT(*) FROM requests"), 0);
+    assert_eq!(int(&store, "SELECT COUNT(*) FROM sources"), 0);
+    assert_eq!(int(&store, "SELECT sources FROM budget"), 0);
+    // Unknown request, no stamp: nothing to do.
+    let none: AbortResponse = call(
+        &store,
+        "abort_admission",
+        &AbortAdmission {
+            id: "nope".into(),
+            stamp_id: None,
+        },
+        T,
+    );
+    assert!(none.ok && !none.kept);
+    // A request that finished collecting is kept, with its stamp: it runs to its summary.
+    ready_request(&store, "371", json!([{}]), T);
+    let kept: AbortResponse = call(
+        &store,
+        "abort_admission",
+        &AbortAdmission {
+            id: "371".into(),
+            stamp_id: None,
+        },
+        T,
+    );
+    assert_eq!(
+        kept,
+        AbortResponse {
+            ok: true,
+            kept: true
+        }
+    );
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '371'"),
+        "ready"
+    );
+    assert_eq!(int(&store, "SELECT COUNT(*) FROM rate_stamps"), 1);
+}

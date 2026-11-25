@@ -290,6 +290,8 @@ pub struct FakeStore {
     pub calls: Rc<RefCell<Vec<String>>>,
     /// Routes that fail (transient) on their next calls.
     pub fail: Rc<RefCell<Vec<String>>>,
+    /// Routes whose next call runs, then answers an error (the answer was lost).
+    pub fail_after: Rc<RefCell<Vec<String>>>,
     /// Every call fails.
     pub down: Rc<Cell<bool>>,
     /// Calls take this long.
@@ -303,6 +305,7 @@ impl FakeStore {
             clock,
             calls: Rc::default(),
             fail: Rc::default(),
+            fail_after: Rc::default(),
             down: Rc::default(),
             latency_ms: Rc::default(),
         }
@@ -353,6 +356,22 @@ impl StoreApi for FakeStore {
             return Err(StoreError(format!("injected failure on {}", request.route)));
         }
         let reply = handle(&self.store, &request, self.clock.now() as i64);
+        let lost = {
+            let mut f = self.fail_after.borrow_mut();
+            match f.iter().position(|r| *r == request.route) {
+                Some(i) => {
+                    f.remove(i);
+                    true
+                }
+                None => false,
+            }
+        };
+        if lost {
+            return Err(StoreError(format!(
+                "injected failure after {}",
+                request.route
+            )));
+        }
         Ok(StoreHttpResponse {
             status: reply.status,
             body: reply.body,
@@ -380,6 +399,8 @@ pub struct FakeQueues {
     pub pending: Rc<RefCell<VecDeque<Queued>>>,
     pub sent: Rc<RefCell<Vec<(QueueName, Message, u32)>>>,
     pub fail_next: Rc<Cell<u32>>,
+    /// Sends that succeed before `fail_next` applies.
+    pub pass_first: Rc<Cell<u32>>,
     next_id: Rc<Cell<u64>>,
 }
 
@@ -390,6 +411,7 @@ impl FakeQueues {
             pending: Rc::default(),
             sent: Rc::default(),
             fail_next: Rc::default(),
+            pass_first: Rc::default(),
             next_id: Rc::new(Cell::new(1)),
         }
     }
@@ -421,7 +443,9 @@ impl QueueApi for FakeQueues {
         queue: QueueName,
         messages: Vec<OutgoingMessage>,
     ) -> Result<(), QueueError> {
-        if self.fail_next.get() > 0 {
+        if self.pass_first.get() > 0 {
+            self.pass_first.set(self.pass_first.get() - 1);
+        } else if self.fail_next.get() > 0 {
             self.fail_next.set(self.fail_next.get() - 1);
             return Err(QueueError("injected queue failure".into()));
         }

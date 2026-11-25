@@ -336,8 +336,7 @@ impl<S: Sql> Store<S> {
                 true,
             )?)),
             (Post, "abort_admission") => {
-                self.abort_admission(&Self::body(req)?)?;
-                Ok(StoreReply::json(&OkResponse { ok: true }))
+                Ok(StoreReply::json(&self.abort_admission(&Self::body(req)?)?))
             }
             (Post, "source_start") => Ok(StoreReply::json(
                 &self.source_start(&Self::body(req)?, now)?,
@@ -740,11 +739,33 @@ impl<S: Sql> Store<S> {
         Ok(AdmitResponse::Admitted { stamp_id, claimed })
     }
 
-    fn abort_admission(&self, req: &AbortAdmission) -> R<()> {
-        if let Some(stamp) = req.stamp_id {
+    /// Undoes an admission the user was told did not start (F3): the rate stamp, the request
+    /// and its sources, and its budget share. Without `stamp_id` (the `/admit` answer was lost),
+    /// the stamp recorded with the request is released. A request that already finished
+    /// collecting is kept: its jobs may be on their way to the channels, and dropping its rows
+    /// would lose their commits; it runs to its summary.
+    fn abort_admission(&self, req: &AbortAdmission) -> R<AbortResponse> {
+        let row = self.request(&req.id)?;
+        if row.as_ref().is_some_and(|r| r.state != "collecting") {
+            return Ok(AbortResponse {
+                ok: true,
+                kept: true,
+            });
+        }
+        let stamp = match (req.stamp_id, &row) {
+            (Some(stamp), _) => Some(stamp),
+            (None, Some(_)) => self
+                .one(
+                    "SELECT stamp_id FROM requests WHERE id = ?",
+                    &[req.id.as_str().into()],
+                )?
+                .and_then(|r| r.first().and_then(SqlValue::as_i64)),
+            (None, None) => None,
+        };
+        if let Some(stamp) = stamp {
             self.exec("DELETE FROM rate_stamps WHERE id = ?", &[stamp.into()])?;
         }
-        if let Some(r) = self.request(&req.id)? {
+        if let Some(r) = row {
             let n = r.sources_total;
             self.exec(
                 "DELETE FROM sources WHERE request_id = ?",
@@ -760,7 +781,10 @@ impl<S: Sql> Store<S> {
             )?;
             self.add_budget(r.created_ms, -n, -budget::admission_rows(n))?;
         }
-        Ok(())
+        Ok(AbortResponse {
+            ok: true,
+            kept: false,
+        })
     }
 
     // -----------------------------------------------------------------------------------------

@@ -207,6 +207,8 @@ from …" in both bots; posters (`image:`) of those offers work.
   | Level | Line |
   |---|---|
   | INFO | `📥 Queued {n} source(s) for interaction {id}` |
+  | ERROR | `🚫 Could not release the admission of interaction {id}: {e}`: the user saw "The request could not be started" (a failed send, a lost Store answer, or the 2.3 s deadline) and five attempts in about 7.5 s could not undo the admission; it holds the user's rate slot and shows in `/admin/requests` until the 48 h GC |
+  | WARNING | `⚠️ Interaction {id} finished collecting before it could be undone; it runs to its summary` (an admission is only undone while it is still collecting) |
   | WARNING | `⏳ Retrying {url} in {s}s (attempt {n}/3): {type}` |
   | WARNING | `⏰ Stopped waiting for {url}: request {id} passed its deadline` |
   | WARNING | `⏰ Request {id} still collecting at 13 min: {k}/{n} source(s) done` |

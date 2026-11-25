@@ -125,8 +125,21 @@ pub enum AdmitResponse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AbortAdmission {
     pub id: String,
+    /// The rate stamp `/admit` answered. Without it (the answer was lost), the stamp recorded
+    /// with the request is released.
     #[serde(default)]
     pub stamp_id: Option<i64>,
+}
+
+/// The `/v1/abort_admission` answer.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AbortResponse {
+    #[serde(default)]
+    pub ok: bool,
+    /// The request had already finished collecting, so it was not undone: it runs to its
+    /// summary.
+    #[serde(default)]
+    pub kept: bool,
 }
 
 /// A source phase.
@@ -665,9 +678,8 @@ impl<'a, S: StoreApi> StoreClient<'a, S> {
         self.post("probe_admit", req).await
     }
 
-    pub async fn abort_admission(&self, req: &AbortAdmission) -> Result<(), StoreError> {
-        let _: OkResponse = self.post("abort_admission", req).await?;
-        Ok(())
+    pub async fn abort_admission(&self, req: &AbortAdmission) -> Result<AbortResponse, StoreError> {
+        self.post("abort_admission", req).await
     }
 
     pub async fn source_start(&self, req: &SourceStart) -> Result<SourceStartResponse, StoreError> {

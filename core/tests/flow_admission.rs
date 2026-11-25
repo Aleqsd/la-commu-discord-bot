@@ -342,3 +342,88 @@ fn admitted_post_queues_timer_first_then_sources() {
     // The same interaction again (a replay) is answered with type 5 and changes nothing.
     assert_eq!(w.state(&id), "collecting");
 }
+
+#[test]
+fn a_lost_admit_answer_is_undone() {
+    // F3: the Store stored the admission but its answer was lost. The user gets the "not
+    // started" card, so the admission is undone (with the stamp recorded with the request): the
+    // slot and the budget are free, and nothing runs.
+    let w = World::with_config(test_config(&[("JOBBOT_MAX_REQUESTS_PER_HOUR", "1")]));
+    w.store.fail_after.borrow_mut().push("admit".into());
+    let (id, v) = w.post("image: https://cdn.example.com/p.png");
+    assert_eq!(card(&v)["description"], "The request could not be started.");
+    assert!(w
+        .logs
+        .contains(&format!("🚫 Could not admit interaction {id}: ")));
+    assert_eq!(w.state(&id), "");
+    assert_eq!(w.store.int("SELECT COUNT(*) FROM rate_stamps"), 0);
+    assert_eq!(
+        w.store.int("SELECT COALESCE(SUM(sources), 0) FROM budget"),
+        0
+    );
+    assert!(w.queues.sent_messages().is_empty());
+    let (_, v) = w.post("image: https://cdn.example.com/q.png");
+    assert_eq!(v["type"], 5);
+}
+
+#[test]
+fn undoing_an_admission_is_retried() {
+    // F3: the timer was queued, the sources' send failed, and the first attempt to undo the
+    // admission failed too. The next attempt undoes it, so the timer finds no request at 13
+    // minutes and the "not started" card is never edited.
+    let w = World::with_config(test_config(&[("JOBBOT_MAX_REQUESTS_PER_HOUR", "1")]));
+    w.queues.pass_first.set(1);
+    w.queues.fail_next.set(1);
+    w.store.fail.borrow_mut().push("abort_admission".into());
+    let (id, v) = w.post("image: https://cdn.example.com/p.png");
+    assert_eq!(card(&v)["description"], "The request could not be started.");
+    assert!(w.logs.contains(&format!(
+        "🚫 Could not queue the sources of interaction {id}: injected queue failure"
+    )));
+    assert_eq!(w.store.count("abort_admission"), 2);
+    assert_eq!(w.state(&id), "");
+    assert_eq!(w.store.int("SELECT COUNT(*) FROM rate_stamps"), 0);
+    w.drain();
+    assert!(w.discord.patches().is_empty());
+    assert!(w.openai.requests.borrow().is_empty());
+    assert!(!w.logs.contains("Could not release"));
+    // When every attempt fails, the failure is logged.
+    let w = World::new();
+    w.queues.fail_next.set(1);
+    for _ in 0..5 {
+        w.store.fail.borrow_mut().push("abort_admission".into());
+    }
+    let (id, _) = w.post("image: https://cdn.example.com/p.png");
+    assert_eq!(w.store.count("abort_admission"), 5);
+    assert_eq!(
+        w.clock.slept().iter().filter(|ms| **ms >= 500).sum::<u64>(),
+        7_500
+    );
+    assert!(w.logs.contains(&format!(
+        "🚫 Could not release the admission of interaction {id}: injected failure on abort_admission"
+    )));
+}
+
+#[test]
+fn a_late_admission_is_undone_even_when_the_first_attempt_fails() {
+    // P11: the 2.3 s timer won; the admission lands later and is undone, here on the second
+    // attempt.
+    let w = World::with_config(test_config(&[("JOBBOT_MAX_REQUESTS_PER_HOUR", "1")]));
+    w.store.latency_ms.set(3_000);
+    w.store.fail.borrow_mut().push("abort_admission".into());
+    let payload = w.interaction(
+        "post",
+        Some("image: https://cdn.example.com/p.png"),
+        "42",
+        "2048",
+    );
+    let id = payload["id"].as_str().unwrap().to_string();
+    let v = World::reply_json(&w.send(&payload));
+    assert_eq!(card(&v)["description"], "The request could not be started.");
+    assert_eq!(w.store.count("abort_admission"), 2);
+    assert_eq!(w.state(&id), "");
+    assert_eq!(w.store.int("SELECT COUNT(*) FROM rate_stamps"), 0);
+    w.store.latency_ms.set(0);
+    w.drain();
+    assert!(w.discord.patches().is_empty());
+}

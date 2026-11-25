@@ -3094,6 +3094,99 @@ fn a_dead_letter_delivered_again_gets_the_same_answer() {
     }
 }
 
+/// The `/v1/dlq` answer to a dead finalize that carried `lease` and came with the message id
+/// `own`.
+fn dead_letter(
+    store: &Store<Sqlite>,
+    rid: &str,
+    lease: Option<&str>,
+    own: &str,
+    now: i64,
+) -> (String, bool) {
+    let answer: DlqResponse = call(
+        store,
+        "dlq",
+        &DlqRequest {
+            rid: rid.into(),
+            t: "finalize".into(),
+            lease: lease.map(str::to_string),
+            own_id: Some(own.into()),
+            stage: None,
+            jobs_max: 100,
+        },
+        now,
+    );
+    (answer.action, answer.gave_up)
+}
+
+fn retry() -> (String, bool) {
+    ("finalize".to_string(), false)
+}
+
+#[test]
+fn a_spared_dead_letter_delivered_again_spends_the_bound_once() {
+    // F10: a lease-less dead letter that does not hold the lease while msg-1 holds a live one
+    // is spared. The DLQ delivers it again when its answer is lost or its retry's send fails:
+    // the same letter gets the same answer, and the bound is spent once, so the holder's own
+    // letter (a new id) is still spared afterwards.
+    let store = new_store();
+    ready_request(&store, "387", json!([{}, {}]), T);
+    plan(&store, "387", "msg-1", T);
+    for n in 0..3 {
+        assert_eq!(
+            dead_letter(&store, "387", None, "copy-7", T + 1_000 + n),
+            retry()
+        );
+    }
+    assert_eq!(
+        int(&store, "SELECT dlq_spared FROM requests WHERE id = '387'"),
+        1
+    );
+    assert_eq!(
+        dead_letter(&store, "387", None, "msg-1-dlq", T + 10_000),
+        retry()
+    );
+    assert_eq!(
+        int(&store, "SELECT dlq_spared FROM requests WHERE id = '387'"),
+        2
+    );
+    assert_eq!(
+        int(
+            &store,
+            "SELECT dlq_finalizes FROM requests WHERE id = '387'"
+        ),
+        0
+    );
+}
+
+#[test]
+fn a_spared_letter_delivered_again_after_a_counted_one_keeps_its_retry() {
+    // F10: copy-1 is spared while msg-1 holds a live lease, but sending its retry fails. Before
+    // the DLQ delivers it again, msg-1's lease expires and msg-2's dead letter takes the
+    // request's counted retry. copy-1 again must get its retry again, not the give-up.
+    let store = new_store();
+    ready_request(&store, "388", json!([{}, {}]), T);
+    plan(&store, "388", "msg-1", T);
+    assert_eq!(
+        dead_letter(&store, "388", None, "copy-1", T + 1_000),
+        retry()
+    );
+    let later = T + 1_000 + LEASE_MS;
+    assert_eq!(dead_letter(&store, "388", None, "msg-2", later), retry());
+    assert_eq!(
+        dead_letter(&store, "388", None, "copy-1", later + 15_000),
+        retry()
+    );
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '388'"),
+        "dispatching"
+    );
+    assert_eq!(
+        text(&store, "SELECT dlq_last FROM requests WHERE id = '388'"),
+        "spared copy-1\nretry msg-2"
+    );
+}
+
 #[test]
 fn a_summary_timer_gives_up_its_own_interim_lease_once_the_request_is_ready() {
     // F9: the summary timer took the interim lease and its invocation died before

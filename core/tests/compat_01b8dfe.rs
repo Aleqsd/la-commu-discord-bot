@@ -261,6 +261,57 @@ fn requests_left_by_01b8dfe_run_to_their_end() {
 }
 
 #[test]
+fn a_dead_letter_of_a_sender_of_01b8dfe_leaves_its_continuation_alone() {
+    // ra was handed over to cont-1 by 01b8dfe, which recorded no previous holder. Its sender
+    // (msg-10) is dead-lettered, with its own id, while cont-1 is queued: this Store cannot tell
+    // it handed over, so it is a lease-less letter under a live lease and gets one more try,
+    // not counted and recorded with its id (delivered again, it gets the same answer). The
+    // continuation then posts the last 12 jobs and the summary of all 40; nothing is given up.
+    let w = world();
+    let ra = named("ra");
+    let wire = wire();
+    let sender = &wire["named"]["sender"];
+    let continuation = &wire["named"]["continuation"];
+    for _ in 0..2 {
+        // First in line, before the retry the first delivery sent.
+        w.queues.pending.borrow_mut().push_front(Queued {
+            queue: QueueName::Dispatch,
+            body: sender["body"].as_str().unwrap().to_string(),
+            due_ms: w.clock.now(),
+            id: sender["id"].as_str().unwrap().to_string(),
+            attempts: 0,
+            dlq: true,
+        });
+        let (q, d) = w.step().unwrap();
+        assert!(q.dlq);
+        assert_eq!(d, Disposition::Ack);
+    }
+    let row = |column: &str| {
+        w.store.text(&format!(
+            "SELECT CAST({column} AS TEXT) FROM requests WHERE id = '{ra}'"
+        ))
+    };
+    assert_eq!(row("dlq_finalizes"), "0");
+    assert_eq!(row("dlq_spared"), "1");
+    assert_eq!(row("dlq_last"), "spared msg-10");
+    assert_eq!(row("lease_id"), "cont-1");
+    enqueue(
+        &w,
+        QueueName::Dispatch,
+        continuation["id"].as_str().unwrap(),
+        continuation["body"].as_str().unwrap(),
+    );
+    w.drain();
+    assert_eq!(state(&w, &ra), "closed");
+    let nonces = nonces_of(&w, &ra);
+    let unique: BTreeSet<&String> = nonces.iter().collect();
+    assert_eq!((nonces.len(), unique.len()), (12, 12));
+    let summary = w.last_patch().unwrap()["embeds"][0].clone();
+    assert_eq!(summary["fields"][0]["value"], "40");
+    assert!(!w.logs.contains("🪦 Gave up"));
+}
+
+#[test]
 fn timers_and_sources_left_by_01b8dfe_run_to_their_end() {
     let w = world();
     let wire = wire();

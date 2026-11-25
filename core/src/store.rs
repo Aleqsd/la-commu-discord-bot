@@ -55,6 +55,41 @@ pub const LEASE_PREFIX: &str = "cont-";
 /// another id held a live lease (F10). Beyond this, such a letter gets nothing: the bound keeps
 /// a request from looping through retries.
 pub const DLQ_SPARED_MAX: i64 = 3;
+/// Dead letters whose answers `dlq_last` keeps (the latest ones).
+pub const DLQ_LETTERS_KEPT: usize = 8;
+
+/// The answers recorded per dead letter in `dlq_last`, one line `{answer} {message id}` each.
+const LETTER_RETRY: &str = "retry";
+const LETTER_GAVE_UP: &str = "gave_up";
+const LETTER_SPARED: &str = "spared";
+
+/// The answer `dlq_last` recorded for the dead letter `own` (the latest line naming it).
+fn recorded_letter<'a>(last: Option<&'a str>, own: &str) -> Option<&'a str> {
+    last?
+        .lines()
+        .rev()
+        .filter_map(|line| line.split_once(' '))
+        .find(|(_, id)| *id == own)
+        .map(|(answer, _)| answer)
+}
+
+/// `dlq_last` with the answer to the dead letter `own` added; the oldest lines beyond
+/// [`DLQ_LETTERS_KEPT`] are dropped.
+fn record_letter(last: Option<&str>, answer: &str, own: &str) -> String {
+    let lines: Vec<&str> = last
+        .unwrap_or("")
+        .lines()
+        .filter(|line| !line.is_empty())
+        .collect();
+    let keep = DLQ_LETTERS_KEPT.saturating_sub(1);
+    let mut out: Vec<String> = lines
+        .iter()
+        .skip(lines.len().saturating_sub(keep))
+        .map(|line| (*line).to_string())
+        .collect();
+    out.push(format!("{answer} {own}"));
+    out.join("\n")
+}
 
 const SCHEMA: [&str; 10] = [
     "CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID",
@@ -78,8 +113,8 @@ const SCHEMA: [&str; 10] = [
 ///   take the lease back while that continuation has not started.
 /// - `dlq_spared`: dead finalize letters given one more try without being counted, because
 ///   another id held a live lease.
-/// - `dlq_last`: `retry {id}` or `gave_up {id}`, the counted dead letter's answer, repeated when
-///   the same dead letter comes again.
+/// - `dlq_last`: the answers to the latest dead finalize letters, one line `{answer} {id}` each
+///   (`retry`, `gave_up`, `spared`), repeated when the same dead letter comes again.
 pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 3] = [
     ("lease_prev", "TEXT"),
     ("dlq_spared", "INTEGER NOT NULL DEFAULT 0"),
@@ -212,7 +247,7 @@ struct RequestRow {
     dlq_finalizes: i64,
     /// Dead finalize letters spared so far (see [`DLQ_SPARED_MAX`]).
     dlq_spared: i64,
-    /// The counted dead letter's answer: `retry {own id}` or `gave_up {own id}`.
+    /// The answers to the latest dead letters (see [`record_letter`]).
     dlq_last: Option<String>,
 }
 
@@ -1563,19 +1598,28 @@ impl<S: Sql> Store<S> {
         let Some(r) = self.request(&req.rid)? else {
             return Ok(none);
         };
+        let own = req.own_id.as_deref();
         // The same dead letter again: the DLQ delivers it again when the answer was lost, or
-        // when sending the retry failed. It gets the same answer, so a lost answer neither
-        // turns the promised retry into a give-up nor drops the give-up's ERROR line.
-        if let Some(own) = req.own_id.as_deref() {
-            match r.dlq_last.as_deref().and_then(|last| last.split_once(' ')) {
-                Some(("gave_up", id)) if id == own => return Ok(gave_up),
-                Some(("retry", id)) if id == own && !r.closed() => return Ok(finalize),
+        // when sending the retry failed. It gets the same answer (each answer is recorded with
+        // the letter's own id), so a lost answer neither turns the promised retry into a
+        // give-up nor drops the give-up's ERROR line, and a spared letter does not spend the
+        // bound twice.
+        if let Some(own) = own {
+            match recorded_letter(r.dlq_last.as_deref(), own) {
+                Some(answer) if answer == LETTER_GAVE_UP => return Ok(gave_up),
+                Some(_) if !r.closed() => return Ok(finalize),
                 _ => {}
             }
         }
         if r.closed() {
             return Ok(none);
         }
+        let record = |answer: &str| -> SqlValue {
+            match own {
+                Some(own) => record_letter(r.dlq_last.as_deref(), answer, own).into(),
+                None => SqlValue::Null,
+            }
+        };
         // The dead letter holds the lease, or handed it over to a continuation that has not
         // started (that continuation, if it was sent at all, can then take the free lease).
         let holds = |id: &str| r.lease_id.as_deref() == Some(id) || r.may_take_back(id);
@@ -1607,30 +1651,24 @@ impl<S: Sql> Store<S> {
                     return Ok(none);
                 }
                 self.exec(
-                    "UPDATE requests SET dlq_spared = dlq_spared + 1 WHERE id = ?",
-                    &[req.rid.as_str().into()],
+                    "UPDATE requests SET dlq_spared = dlq_spared + 1, dlq_last = COALESCE(?, dlq_last) WHERE id = ?",
+                    &[record(LETTER_SPARED), req.rid.as_str().into()],
                 )?;
                 return Ok(finalize);
             }
             (None, _) => {}
         }
-        let last = |answer: &str| -> SqlValue {
-            match req.own_id.as_deref() {
-                Some(own) => format!("{answer} {own}").into(),
-                None => SqlValue::Null,
-            }
-        };
         if r.dlq_finalizes == 0 {
             self.exec(
                 "UPDATE requests SET dlq_finalizes = dlq_finalizes + 1, dlq_last = COALESCE(?, dlq_last) WHERE id = ?",
-                &[last("retry"), req.rid.as_str().into()],
+                &[record(LETTER_RETRY), req.rid.as_str().into()],
             )?;
             return Ok(finalize);
         }
         self.close(&req.rid, now)?;
         self.exec(
             "UPDATE requests SET dlq_last = COALESCE(?, dlq_last) WHERE id = ?",
-            &[last("gave_up"), req.rid.as_str().into()],
+            &[record(LETTER_GAVE_UP), req.rid.as_str().into()],
         )?;
         Ok(gave_up)
     }
@@ -1889,5 +1927,40 @@ impl<S: Sql> Store<S> {
         serde_json::to_string(&view)
             .map(Some)
             .map_err(|e| Fail::Bad(e.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dead_letter_answers_are_found_by_id_and_bounded() {
+        let mut last: Option<String> = None;
+        for n in 0..12 {
+            let answer = if n % 2 == 0 {
+                LETTER_SPARED
+            } else {
+                LETTER_RETRY
+            };
+            last = Some(record_letter(last.as_deref(), answer, &format!("m{n}")));
+        }
+        let kept = last.unwrap_or_default();
+        assert_eq!(kept.lines().count(), DLQ_LETTERS_KEPT);
+        assert_eq!(kept.lines().next(), Some("spared m4"));
+        assert_eq!(recorded_letter(Some(&kept), "m11"), Some(LETTER_RETRY));
+        assert_eq!(recorded_letter(Some(&kept), "m10"), Some(LETTER_SPARED));
+        assert_eq!(recorded_letter(Some(&kept), "m3"), None);
+        assert_eq!(recorded_letter(None, "m3"), None);
+        // A one-line value reads the same, and the latest answer to a letter wins.
+        assert_eq!(recorded_letter(Some("retry m1"), "m1"), Some(LETTER_RETRY));
+        let again = record_letter(Some("retry m1"), LETTER_GAVE_UP, "m1");
+        assert_eq!(again, "retry m1\ngave_up m1");
+        assert_eq!(recorded_letter(Some(&again), "m1"), Some(LETTER_GAVE_UP));
+        assert_eq!(record_letter(Some(""), LETTER_SPARED, "a b"), "spared a b");
+        assert_eq!(
+            recorded_letter(Some("spared a b"), "a b"),
+            Some(LETTER_SPARED)
+        );
     }
 }

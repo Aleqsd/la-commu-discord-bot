@@ -9,9 +9,11 @@
 //! posting it).
 //!
 //! The sweep is deterministic (seeded). `chaos_sweep` runs a few seeds per profile in a few
-//! seconds; `CHAOS_SEEDS=n` sets the count, and `cargo test --test chaos -- --ignored` runs the
-//! long sweep (300 per profile). `CHAOS_PROFILE=name CHAOS_SEED=n cargo test --test chaos
-//! chaos_one -- --nocapture` replays one run with its log.
+//! seconds; `CHAOS_SEEDS=n` sets the count, and `cargo test --release -p la-commu-core --test
+//! chaos -- --ignored` runs the long sweep (300 per profile). `CHAOS_PROFILE=name CHAOS_SEED=n
+//! cargo test -p la-commu-core --test chaos chaos_one -- --nocapture` replays one run with its
+//! log. From the repository root `-p la-commu-core` is needed: the root manifest is a package,
+//! so only its own crate's tests are run by default.
 
 mod common;
 

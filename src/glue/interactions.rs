@@ -1,8 +1,8 @@
 //! `POST /interactions` (design F1-F3). The glue's part is F1 steps 1-3: the 1 MB body cap, the
 //! signature headers, and the Ed25519 check with WebCrypto, failing closed (401) on anything
 //! wrong (m2). Then `core::flow::admission` parses, checks staleness, answers PING and runs
-//! `status` or the admission race; its continuation (undoing a late admission) goes to
-//! `wait_until`.
+//! `status` or the admission race; its continuation (undoing an admission the user was told did
+//! not start) goes to `wait_until`.
 
 use la_commu_core::discord::{check_signature_headers, signed_message};
 use la_commu_core::flow::admission;

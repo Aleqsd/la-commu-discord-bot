@@ -315,6 +315,8 @@ pub struct FakeStore {
     pub latency_ms: Rc<Cell<u64>>,
     /// The next call whose body contains the text waits this much longer first (once).
     pub slow_body: Rc<RefCell<Vec<(String, u64)>>>,
+    /// The next call whose body contains the text runs, then its answer is lost (once).
+    pub lose_answer_of: Rc<RefCell<Vec<String>>>,
 }
 
 impl FakeStore {
@@ -333,6 +335,7 @@ impl FakeStore {
             down: Rc::default(),
             latency_ms: Rc::default(),
             slow_body: Rc::default(),
+            lose_answer_of: Rc::default(),
         }
     }
 
@@ -401,6 +404,16 @@ impl StoreApi for FakeStore {
                 }
                 None => false,
             }
+        } || {
+            let body = String::from_utf8_lossy(&request.body);
+            let mut f = self.lose_answer_of.borrow_mut();
+            match f.iter().position(|n| body.contains(n.as_str())) {
+                Some(i) => {
+                    f.remove(i);
+                    true
+                }
+                None => false,
+            }
         };
         if lost {
             return Err(StoreError(format!(
@@ -439,6 +452,8 @@ pub struct FakeQueues {
     pub pass_first: Rc<Cell<u32>>,
     /// The next sends enqueue their messages, then report an error.
     pub fail_after_next: Rc<Cell<u32>>,
+    /// Sends take this long before the messages are enqueued.
+    pub send_delay_ms: Rc<Cell<u64>>,
     next_id: Rc<Cell<u64>>,
 }
 
@@ -451,6 +466,7 @@ impl FakeQueues {
             fail_next: Rc::default(),
             pass_first: Rc::default(),
             fail_after_next: Rc::default(),
+            send_delay_ms: Rc::default(),
             next_id: Rc::new(Cell::new(1)),
         }
     }
@@ -482,6 +498,10 @@ impl QueueApi for FakeQueues {
         queue: QueueName,
         messages: Vec<OutgoingMessage>,
     ) -> Result<(), QueueError> {
+        let delay = self.send_delay_ms.get();
+        if delay > 0 {
+            self.clock.sleep(delay).await;
+        }
         if self.pass_first.get() > 0 {
             self.pass_first.set(self.pass_first.get() - 1);
         } else if self.fail_next.get() > 0 {

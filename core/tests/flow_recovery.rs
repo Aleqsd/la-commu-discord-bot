@@ -254,15 +254,18 @@ fn a_redelivered_sender_does_not_dispatch_beside_its_continuation() {
     // continuation runs. Only one of them may dispatch: every job is posted once, and one
     // summary lists the 40 jobs. In step, both would post every job (Discord dedupes the
     // nonce only for a few minutes); one step behind, the late one would skip what the other
-    // committed and send a summary without those jobs.
+    // committed and send a summary without those jobs. When the sender plans first (lag 0), it
+    // takes its lease back and the continuation waits behind it.
+    sender_beside_its_continuation(0);
     sender_beside_its_continuation(2);
     sender_beside_its_continuation(7);
 }
 
 #[test]
 fn a_continuation_that_could_not_be_sent_gives_the_lease_back() {
-    // The continuation's send fails: the sender takes the lease back, so its redelivery resumes
-    // 15 s later instead of waiting for the continuation's lease to expire (180 s).
+    // The continuation's send fails: the sender's redelivery takes the lease back at its
+    // `/plan` and resumes 15 s later, instead of waiting for the continuation's lease to expire
+    // (180 s).
     let w = forty_jobs();
     let (id, _) = w.post(&format!("image: {POSTER}"));
     while w
@@ -386,6 +389,104 @@ fn a_continuation_that_started_keeps_its_lease() {
         assert_eq!(patches[0]["embeds"][0]["fields"][0]["value"], "40");
         assert_eq!(state, "closed");
     }
+}
+
+/// Runs the source phase of a 40-job post; returns the request id.
+fn forty_jobs_collected(w: &World) -> String {
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"t\":\"parse\""))
+    {
+        w.step();
+    }
+    id
+}
+
+/// After a first finalize that stopped at `stopped_at`: every job posted once, one summary,
+/// and the request closed within a minute (not after the minted lease's 180 s).
+fn resumed_at_once(w: &World, id: &str, stopped_at: u64) {
+    w.drain();
+    let nonces: BTreeSet<String> = w
+        .discord
+        .all_posts()
+        .iter()
+        .map(|p| p["nonce"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!((w.discord.all_posts().len(), nonces.len()), (40, 40));
+    assert_eq!(w.discord.patches().len(), 1);
+    assert_eq!(w.state(id), "closed");
+    assert!(!w.logs.contains("is being finalized elsewhere"));
+    let closed = w
+        .store
+        .int(&format!("SELECT closed_ms FROM requests WHERE id = '{id}'"));
+    assert!(
+        closed - (stopped_at as i64) < 60_000,
+        "closed {} ms later",
+        closed - stopped_at as i64
+    );
+}
+
+#[test]
+fn a_lost_handover_answer_does_not_hold_the_request_back() {
+    // F6: the step that hands the request over applied, but its answer was lost, so no
+    // continuation was sent and nobody carries the minted lease. The sender's redelivery takes
+    // the lease back at once instead of waiting for it to expire.
+    let w = forty_jobs();
+    let id = forty_jobs_collected(&w);
+    w.store
+        .lose_answer_of
+        .borrow_mut()
+        .push("\"handover\":true".into());
+    let (_, d) = w.step().expect("the finalize");
+    assert!(matches!(d, Disposition::Retry { delay_s: 15 }));
+    assert_eq!(w.discord.all_posts().len(), 28);
+    resumed_at_once(&w, &id, w.clock.now());
+}
+
+#[test]
+fn a_sender_killed_before_sending_its_continuation_resumes_at_once() {
+    // F6: the invocation dies after the handover step, while the continuation's send is in
+    // flight (nothing was enqueued). Queues delivers the sender again; it takes its lease back.
+    let w = forty_jobs();
+    let id = forty_jobs_collected(&w);
+    let first = take(&w, "\"t\":\"finalize\"");
+    w.clock.set(first.due_ms);
+    w.queues.send_delay_ms.set(1_000);
+    let ctx = w.ctx();
+    let meta = MessageMeta {
+        id: first.id.clone(),
+        attempts: 1,
+    };
+    let invocation = Box::pin(flow::consume(
+        &ctx,
+        ConsumerQueue::Dispatch,
+        &first.body,
+        &meta,
+    ));
+    let kill = Box::pin(w.clock.sleep(500));
+    let killed = matches!(
+        run(&w.clock, futures_util::future::select(invocation, kill)),
+        futures_util::future::Either::Right(_)
+    );
+    assert!(killed);
+    assert_eq!(w.discord.all_posts().len(), 28);
+    assert!(!w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"lease\"")));
+    w.queues.send_delay_ms.set(0);
+    let killed_at = w.clock.now();
+    let mut again = first.clone();
+    again.attempts = 1;
+    again.due_ms = killed_at + 15_000;
+    w.queues.pending.borrow_mut().push_back(again);
+    resumed_at_once(&w, &id, killed_at);
 }
 
 #[test]

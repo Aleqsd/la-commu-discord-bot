@@ -10,7 +10,7 @@ use la_commu_core::io::{HttpMethod, Sql, SqlValue, StoreHttpRequest};
 use la_commu_core::jobs::JobPosting;
 use la_commu_core::queue_msg::{SourceKind, TimerStage};
 use la_commu_core::reference;
-use la_commu_core::store::{Store, LEASE_PREFIX};
+use la_commu_core::store::{Store, LEASE_MS, LEASE_PREFIX};
 use la_commu_core::store_api::*;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -2115,8 +2115,8 @@ fn ended_sources_hand_back_their_claims_and_the_finalize() {
 #[test]
 fn a_handover_gives_the_continuation_a_lease_of_its_own() {
     // F6 continuations (design 2.6): the flush step that hands the request over replaces the
-    // lease with a fresh id. The sender's own id is refused from then on, so its redelivery
-    // cannot dispatch beside the continuation; the continuation's id passes.
+    // lease with a fresh id. Once the continuation has planned, the sender's own id is refused,
+    // so its redelivery cannot dispatch beside the continuation; the continuation's id passes.
     let store = new_store();
     ready_request(&store, "340", json!([{}, {}, {}]), T);
     assert!(matches!(plan(&store, "340", "m1", T), PlanResponse::Ok(_)));
@@ -2150,9 +2150,14 @@ fn a_handover_gives_the_continuation_a_lease_of_its_own() {
         text(&store, "SELECT lease_id FROM requests WHERE id = '340'"),
         first
     );
+    // The continuation plans with its lease, without a crash counted (the chunk was flushed).
+    let PlanResponse::Ok(p) = plan(&store, "340", &first, T + 1_000) else {
+        panic!()
+    };
+    assert_eq!((p.cursor, p.poison_seq), (1, None));
     // The sender, delivered again (a lost ack): busy while the continuation's lease lives.
     assert!(matches!(
-        plan(&store, "340", "m1", T + 1_000),
+        plan(&store, "340", "m1", T + 2_000),
         PlanResponse::Busy { .. }
     ));
     assert_eq!(
@@ -2164,15 +2169,10 @@ fn a_handover_gives_the_continuation_a_lease_of_its_own() {
                 flush: true,
                 ..StepRequest::default()
             },
-            T + 1_000
+            T + 2_000
         ),
         StepResponse::LeaseLost
     );
-    // The continuation plans with its lease, without a crash counted (the chunk was flushed).
-    let PlanResponse::Ok(p) = plan(&store, "340", &first, T + 2_000) else {
-        panic!()
-    };
-    assert_eq!((p.cursor, p.poison_seq), (1, None));
     // The next handover mints another id: two continuations never share one.
     let StepResponse::Ok {
         lease: Some(second),
@@ -2192,7 +2192,8 @@ fn a_handover_gives_the_continuation_a_lease_of_its_own() {
         panic!()
     };
     assert_ne!(first, second);
-    // A sender whose continuation could not be sent takes the lease back for its redelivery.
+    // A sender of the first deployed version whose continuation could not be sent takes the
+    // lease back with `lease_to` (this code's redelivery does it at `/plan`).
     assert_eq!(
         step(
             &store,
@@ -2361,6 +2362,146 @@ fn a_take_back_is_refused_once_the_continuation_has_started() {
         T + 70,
     );
     assert!(closed.ok);
+}
+
+#[test]
+fn a_sender_takes_its_lease_back_while_its_continuation_has_not_started() {
+    // F6: the handover step applied, but its answer was lost, or the invocation died before
+    // the continuation's send, or the send failed: the continuation may not exist, and its
+    // minted lease would hold the request for 180 s. The sender's redelivery (same message id,
+    // so the same lease id) takes the lease back at `/plan` while that continuation has not
+    // started; a continuation that did go out then waits behind it.
+    let store = new_store();
+    let hand_over = |rid: &str, lease: &str, now: i64| -> String {
+        match step(
+            &store,
+            &StepRequest {
+                rid: rid.into(),
+                lease_id: lease.into(),
+                done: Some(StepDone {
+                    seq: 0,
+                    kind: DoneKind::Issue,
+                    key: None,
+                    line: "first".into(),
+                }),
+                flush: true,
+                handover: true,
+                ..StepRequest::default()
+            },
+            now,
+        ) {
+            StepResponse::Ok {
+                lease: Some(lease), ..
+            } => lease,
+            other => panic!("{other:?}"),
+        }
+    };
+    ready_request(&store, "347", json!([{}, {}, {}]), T);
+    plan(&store, "347", "m1", T);
+    let cont = hand_over("347", "m1", T);
+    // Another finalize (a busy copy) is not the previous holder: it waits.
+    assert!(matches!(
+        plan(&store, "347", "copy-1", T + 1_000),
+        PlanResponse::Busy { .. }
+    ));
+    // The sender's redelivery resumes at once, without a crash counted (the chunk was flushed).
+    let PlanResponse::Ok(p) = plan(&store, "347", "m1", T + 15_000) else {
+        panic!("the sender did not take its lease back")
+    };
+    assert_eq!((p.cursor, p.poison_seq), (1, None));
+    assert_eq!(
+        int(
+            &store,
+            "SELECT cursor_crashes FROM requests WHERE id = '347'"
+        ),
+        0
+    );
+    assert_eq!(
+        text(
+            &store,
+            "SELECT COALESCE(lease_prev, '') FROM requests WHERE id = '347'"
+        ),
+        ""
+    );
+    // The continuation, sent after all, waits behind it.
+    assert!(matches!(
+        plan(&store, "347", &cont, T + 16_000),
+        PlanResponse::Busy { .. }
+    ));
+    // After the continuation's final flush the sender waits too: the summary is on its way.
+    ready_request(&store, "348", json!([{}, {}]), T);
+    plan(&store, "348", "m1", T);
+    let cont = hand_over("348", "m1", T);
+    assert!(matches!(
+        plan(&store, "348", &cont, T + 10),
+        PlanResponse::Ok(_)
+    ));
+    let StepResponse::Ok { .. } = step(
+        &store,
+        &StepRequest {
+            rid: "348".into(),
+            lease_id: cont.clone(),
+            done: Some(StepDone {
+                seq: 1,
+                kind: DoneKind::Issue,
+                key: None,
+                line: "second".into(),
+            }),
+            flush: true,
+            outcomes: true,
+            ..StepRequest::default()
+        },
+        T + 20,
+    ) else {
+        panic!()
+    };
+    assert!(matches!(
+        plan(&store, "348", "m1", T + 15_000),
+        PlanResponse::Busy { .. }
+    ));
+    // A handover recorded by the first deployed version names no previous holder: the sender
+    // waits for the minted lease to expire, as it did then.
+    ready_request(&store, "349", json!([{}, {}, {}]), T);
+    plan(&store, "349", "m1", T);
+    hand_over("349", "m1", T);
+    store
+        .sql()
+        .exec(
+            "UPDATE requests SET lease_prev = NULL WHERE id = '349'",
+            &[],
+        )
+        .unwrap();
+    assert!(matches!(
+        plan(&store, "349", "m1", T + 15_000),
+        PlanResponse::Busy { .. }
+    ));
+    assert!(matches!(
+        plan(&store, "349", "m1", T + LEASE_MS + 1),
+        PlanResponse::Ok(_)
+    ));
+    // The sender dead-lettered after the handover: the DLQ treats it as the holder, releases
+    // the minted lease and counts it; the retry (or the continuation, if it exists) plans.
+    ready_request(&store, "350a", json!([{}, {}, {}]), T);
+    plan(&store, "350a", "m1", T);
+    let cont = hand_over("350a", "m1", T);
+    let dead: DlqResponse = call(
+        &store,
+        "dlq",
+        &DlqRequest {
+            rid: "350a".into(),
+            t: "finalize".into(),
+            lease: None,
+            own_id: Some("m1".into()),
+            stage: None,
+            jobs_max: 100,
+        },
+        T + 60_000,
+    );
+    assert_eq!(dead.action, "finalize");
+    assert!(matches!(
+        plan(&store, "350a", &cont, T + 61_000),
+        PlanResponse::Ok(_)
+    ));
 }
 
 #[test]

@@ -199,6 +199,8 @@ struct RequestRow {
     cursor: i64,
     lease_id: Option<String>,
     lease_until: i64,
+    /// The holder that handed the request over to the current lease (`/step {handover}`).
+    lease_prev: Option<String>,
     plan_open: bool,
     plan_cursor: i64,
     cursor_crashes: i64,
@@ -233,6 +235,14 @@ impl RequestRow {
     /// `jobs_total`.
     fn between_chunks(&self) -> bool {
         !self.plan_open && self.cursor < self.jobs_total
+    }
+
+    /// `holder` handed the request over to the current lease, and that continuation has not
+    /// started: `holder` may take the lease back (its continuation may never have been sent),
+    /// since nobody else dispatches. A redelivered sender carries the same lease id, so it
+    /// resumes at once instead of waiting for the minted lease to expire.
+    fn may_take_back(&self, holder: &str) -> bool {
+        self.lease_prev.as_deref() == Some(holder) && self.between_chunks()
     }
 }
 
@@ -468,7 +478,7 @@ impl<S: Sql> Store<S> {
 
     fn request(&self, rid: &str) -> R<Option<RequestRow>> {
         let row = self.one(
-            "SELECT kind, guild_id, app_id, token, created_ms, sources_total, sources_ended, state, jobs_found, jobs_total, cursor, lease_id, lease_until, plan_open, plan_cursor, cursor_crashes, interim_sent, dlq_finalizes FROM requests WHERE id = ?",
+            "SELECT kind, guild_id, app_id, token, created_ms, sources_total, sources_ended, state, jobs_found, jobs_total, cursor, lease_id, lease_until, plan_open, plan_cursor, cursor_crashes, interim_sent, dlq_finalizes, lease_prev FROM requests WHERE id = ?",
             &[rid.into()],
         )?;
         Ok(row.map(|r| RequestRow {
@@ -490,6 +500,7 @@ impl<S: Sql> Store<S> {
             cursor_crashes: int(r.get(15)),
             interim_sent: int(r.get(16)) != 0,
             dlq_finalizes: int(r.get(17)),
+            lease_prev: opt_text(r.get(18)),
         }))
     }
 
@@ -1056,7 +1067,7 @@ impl<S: Sql> Store<S> {
                     return Ok(TimerResponse::None);
                 }
                 self.exec(
-                    "UPDATE requests SET lease_id = ?, lease_until = ? WHERE id = ?",
+                    "UPDATE requests SET lease_id = ?, lease_until = ?, lease_prev = NULL WHERE id = ?",
                     &[holder.into(), (now + INTERIM_LEASE_MS).into(), rid.into()],
                 )?;
                 let hard_at = r.hard_at();
@@ -1083,7 +1094,7 @@ impl<S: Sql> Store<S> {
         )?;
         if r.lease_id.as_deref() == Some(req.holder.as_str()) {
             self.exec(
-                "UPDATE requests SET lease_id = NULL, lease_until = 0 WHERE id = ?",
+                "UPDATE requests SET lease_id = NULL, lease_until = 0, lease_prev = NULL WHERE id = ?",
                 &[req.rid.as_str().into()],
             )?;
         }
@@ -1117,7 +1128,7 @@ impl<S: Sql> Store<S> {
         let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
             return Ok(PlanResponse::Closed);
         };
-        if r.live_lease_by_other(&req.lease_id, now) {
+        if r.live_lease_by_other(&req.lease_id, now) && !r.may_take_back(&req.lease_id) {
             let wait = (r.lease_until - now + 999) / 1000;
             return Ok(PlanResponse::Busy {
                 retry_in_s: u32::try_from(wait.max(1)).unwrap_or(1),
@@ -1131,7 +1142,7 @@ impl<S: Sql> Store<S> {
             crashes += 1;
         }
         self.exec(
-            "UPDATE requests SET lease_id = ?, lease_until = ?, state = CASE WHEN state = 'ready' THEN 'dispatching' ELSE state END, plan_open = 1, plan_cursor = cursor, cursor_crashes = ? WHERE id = ?",
+            "UPDATE requests SET lease_id = ?, lease_until = ?, lease_prev = NULL, state = CASE WHEN state = 'ready' THEN 'dispatching' ELSE state END, plan_open = 1, plan_cursor = cursor, cursor_crashes = ? WHERE id = ?",
             &[
                 req.lease_id.as_str().into(),
                 (now + LEASE_MS).into(),
@@ -1272,8 +1283,10 @@ impl<S: Sql> Store<S> {
         if r.lease_id.as_deref() != Some(req.lease_id.as_str()) {
             return Ok(StepResponse::LeaseLost);
         }
-        if req.lease_to.is_some() && !r.between_chunks() {
-            return Ok(StepResponse::LeaseLost);
+        if let Some(to) = &req.lease_to {
+            if !r.may_take_back(to) {
+                return Ok(StepResponse::LeaseLost);
+            }
         }
         let done_applies = match &req.done {
             Some(done) => {
@@ -1405,8 +1418,15 @@ impl<S: Sql> Store<S> {
         let mut sets = vec!["lease_until = ?"];
         let mut params: Vec<SqlValue> = vec![(now + LEASE_MS).into()];
         if let Some(lease) = &new_lease {
-            sets.push("lease_id = ?");
+            // A handover records who handed over (it may take the lease back while the
+            // continuation has not started); a take-back clears it.
+            sets.push("lease_id = ?, lease_prev = ?");
             params.push(lease.as_str().into());
+            params.push(if req.lease_to.is_some() {
+                SqlValue::Null
+            } else {
+                req.lease_id.as_str().into()
+            });
         }
         if !appended.is_empty() {
             sets.push("outcomes = outcomes || ?");
@@ -1460,7 +1480,7 @@ impl<S: Sql> Store<S> {
             return Ok(());
         };
         self.exec(
-            "UPDATE requests SET state = 'closed', closed_ms = ?, token = '', lease_id = NULL, lease_until = 0, plan_open = 0 WHERE id = ?",
+            "UPDATE requests SET state = 'closed', closed_ms = ?, token = '', lease_id = NULL, lease_until = 0, lease_prev = NULL, plan_open = 0 WHERE id = ?",
             &[now.into(), rid.into()],
         )?;
         if r.kind != RequestKind::Probe {
@@ -1475,7 +1495,7 @@ impl<S: Sql> Store<S> {
 
     fn release_lease(&self, rid: &str) -> R<()> {
         self.exec(
-            "UPDATE requests SET lease_id = NULL, lease_until = 0 WHERE id = ?",
+            "UPDATE requests SET lease_id = NULL, lease_until = 0, lease_prev = NULL WHERE id = ?",
             &[rid.into()],
         )?;
         Ok(())
@@ -1495,21 +1515,24 @@ impl<S: Sql> Store<S> {
         let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
             return Ok(none);
         };
+        // The dead letter holds the lease, or handed it over to a continuation that has not
+        // started (that continuation, if it was sent at all, can then take the free lease).
+        let holds = |id: &str| r.lease_id.as_deref() == Some(id) || r.may_take_back(id);
         match (&req.lease, &req.own_id) {
             (Some(lease), _) => {
-                if r.live_lease_by_other(lease, now) {
+                if !holds(lease) && r.live_lease(now) {
                     // A continuation whose lease another finalize took over: that one owns the
                     // request and finishes it, so this dead letter neither counts nor closes.
                     return Ok(none);
                 }
-                if r.lease_id.as_deref() == Some(lease.as_str()) {
+                if holds(lease) {
                     self.release_lease(&req.rid)?;
                 }
             }
             // A finalize sent without a lease held it under its message id. Only an exact
             // match is released: a dead letter whose id changed matches nothing, and the lease
             // then expires by itself (180 s), as it would without this check.
-            (None, Some(own)) if r.lease_id.as_deref() == Some(own.as_str()) => {
+            (None, Some(own)) if holds(own) => {
                 self.release_lease(&req.rid)?;
             }
             (None, _) => {}

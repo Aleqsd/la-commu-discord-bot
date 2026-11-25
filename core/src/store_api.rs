@@ -478,8 +478,9 @@ pub struct StepRequest {
     /// can no longer dispatch beside it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub handover: bool,
-    /// Give the lease to this id instead (a sender whose continuation could not be sent takes
-    /// the lease back for its own redelivery).
+    /// Give the lease back to this id, the holder that handed it over, while the continuation
+    /// has not started. Sent by the first deployed version when a continuation's send failed;
+    /// this code's senders take the lease back at their redelivery's `/plan` instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease_to: Option<String>,
     /// Answer with every outcome recorded so far, this step's included (the summary is built

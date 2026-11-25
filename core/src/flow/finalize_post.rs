@@ -498,6 +498,12 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
     /// carries. Sharing this message's lease instead would let both dispatch side by side when
     /// this message is delivered again after the continuation left (a lost ack, a send that
     /// reported an error after succeeding, an invocation killed after the send).
+    ///
+    /// When the continuation may not exist (the send failed, the step's answer was lost, or the
+    /// invocation dies here), this message's redelivery takes the lease back at its `/plan`:
+    /// the Store recorded it as the previous holder and lets it resume at once while the
+    /// continuation has not started. A continuation that did go out then waits behind it; one
+    /// that started first keeps the lease, and the redelivery waits for it.
     async fn continue_later(
         &mut self,
         pending: Option<StepDone>,
@@ -516,26 +522,10 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
         let message = Message::Finalize {
             v: VERSION,
             rid: self.rid.to_string(),
-            lease: Some(lease.clone()),
+            lease: Some(lease),
             stalls,
         };
-        if let Err(e) = send_messages(&self.ctx.queues, &[(message, delay_s)]).await {
-            if lease != self.lease_id {
-                // The continuation may not exist: take the lease back, so that this message's
-                // redelivery resumes at once instead of waiting for the lease to expire. A
-                // continuation that went out after all and has not planned yet then finds the
-                // lease taken and waits; one that has started keeps it (the Store refuses the
-                // take-back), and the redelivery waits for it. If this step fails too, the
-                // redelivery waits for the lease to expire (180 s).
-                let back = StepRequest {
-                    lease_id: lease,
-                    lease_to: Some(self.lease_id.to_string()),
-                    ..self.step_request()
-                };
-                let _ = self.ctx.store().step(&back).await;
-            }
-            return Err(e.into());
-        }
+        send_messages(&self.ctx.queues, &[(message, delay_s)]).await?;
         Ok(Disposition::Ack)
     }
 }

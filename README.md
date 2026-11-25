@@ -141,10 +141,11 @@ npm run dry-run             # wrangler deploy --dry-run --outdir dist, then no w
 The tests cover every Python test of the old bot plus the new behaviour (Store state machine over real SQLite, the
 queue flows through a simulator, the Discord retry policies, the fetch rules) and the golden vectors generated with
 CPython 3.13.2 + BeautifulSoup 4.13.5. `core/tests/chaos.rs` replays seeded runs of two racing requests (up to 49 jobs,
-handed over to continuations) under Store, Queue and Discord faults (Store outages, 429 storms and persistent 429s
-longer than the lease included), killed invocations, lost acks, lost messages and dead letters, with admissions
-running beside the queue work (`cargo test
---release -p la-commu-core --test chaos -- --ignored` for the long sweep). CI (`.github/workflows/ci.yml`) runs the
+handed over to continuations) under Store, Queue and Discord faults (Store outages, 429 storms, persistent and
+intermittent long 429s with more finalizes of the request arriving), killed invocations, lost acks, lost messages and
+dead letters, with admissions running beside the queue work, some across midnight UTC (`cargo test --release -p
+la-commu-core --test chaos -- --ignored` for the long sweep). `core/tests/compat_*.rs` carry the databases and queue
+messages that the deployed versions wrote through the Store upgrade. CI (`.github/workflows/ci.yml`) runs the
 same checks on every push and pull request, without any secret.
 
 ## Deploy

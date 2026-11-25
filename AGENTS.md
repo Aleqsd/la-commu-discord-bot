@@ -14,7 +14,8 @@
   (discord.py 2.6.3 retry rules and error texts), the Store logic over a `Sql` trait, and the queue flows
   (`core/src/flow/`). `core/src/io.rs` defines the ports the glue implements.
 - `core/tests/` are the integration tests (fakes, a queue simulator, rusqlite for the Store); `core/tests/fixtures/`
-  holds the golden vectors and synthetic fixtures. `bench/` is the extraction benchmark, `scripts/` the operator and
+  holds the golden vectors, synthetic fixtures, and the Store databases and queue messages written by deployed
+  versions (`store-01b8dfe*.sql`, `store-b85eb3d.sql`, `wire-*.json`, for `compat_*.rs`). `bench/` is the extraction benchmark, `scripts/` the operator and
   local-dev scripts (`commands.json` is the registered `/jobbot` payload), `tools/` the table generators and the
   parity check, `docs/operations.md` the runbook.
 - `wrangler.jsonc` declares the Worker, the `Store` class (`exports`, SQLite), the queues `lacommu-sources`,
@@ -63,13 +64,15 @@
   the fakes in `core/tests/common/`, the Store runs over rusqlite.
 - Add a test for every behaviour change; golden-vector groups must all stay consumed (`golden_vectors.rs` checks it).
 - `core/tests/chaos.rs` sweeps seeded fault-injection runs (racing requests, handovers of 30-49 jobs, admissions
-  beside the queue work, Store/Queue/Discord faults incl. SQL errors mid-route, Store outages, lost step and DLQ
-  answers, kills (also right after a post), lost acks, 429 storms and persistent 429s longer than the lease with a
-  second finalize, dead letters with new ids, lost sources, crashing timers, dying finalizes) and must find no
-  anomaly (it checks leases at each post, commits, nonces, reservations released after a post, the DLQ's give-ups,
-  leases on the finalizes sent in reply to a finalize, stale rate-limit give-ups, rate-limit livelocks, summaries,
-  rate stamps, the budget, orphan rows, continuation leases no message carries, requests without progress and runs
-  that do not end); run the long sweep (`cargo test --release
+  beside the queue work, some across midnight UTC, Store/Queue/Discord faults incl. SQL errors mid-route, Store
+  outages, lost step and DLQ answers, kills (also right after a post), lost acks, 429 storms, persistent and
+  intermittent long 429s with more finalizes of the request, dead letters with new or mixed ids, lost sources,
+  crashing timers, dying finalizes) and must find no anomaly (it checks leases at each post, commits, nonces,
+  reservations released after a post, the DLQ's give-ups, leases on the finalizes sent in reply to a finalize, stale
+  rate-limit give-ups, STR-N13 counted in rate-limit windows since the last post (no livelock, no early give-up),
+  the close time of persistently rate-limited requests, busy copies of a request (at most 16 at once), summaries,
+  rate stamps, the budget of each UTC day, orphan rows, continuation leases no message carries, requests without
+  progress and runs that do not end); run the long sweep (`cargo test --release
   -p la-commu-core --test chaos -- --ignored`, more seeds with `CHAOS_SEEDS` and `CHAOS_FROM`, some profiles with
   `CHAOS_ONLY`) after any change to the flows or the Store. The root manifest is a package, so `--test chaos` needs
   `-p la-commu-core` from the repository root.

@@ -686,6 +686,72 @@ fn a_dead_continuation_that_handed_over_leaves_the_rest_to_its_continuation() {
     );
 }
 
+/// The next message `step` delivers is a finalize (not a dead letter).
+fn finalize_is_next(w: &World) -> bool {
+    w.queues
+        .pending
+        .borrow()
+        .iter()
+        .enumerate()
+        .min_by_key(|(i, q)| (q.due_ms, *i))
+        .is_some_and(|(_, q)| !q.dlq && q.body.contains("\"t\":\"finalize\""))
+}
+
+#[test]
+fn dead_holders_with_new_ids_end_with_a_retry_or_a_logged_give_up() {
+    // F10: every finalize delivery dies right after its `/plan` applied, until four finalize
+    // messages were dead-lettered, and the dead letters reach the DLQ with new message ids:
+    // the Store cannot tell a dead holder from another finalize while its lease lives. The
+    // first three are spared (one more try each); the fourth, the last holder itself, used to
+    // get nothing, which left the request dispatching with no message to finish it once its
+    // 13-minute timer had run. It is now counted: its retry waits for the lease, then the
+    // request ends with its summary.
+    let w = World::new();
+    w.openai.push(openai_jobs(json!([
+        job("Artist", "art", "https://jobs.example.com/1"),
+        job("Coder", "dev", "https://jobs.example.com/2")
+    ])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"t\":\"parse\""))
+    {
+        w.step();
+    }
+    // The first delivery dies holding the lease; the 13-minute timer then runs while the
+    // lease lives and does nothing.
+    w.store.fail_after.borrow_mut().push("plan".into());
+    w.step();
+    deliver_matching(&w, &["\"t\":\"timer\""]);
+    assert_eq!(w.state(&id), "dispatching");
+    let mut n = 0;
+    loop {
+        let dying = w.logs.count("🪦 Dead-lettered finalize") < 4;
+        if dying && finalize_is_next(&w) {
+            w.store.fail_after.borrow_mut().push("plan".into());
+        }
+        if w.step().is_none() {
+            break;
+        }
+        n += 1;
+        assert!(n < 2_000, "message loop");
+        for q in w.queues.pending.borrow_mut().iter_mut() {
+            if q.dlq && !q.id.ends_with("-dlq") {
+                q.id = format!("{}-dlq", q.id);
+            }
+        }
+    }
+    assert_eq!(w.logs.count("🪦 Dead-lettered finalize"), 4);
+    assert_eq!(w.state(&id), "closed", "{:?}", w.logs.lines());
+    assert!(!w.logs.contains("🪦 Gave up"));
+    assert_eq!(w.discord.patches().len(), 1);
+    let summary = w.last_patch().unwrap()["embeds"][0].clone();
+    assert_eq!(summary["title"], "📬 Job posting summary");
+}
+
 /// A one-job post whose every finalize delivery fails after `/plan` (so its finalize is
 /// dead-lettered); returns the request id.
 fn dead_finalize(w: &World) -> String {

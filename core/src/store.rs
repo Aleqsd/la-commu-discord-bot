@@ -51,9 +51,10 @@ pub const PREVIEW_JOBS: u32 = 100;
 /// Prefix of the lease ids minted for continuations (`/step {handover}`); other leases are
 /// Queues message ids, or `timer:{id}` for the interim message.
 pub const LEASE_PREFIX: &str = "cont-";
-/// Dead finalize letters of one request given one more try without being counted, because
-/// another id held a live lease (F10). Beyond this, such a letter gets nothing: the bound keeps
-/// a request from looping through retries.
+/// Lease-less dead finalize letters given one more try without being counted, because another
+/// id held a live lease (F10), per cursor position (a commit starts the count again). Beyond
+/// this, such a letter is counted like any other, so a request whose finalizes keep dying at one
+/// job ends with a retry, then a logged give-up, instead of looping through retries.
 pub const DLQ_SPARED_MAX: i64 = 3;
 /// Dead letters whose answers `dlq_last` keeps (the latest ones).
 pub const DLQ_LETTERS_KEPT: usize = 8;
@@ -112,8 +113,8 @@ const SCHEMA: [&str; 10] = [
 ///
 /// - `lease_prev`: the holder that handed the request over to the current (minted) lease; it may
 ///   take the lease back while that continuation has not started.
-/// - `dlq_spared`: dead finalize letters given one more try without being counted, because
-///   another id held a live lease.
+/// - `dlq_spared`: lease-less dead finalize letters given one more try without being counted
+///   since the cursor last moved, because another id held a live lease.
 /// - `dlq_last`: the answers to the latest dead finalize letters, one line `{answer} {id}` each
 ///   (`retry`, `gave_up`, `spared`, `released`), repeated when the same dead letter comes again.
 pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 3] = [
@@ -246,7 +247,7 @@ struct RequestRow {
     cursor_crashes: i64,
     interim_sent: bool,
     dlq_finalizes: i64,
-    /// Dead finalize letters spared so far (see [`DLQ_SPARED_MAX`]).
+    /// Dead finalize letters spared since the cursor last moved (see [`DLQ_SPARED_MAX`]).
     dlq_spared: i64,
     /// The answers to the latest dead letters (see [`record_letter`]).
     dlq_last: Option<String>,
@@ -1508,7 +1509,7 @@ impl<S: Sql> Store<S> {
             params.push(appended.into());
         }
         if cursor_moved {
-            sets.push("cursor = ?, cursor_crashes = 0");
+            sets.push("cursor = ?, cursor_crashes = 0, dlq_spared = 0");
             params.push(cursor.into());
         }
         if req.flush {
@@ -1576,6 +1577,22 @@ impl<S: Sql> Store<S> {
         Ok(())
     }
 
+    /// A dead `finalize` (F10). Each answer is recorded with the dead letter's own message id
+    /// (`dlq_last`), and the same letter delivered again (its answer lost, or its retry's send
+    /// failed) gets the same answer. Otherwise, by what the dead letter was (the lease it
+    /// dispatched under: the one it carried, or its message id when Queues kept that id):
+    ///
+    /// - It handed the request over to a continuation that has not started: the minted lease
+    ///   is released and the letter gets one more try, not counted.
+    /// - It holds the lease: the lease is released, and the letter is counted.
+    /// - Another id holds a live lease: that finalize finishes the request. A letter that
+    ///   carried a lease gets nothing; a lease-less one gets one more try, not counted,
+    ///   [`DLQ_SPARED_MAX`] times per cursor position, and is counted beyond that.
+    /// - Nobody holds a live lease: the letter is counted.
+    ///
+    /// The first counted letter of a request gets one more try; the next one closes the
+    /// request without a summary (`gave_up`, logged by the DLQ consumer). No letter of an open
+    /// request is left without an answer: the one it was may have been its last finalize.
     fn dlq(&self, req: &DlqRequest, now: i64) -> R<DlqResponse> {
         let none = DlqResponse {
             action: "none".to_string(),
@@ -1655,16 +1672,15 @@ impl<S: Sql> Store<S> {
             (None, Some(_)) if held => {
                 self.release_lease(&req.rid)?;
             }
-            (None, _) if r.live_lease(now) => {
+            (None, _) if r.live_lease(now) && r.dlq_spared < DLQ_SPARED_MAX => {
                 // Another id holds a live lease: it owns the request and finishes it, so this
                 // dead letter neither counts nor closes (closing would lose that finalize's
-                // commit and its summary). It may be a busy copy that never held the lease, or
+                // commits and its summary). It may be a busy copy that never held the lease, or
                 // the holder itself if the dead letter came with a new message id: one more try
-                // covers both (it waits behind a live holder and takes over once that lease
-                // expires), up to DLQ_SPARED_MAX times per request.
-                if r.dlq_spared >= DLQ_SPARED_MAX {
-                    return Ok(none);
-                }
+                // covers both (it waits behind a live holder and takes over once a dead one's
+                // lease expires). Past DLQ_SPARED_MAX at this cursor, the letter is counted
+                // instead: answering nothing would leave a dead holder's request with no
+                // message, and sparing forever would loop when every finalize dies there.
                 self.exec(
                     "UPDATE requests SET dlq_spared = dlq_spared + 1, dlq_last = COALESCE(?, dlq_last) WHERE id = ?",
                     &[record(LETTER_SPARED), req.rid.as_str().into()],

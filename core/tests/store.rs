@@ -3563,8 +3563,8 @@ fn a_promised_retry_outlasts_the_spared_letters_in_the_record() {
         now += 100;
     }
     let record = text(&store, "SELECT dlq_last FROM requests WHERE id = '402'");
-    assert_eq!(record.lines().count(), 8, "{record}");
-    assert!(record.starts_with("retry m0\n"), "{record}");
+    assert_eq!(record.lines().count(), 9, "{record}");
+    assert!(record.starts_with("retry m0\nspared copy-2\n"), "{record}");
     assert!(record.ends_with("spared copy-9"), "{record}");
     // h1 died; its lease expired. m0's letter again.
     assert_eq!(
@@ -4253,6 +4253,73 @@ fn a_dead_letter_after_progress_gets_a_retry_of_its_own() {
     assert_eq!(
         text(&store, "SELECT state FROM requests WHERE id = '421'"),
         "closed"
+    );
+}
+
+#[test]
+fn a_counted_answer_outlasts_any_number_of_later_letters() {
+    // F10: a dispatch whose finalizes each commit one job and die gets one counted retry per
+    // job (its letters hold the lease, and the cursor moved in between). `dlq_last` used to keep
+    // 8 lines, so the answers to the first letters were dropped; the first letter, delivered
+    // again then (a late DLQ delivery), was judged afresh: nobody held a live lease and the
+    // latest letter had been counted at this cursor, so the request was given up at job 10 of
+    // 12 while the latest retry was queued. Every counted answer is kept now: it gets its retry
+    // again, and the request stays open for that retry.
+    let store = new_store();
+    let jobs: Vec<Value> = (0..12).map(|_| json!({})).collect();
+    ready_request(&store, "422", Value::Array(jobs), T);
+    let mut now = T;
+    let mut lease = "m0".to_string();
+    let mut carried: Option<String> = None;
+    for seq in 0..10u32 {
+        assert!(matches!(
+            plan(&store, "422", &lease, now),
+            PlanResponse::Ok(_)
+        ));
+        if seq == 0 {
+            reserve(&store, "422", &lease, 0, vec!["k0".into()], None, now + 100);
+        }
+        reserve(
+            &store,
+            "422",
+            &lease,
+            seq + 1,
+            vec![format!("k{}", seq + 1)],
+            Some(posted(&format!("k{seq}"), seq, "• job")),
+            now + 200,
+        );
+        now += 70_000;
+        let own = format!("dead-{seq}");
+        let answer = dead_letter_answer(
+            &store,
+            "422",
+            carried.as_deref().or(Some(lease.as_str())),
+            &own,
+            now,
+        );
+        assert_eq!(answer["action"], "finalize", "letter {seq}");
+        lease = answer["lease"].as_str().expect("a retry lease").to_string();
+        carried = Some(lease.clone());
+        now += 1_000;
+    }
+    let record = text(&store, "SELECT dlq_last FROM requests WHERE id = '422'");
+    assert_eq!(record.lines().count(), 10, "{record}");
+    assert!(record.starts_with("retry dead-0\n"), "{record}");
+    // The first letter comes again while the latest retry is queued: one more try, not counted.
+    let again = dead_letter(&store, "422", Some("m0"), "dead-0", now + 1_000);
+    assert_eq!(again, retry());
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '422'"),
+        "dispatching"
+    );
+    // The latest retry plans and finishes the dispatch.
+    assert!(matches!(
+        plan(&store, "422", &lease, now + 2_000),
+        PlanResponse::Ok(_)
+    ));
+    assert_eq!(
+        int(&store, "SELECT cursor FROM requests WHERE id = '422'"),
+        10
     );
 }
 

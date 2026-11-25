@@ -359,10 +359,9 @@ impl<S: Sql> Store<S> {
             (Post, "interim_done") => Ok(StoreReply::json(&self.interim_done(&Self::body(req)?)?)),
             (Post, "plan") => Ok(StoreReply::json(&self.plan(&Self::body(req)?, now)?)),
             (Post, "step") => Ok(StoreReply::json(&self.step(&Self::body(req)?, now)?)),
-            (Post, "close") => {
-                self.close(&Self::body::<CloseRequest>(req)?.rid, now)?;
-                Ok(StoreReply::json(&OkResponse { ok: true }))
-            }
+            (Post, "close") => Ok(StoreReply::json(&OkResponse {
+                ok: self.close_as(&Self::body(req)?, now)?,
+            })),
             (Post, "dlq") => Ok(StoreReply::json(&self.dlq(&Self::body(req)?, now)?)),
             (Post, "channel_put") => {
                 self.channel_put(&Self::body(req)?, now)?;
@@ -1388,6 +1387,19 @@ impl<S: Sql> Store<S> {
             lease: new_lease,
             outcomes,
         })
+    }
+
+    /// `/v1/close` from a finalize: refused (`false`) while another id holds a live lease,
+    /// whose finalize then closes the request itself. A closed or missing request is `true`.
+    fn close_as(&self, req: &CloseRequest, now: i64) -> R<bool> {
+        let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
+            return Ok(true);
+        };
+        if r.live_lease_by_other(&req.lease_id, now) {
+            return Ok(false);
+        }
+        self.close(&req.rid, now)?;
+        Ok(true)
     }
 
     fn close(&self, rid: &str, now: i64) -> R<()> {

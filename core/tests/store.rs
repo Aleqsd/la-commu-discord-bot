@@ -2698,3 +2698,42 @@ fn a_dead_timer_still_runs_its_stage() {
         "none"
     );
 }
+
+#[test]
+fn close_leaves_a_request_to_the_finalize_holding_its_lease() {
+    // F6: `/v1/close` is a compare-and-set on the lease, like `/v1/step`: a finalize whose lease
+    // was taken over does not close the request under the live holder, which closes it.
+    let store = new_store();
+    ready_request(&store, "410", json!([{}]), T);
+    plan(&store, "410", "A", T);
+    // A's lease expired and B took the request over.
+    plan(&store, "410", "B", T + 4 * MIN);
+    let close = |lease: &str, now: i64| -> OkResponse {
+        call(
+            &store,
+            "close",
+            &CloseRequest {
+                rid: "410".into(),
+                lease_id: lease.into(),
+                delivered: true,
+            },
+            now,
+        )
+    };
+    assert!(!close("A", T + 5 * MIN).ok);
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '410'"),
+        "dispatching"
+    );
+    assert!(close("B", T + 5 * MIN).ok);
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '410'"),
+        "closed"
+    );
+    // Closing again, or closing an unknown request, is fine.
+    assert!(close("A", T + 6 * MIN).ok);
+    // Once B's lease has expired, anyone may close (B died).
+    ready_request(&store, "411", json!([{}]), T);
+    plan(&store, "411", "B", T);
+    assert!(close("A", T + 4 * MIN).ok);
+}

@@ -2893,6 +2893,62 @@ fn a_lease_less_dead_letter_leaves_a_live_holder_alone() {
 }
 
 #[test]
+fn a_dead_letter_delivered_again_gets_the_same_answer() {
+    // F10: the DLQ consumer is retried when the `/v1/dlq` answer is lost (or the retry's send
+    // fails). The same dead letter must get the same answer: its promised retry must not turn
+    // into a give-up, and a give-up must be answered again so that its ERROR line is logged.
+    let store = new_store();
+    ready_request(&store, "386", json!([{}, {}]), T);
+    plan(&store, "386", "msg-1", T);
+    let dlq = |own: &str, now: i64| -> DlqResponse {
+        call(
+            &store,
+            "dlq",
+            &DlqRequest {
+                rid: "386".into(),
+                t: "finalize".into(),
+                lease: None,
+                own_id: Some(own.into()),
+                stage: None,
+                jobs_max: 100,
+            },
+            now,
+        )
+    };
+    let first = dlq("msg-1", T + 60_000);
+    assert_eq!((first.action.as_str(), first.gave_up), ("finalize", false));
+    // That answer was lost: the same letter again gets the retry again, uncounted.
+    let again = dlq("msg-1", T + 75_000);
+    assert_eq!((again.action.as_str(), again.gave_up), ("finalize", false));
+    assert_eq!(
+        int(
+            &store,
+            "SELECT dlq_finalizes FROM requests WHERE id = '386'"
+        ),
+        1
+    );
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '386'"),
+        "dispatching"
+    );
+    // The retry dies too (no live lease left): the request is given up, and that answer is
+    // repeated for the same letter even though the request is closed now.
+    let give_up = dlq("msg-7", T + 200_000);
+    assert_eq!((give_up.action.as_str(), give_up.gave_up), ("none", true));
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '386'"),
+        "closed"
+    );
+    let repeated = dlq("msg-7", T + 215_000);
+    assert_eq!((repeated.action.as_str(), repeated.gave_up), ("none", true));
+    // Other letters of the closed request: nothing.
+    for own in ["msg-1", "msg-8"] {
+        let other = dlq(own, T + 230_000);
+        assert_eq!((other.action.as_str(), other.gave_up), ("none", false));
+    }
+}
+
+#[test]
 fn a_summary_timer_gives_up_its_own_interim_lease_once_the_request_is_ready() {
     // F9: the summary timer took the interim lease and its invocation died before
     // `/interim_done`; the last source ended meanwhile. Its redelivery (same holder) finds the

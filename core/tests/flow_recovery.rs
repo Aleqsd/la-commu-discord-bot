@@ -600,6 +600,76 @@ fn a_dead_finalize_hands_its_lease_to_the_retry_at_once() {
     assert_eq!(w.discord.patches().len(), 1);
 }
 
+/// A one-job post whose every finalize delivery fails after `/plan` (so its finalize is
+/// dead-lettered); returns the request id.
+fn dead_finalize(w: &World) -> String {
+    w.openai.push(openai_jobs(json!([job(
+        "Artist",
+        "art",
+        "https://jobs.example.com/1"
+    )])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    for _ in 0..5 {
+        w.store.fail_after.borrow_mut().push("plan".into());
+    }
+    id
+}
+
+#[test]
+fn a_lost_dead_letter_answer_keeps_the_promised_retry() {
+    // F10: the `/v1/dlq` answer to a dead finalize ("one more try") is lost, so the DLQ
+    // delivers the dead letter again. It used to count twice and close the request without a
+    // summary; the same letter now gets the same answer, and the retry finishes the request.
+    let w = World::new();
+    let id = dead_finalize(&w);
+    w.store
+        .lose_answer_of
+        .borrow_mut()
+        .push("\"t\":\"finalize\"".into());
+    w.drain();
+    assert!(w.logs.contains(&format!(
+        "🪦 Dead-lettered finalize for request {id} after 5 deliveries"
+    )));
+    assert!(w.logs.contains("⚠️ Transient error in dead letter"));
+    assert!(!w.logs.contains("🪦 Gave up"));
+    assert_eq!(w.state(&id), "closed");
+    assert_eq!(w.discord.patches().len(), 1);
+    assert_eq!(
+        w.last_patch().unwrap()["embeds"][0]["title"],
+        "📬 Job posting summary"
+    );
+}
+
+#[test]
+fn a_lost_give_up_answer_still_logs_the_give_up() {
+    // F10: the dead letter that closes the request loses its answer; the DLQ delivers it again
+    // and the give-up is answered again, so `🪦 Gave up` is still logged.
+    let w = World::new();
+    let id = dead_finalize(&w);
+    // The retry dies too: five more failed deliveries.
+    for _ in 0..5 {
+        w.store.fail_after.borrow_mut().push("plan".into());
+    }
+    let mut armed = false;
+    while let Some((q, _)) = w.step() {
+        if q.dlq && !armed {
+            // The first dead letter got its retry; the next `/v1/dlq` answer, the give-up of
+            // the retry's dead letter, is lost.
+            armed = true;
+            w.store
+                .lose_answer_of
+                .borrow_mut()
+                .push("\"t\":\"finalize\"".into());
+        }
+    }
+    assert!(w.store.lose_answer_of.borrow().is_empty());
+    assert!(w.logs.contains("⚠️ Transient error in dead letter"));
+    // Two dead letters; the second was delivered twice.
+    assert_eq!(w.logs.count("🪦 Dead-lettered finalize"), 3);
+    assert!(w.logs.contains(&format!("🪦 Gave up on request {id}")));
+    assert_eq!(w.state(&id), "closed");
+}
+
 /// A post of two posters: `first.png` gives one job, `second.png` another.
 fn two_posters(w: &World) -> String {
     w.openai.on(

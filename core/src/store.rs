@@ -212,6 +212,8 @@ struct RequestRow {
     dlq_finalizes: i64,
     /// Dead finalize letters spared so far (see [`DLQ_SPARED_MAX`]).
     dlq_spared: i64,
+    /// The counted dead letter's answer: `retry {own id}` or `gave_up {own id}`.
+    dlq_last: Option<String>,
 }
 
 impl RequestRow {
@@ -484,7 +486,7 @@ impl<S: Sql> Store<S> {
 
     fn request(&self, rid: &str) -> R<Option<RequestRow>> {
         let row = self.one(
-            "SELECT kind, guild_id, app_id, token, created_ms, sources_total, sources_ended, state, jobs_found, jobs_total, cursor, lease_id, lease_until, plan_open, plan_cursor, cursor_crashes, interim_sent, dlq_finalizes, lease_prev, dlq_spared FROM requests WHERE id = ?",
+            "SELECT kind, guild_id, app_id, token, created_ms, sources_total, sources_ended, state, jobs_found, jobs_total, cursor, lease_id, lease_until, plan_open, plan_cursor, cursor_crashes, interim_sent, dlq_finalizes, lease_prev, dlq_spared, dlq_last FROM requests WHERE id = ?",
             &[rid.into()],
         )?;
         Ok(row.map(|r| RequestRow {
@@ -508,6 +510,7 @@ impl<S: Sql> Store<S> {
             dlq_finalizes: int(r.get(17)),
             lease_prev: opt_text(r.get(18)),
             dlq_spared: int(r.get(19)),
+            dlq_last: opt_text(r.get(20)),
         }))
     }
 
@@ -1519,9 +1522,31 @@ impl<S: Sql> Store<S> {
         if req.t != "finalize" {
             return Ok(none);
         }
-        let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
+        let finalize = DlqResponse {
+            action: "finalize".to_string(),
+            ..DlqResponse::default()
+        };
+        let gave_up = DlqResponse {
+            action: "none".to_string(),
+            gave_up: true,
+            ..DlqResponse::default()
+        };
+        let Some(r) = self.request(&req.rid)? else {
             return Ok(none);
         };
+        // The same dead letter again: the DLQ delivers it again when the answer was lost, or
+        // when sending the retry failed. It gets the same answer, so a lost answer neither
+        // turns the promised retry into a give-up nor drops the give-up's ERROR line.
+        if let Some(own) = req.own_id.as_deref() {
+            match r.dlq_last.as_deref().and_then(|last| last.split_once(' ')) {
+                Some(("gave_up", id)) if id == own => return Ok(gave_up),
+                Some(("retry", id)) if id == own && !r.closed() => return Ok(finalize),
+                _ => {}
+            }
+        }
+        if r.closed() {
+            return Ok(none);
+        }
         // The dead letter holds the lease, or handed it over to a continuation that has not
         // started (that continuation, if it was sent at all, can then take the free lease).
         let holds = |id: &str| r.lease_id.as_deref() == Some(id) || r.may_take_back(id);
@@ -1556,29 +1581,29 @@ impl<S: Sql> Store<S> {
                     "UPDATE requests SET dlq_spared = dlq_spared + 1 WHERE id = ?",
                     &[req.rid.as_str().into()],
                 )?;
-                return Ok(DlqResponse {
-                    action: "finalize".to_string(),
-                    ..DlqResponse::default()
-                });
+                return Ok(finalize);
             }
             (None, _) => {}
         }
+        let last = |answer: &str| -> SqlValue {
+            match req.own_id.as_deref() {
+                Some(own) => format!("{answer} {own}").into(),
+                None => SqlValue::Null,
+            }
+        };
         if r.dlq_finalizes == 0 {
             self.exec(
-                "UPDATE requests SET dlq_finalizes = dlq_finalizes + 1 WHERE id = ?",
-                &[req.rid.as_str().into()],
+                "UPDATE requests SET dlq_finalizes = dlq_finalizes + 1, dlq_last = COALESCE(?, dlq_last) WHERE id = ?",
+                &[last("retry"), req.rid.as_str().into()],
             )?;
-            return Ok(DlqResponse {
-                action: "finalize".to_string(),
-                ..DlqResponse::default()
-            });
+            return Ok(finalize);
         }
         self.close(&req.rid, now)?;
-        Ok(DlqResponse {
-            action: "none".to_string(),
-            gave_up: true,
-            ..DlqResponse::default()
-        })
+        self.exec(
+            "UPDATE requests SET dlq_last = COALESCE(?, dlq_last) WHERE id = ?",
+            &[last("gave_up"), req.rid.as_str().into()],
+        )?;
+        Ok(gave_up)
     }
 
     /// A dead timer (F10). Its stage still has to happen: a dead summary timer schedules no

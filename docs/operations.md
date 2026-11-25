@@ -249,7 +249,7 @@ from …" in both bots; posters (`image:`) of those offers work.
   | DEBUG | `📨 Re-sending {n} claimed source(s) and the finalize of request {id}` (a redelivery after a failed hand-off) |
   | ERROR | `🔌 Discord refused the bot ({status}); no more calls in this dispatch` |
   | ERROR | `🧨 Skipped job {seq} of request {id} after 2 crashed deliveries` |
-  | ERROR | `🪦 Dead-lettered {t} for request {id} after {n} deliveries`, `🪦 Gave up on request {id}` |
+  | ERROR | `🪦 Dead-lettered {t} for request {id} after {n} deliveries` (once per delivery of the dead letter), `🪦 Gave up on request {id}`. A dead letter delivered again (a lost Store answer or a failed send) gets the same answer from the Store: its retry is not counted a second time, and a give-up is answered and logged again |
   | ERROR | `🛑 Invalid configuration: {error}`, `🛑 panic: {info}`, `🛑 Unreadable message on {queue}: {e}` |
   | ERROR | `🛑 Store transaction failed on {route}: {e}` (the Store could not open or commit a route's transaction; the caller gets a 500 and retries) |
   | WARNING | `⚠️ Ignoring {name} outside DEV_MODE`, `⚠️ Store schema v{n} is newer than this code (v{m})` |

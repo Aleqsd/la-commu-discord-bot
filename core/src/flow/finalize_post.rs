@@ -493,7 +493,7 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
     }
 
     /// The outcome of job `seq` when the dispatch gives up there after a delivery died at it
-    /// (`Plan::cursor_crashes`): the job may be in its channel, so it keeps its reservation
+    /// (`Plan::died_at_cursor`): the job may be in its channel, so it keeps its reservation
     /// (`issue`) and the summary names it (STR-N13b). `None` for a job without a configured
     /// channel, which no delivery could have posted.
     fn unconfirmed(&self, jobs: &FxHashMap<u32, (Value, String)>, seq: u32) -> Option<StepDone> {
@@ -604,7 +604,7 @@ async fn dispatch<R: Runtime>(
         let mut request = d.step_request();
         // A delivery died at the job at the cursor, maybe after posting it: that job is named
         // and keeps its reservation; the give-up line counts the others.
-        if plan.cursor_crashes > 0 {
+        if plan.died_at_cursor {
             if let Some(done) = d.unconfirmed(&jobs, plan.cursor) {
                 request.done = Some(done);
                 left = left.saturating_sub(1);

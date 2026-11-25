@@ -328,6 +328,8 @@ pub struct FakeStore {
     pub slow_body: Rc<RefCell<Vec<(String, u64)>>>,
     /// The next call whose body contains the text runs, then its answer is lost (once).
     pub lose_answer_of: Rc<RefCell<Vec<String>>>,
+    /// The next call whose body contains the text fails before it applies (once).
+    pub fail_body: Rc<RefCell<Vec<String>>>,
 }
 
 impl FakeStore {
@@ -347,6 +349,7 @@ impl FakeStore {
             latency_ms: Rc::default(),
             slow_body: Rc::default(),
             lose_answer_of: Rc::default(),
+            fail_body: Rc::default(),
         }
     }
 
@@ -395,6 +398,16 @@ impl StoreApi for FakeStore {
         let fail = {
             let mut f = self.fail.borrow_mut();
             match f.iter().position(|r| *r == request.route) {
+                Some(i) => {
+                    f.remove(i);
+                    true
+                }
+                None => false,
+            }
+        } || {
+            let body = String::from_utf8_lossy(&request.body);
+            let mut f = self.fail_body.borrow_mut();
+            match f.iter().position(|n| body.contains(n.as_str())) {
                 Some(i) => {
                     f.remove(i);
                     true

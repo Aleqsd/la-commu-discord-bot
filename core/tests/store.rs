@@ -1147,7 +1147,7 @@ fn plan_chunks_cover_the_cursor() {
         .collect();
     assert_eq!(parts, [(0, 0), (2, 2)]);
     assert_eq!(p.sources.len(), 3);
-    // After two jobs, the chunk starts at source 2.
+    // After two jobs (and a clean end of the chunk), the next chunk starts at source 2.
     for seq in 0..2 {
         step(
             &store,
@@ -1160,6 +1160,7 @@ fn plan_chunks_cover_the_cursor() {
                     key: None,
                     line: "i".into(),
                 }),
+                flush: seq == 1,
                 ..StepRequest::default()
             },
             T,
@@ -1169,6 +1170,7 @@ fn plan_chunks_cover_the_cursor() {
         panic!()
     };
     assert_eq!(p.cursor, 2);
+    assert!(!p.died_at_cursor);
     assert_eq!(
         p.chunk.iter().map(|c| c.source_idx).collect::<Vec<_>>(),
         [2]
@@ -3504,7 +3506,7 @@ fn a_give_up_keeps_the_reservation_of_a_job_a_crashed_delivery_may_have_posted()
     let PlanResponse::Ok(p) = plan(&store, "396", &cont, T + 13_000) else {
         panic!()
     };
-    assert_eq!(p.cursor_crashes, 0);
+    assert!(!p.died_at_cursor);
     give_up(&store, "396", &cont, T + 13_100);
     assert_eq!(reservations(&store), 0);
     // Crashed: m1 reserves job 0 (and posts it) and dies; its redelivery counts the crash.
@@ -3515,17 +3517,129 @@ fn a_give_up_keeps_the_reservation_of_a_job_a_crashed_delivery_may_have_posted()
     let PlanResponse::Ok(p) = plan(&store, "397", "m1", T + 15_000) else {
         panic!()
     };
-    assert_eq!(p.cursor_crashes, 1);
+    assert!(p.died_at_cursor);
     let cont = hand_over(&store, "397", "m1", None, T + 15_200);
     let PlanResponse::Ok(p) = plan(&store, "397", &cont, T + 28_000) else {
         panic!()
     };
-    assert_eq!(p.cursor_crashes, 1);
+    assert!(p.died_at_cursor);
+    assert_eq!(
+        int(
+            &store,
+            "SELECT cursor_crashes FROM requests WHERE id = '397'"
+        ),
+        1
+    );
     give_up(&store, "397", &cont, T + 28_100);
     assert_eq!(reservations(&store), 1);
     assert_eq!(
         text(&store, "SELECT owner FROM history WHERE key = 'k0'"),
         "397:0"
+    );
+}
+
+#[test]
+fn a_give_up_keeps_the_reservation_of_a_job_a_delivery_died_at_past_its_plan_cursor() {
+    // F6 step 4: m1 planned at job 0, committed it together with job 1's reservation (the
+    // cursor moved to 1), posted job 1 and died before its commit. Its redelivery plans at
+    // job 1: the death happened at that job although the dead delivery planned at job 0. The
+    // redelivery's re-posts are rate-limited until the continuations give up; job 1 may be in
+    // its channel, so it keeps its reservation, as when the death happened at the plan cursor.
+    let store = new_store();
+    ready_request(&store, "398", json!([{}, {}, {}]), T);
+    plan(&store, "398", "m1", T);
+    reserve(&store, "398", "m1", 0, vec!["k0".into()], None, T + 100);
+    reserve(
+        &store,
+        "398",
+        "m1",
+        1,
+        vec!["k1".into()],
+        Some(posted("k0", 0, "• zero")),
+        T + 200,
+    );
+    let died_here = |p: PlanResponse| match p {
+        PlanResponse::Ok(p) => serde_json::to_value(&*p).unwrap()["died_at_cursor"].clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        died_here(plan(&store, "398", "m1", T + 15_000)),
+        json!(true)
+    );
+    assert_eq!(
+        int(
+            &store,
+            "SELECT cursor_crashes FROM requests WHERE id = '398'"
+        ),
+        0
+    );
+    let own = reserve(&store, "398", "m1", 1, vec!["k1".into()], None, T + 15_100);
+    assert!(own.own && !own.duplicate);
+    let mut lease = hand_over(&store, "398", "m1", None, T + 15_200);
+    let mut now = T + 28_000;
+    for _ in 0..4 {
+        assert_eq!(died_here(plan(&store, "398", &lease, now)), json!(true));
+        reserve(&store, "398", &lease, 1, vec!["k1".into()], None, now + 100);
+        lease = hand_over(&store, "398", &lease, None, now + 200);
+        now += 13_000;
+    }
+    assert_eq!(died_here(plan(&store, "398", &lease, now)), json!(true));
+    // An older Worker's give-up names no job: the Store keeps job 1's reservation itself.
+    step(
+        &store,
+        &StepRequest {
+            rid: "398".into(),
+            lease_id: lease.clone(),
+            flush: true,
+            give_up: Some(GiveUp {
+                line: "gave up".into(),
+            }),
+            ..StepRequest::default()
+        },
+        now + 100,
+    );
+    assert_eq!(
+        text(
+            &store,
+            "SELECT owner FROM history WHERE key = 'k1' AND state = 0"
+        ),
+        "398:1"
+    );
+    // A clean stall at a later job (every delivery there ended) does not count as a death.
+    let store = new_store();
+    ready_request(&store, "399", json!([{}, {}, {}]), T);
+    plan(&store, "399", "m1", T);
+    reserve(&store, "399", "m1", 0, vec!["k0".into()], None, T + 100);
+    reserve(
+        &store,
+        "399",
+        "m1",
+        1,
+        vec!["k1".into()],
+        Some(posted("k0", 0, "• zero")),
+        T + 200,
+    );
+    let cont = hand_over(&store, "399", "m1", None, T + 300);
+    assert_eq!(
+        died_here(plan(&store, "399", &cont, T + 13_000)),
+        json!(false)
+    );
+    step(
+        &store,
+        &StepRequest {
+            rid: "399".into(),
+            lease_id: cont,
+            flush: true,
+            give_up: Some(GiveUp {
+                line: "gave up".into(),
+            }),
+            ..StepRequest::default()
+        },
+        T + 13_100,
+    );
+    assert_eq!(
+        int(&store, "SELECT COUNT(*) FROM history WHERE state = 0"),
+        0
     );
 }
 

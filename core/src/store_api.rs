@@ -355,10 +355,11 @@ pub struct Plan {
     pub channels: Vec<ChannelRow>,
     #[serde(default)]
     pub poison_seq: Option<u32>,
-    /// Deliveries that died at the cursor since it last moved, this plan's predecessor
-    /// included: one of them may have posted the job there before its commit.
+    /// A delivery died while the cursor was at its job (this plan's predecessor included),
+    /// whether it planned there or moved the cursor there first: it may have posted the job
+    /// before its commit. An older Store does not send it (false).
     #[serde(default)]
-    pub cursor_crashes: u32,
+    pub died_at_cursor: bool,
 }
 
 /// The `/v1/plan` answer. Serialized with the `status` tag at the top level; deserialized
@@ -397,7 +398,7 @@ struct PlanWire {
     #[serde(default)]
     poison_seq: Option<u32>,
     #[serde(default)]
-    cursor_crashes: u32,
+    died_at_cursor: bool,
 }
 
 impl<'de> Deserialize<'de> for PlanResponse {
@@ -423,7 +424,7 @@ impl<'de> Deserialize<'de> for PlanResponse {
                     outcomes: wire.outcomes,
                     channels: wire.channels,
                     poison_seq: wire.poison_seq,
-                    cursor_crashes: wire.cursor_crashes,
+                    died_at_cursor: wire.died_at_cursor,
                 })))
             }
             other => Err(serde::de::Error::unknown_variant(

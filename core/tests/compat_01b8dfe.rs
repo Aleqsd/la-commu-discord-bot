@@ -1,8 +1,9 @@
 //! The deployed code (01b8dfe) left data behind: its Store database (schema v1, the imported
 //! history, requests in every state, rate stamps, leases) and queue messages in flight during a
-//! redeploy. `fixtures/store-01b8dfe.sql` and `fixtures/wire-01b8dfe.json` were written by that
-//! code itself; this code must upgrade the database in place (additive, idempotent, no row
-//! rewritten) and carry every request and message on to its normal end.
+//! redeploy. `fixtures/store-01b8dfe.sql`, `fixtures/store-01b8dfe-died.sql` and
+//! `fixtures/wire-01b8dfe.json` were written by that code itself; this code must upgrade the
+//! database in place (additive, idempotent, no row rewritten) and carry every request and
+//! message on to its normal end.
 
 mod common;
 
@@ -17,6 +18,7 @@ use la_commu_core::store_api::*;
 use serde_json::{json, Value};
 
 const DUMP: &str = include_str!("fixtures/store-01b8dfe.sql");
+const DIED: &str = include_str!("fixtures/store-01b8dfe-died.sql");
 const WIRE: &str = include_str!("fixtures/wire-01b8dfe.json");
 
 /// The `requests` columns of schema v1, as 01b8dfe wrote them.
@@ -142,7 +144,7 @@ fn a_database_written_by_01b8dfe_is_upgraded_in_place() {
     assert_eq!(
         rows(
             sql,
-            "SELECT COUNT(*) FROM requests WHERE lease_prev IS NULL AND dlq_spared = 0 AND dlq_last IS NULL"
+            "SELECT COUNT(*) FROM requests WHERE lease_prev IS NULL AND dlq_spared = 0 AND dlq_last IS NULL AND died_cursor = -1"
         ),
         rows(sql, "SELECT COUNT(*) FROM requests")
     );
@@ -362,6 +364,89 @@ fn a_job_reserved_by_01b8dfe_keeps_its_reservation_through_a_rate_limited_give_u
     assert_eq!(state(&w, &other), "closed");
     assert!(w.logs.contains("🔁 Duplicate job ignored: 'Re 0'"));
     assert_eq!(w.discord.posts("1").len(), 5);
+}
+
+/// A `-- {key}=` header line of an SQL dump fixture.
+fn header(dump: &str, key: &str) -> String {
+    let prefix = format!("-- {key}=");
+    dump.lines()
+        .find_map(|l| l.strip_prefix(prefix.as_str()))
+        .unwrap_or_else(|| panic!("no {prefix} line"))
+        .to_string()
+}
+
+#[test]
+fn a_job_01b8dfe_posted_past_its_plan_cursor_keeps_its_reservation_through_a_rate_limited_give_up()
+{
+    // An 01b8dfe finalize delivery planned at job 0, committed it together with job 1's
+    // reservation, posted job 1 and died before that commit (`store-01b8dfe-died.sql`, written
+    // by that code). Its redelivery runs this code, and every re-post of job 1 is rate-limited
+    // until the dispatch gives up after 5 continuations. The death happened at job 1 although
+    // the dead delivery planned at job 0: job 1 keeps the reservation 01b8dfe wrote and is
+    // named in the summary, job 2 is counted as not posted, and a new request with job 1
+    // reports a duplicate instead of posting it a second time.
+    let (store, warnings) = Store::open(sqlite_from_dump(DIED)).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let w = World::with_store(test_config(&[]), store, dump_now_ms(DIED));
+    let rj = header(DIED, "rj");
+    let row = |column: &str| {
+        w.store.text(&format!(
+            "SELECT CAST({column} AS TEXT) FROM requests WHERE id = '{rj}'"
+        ))
+    };
+    assert_eq!(
+        (
+            row("cursor"),
+            row("plan_open"),
+            row("plan_cursor"),
+            row("died_cursor")
+        ),
+        ("1".into(), "1".into(), "0".into(), "-1".into())
+    );
+    w.discord.script(
+        la_commu_core::io::HttpMethod::Post,
+        "/channels/2/messages",
+        (0..5)
+            .map(|_| {
+                discord_json(
+                    429,
+                    json!({"message": "You are being rate limited.", "retry_after": 12.5, "global": false}),
+                )
+            })
+            .collect(),
+    );
+    enqueue(
+        &w,
+        QueueName::Dispatch,
+        &header(DIED, "finalize_id"),
+        &header(DIED, "finalize_body"),
+    );
+    w.drain();
+    assert_eq!(state(&w, &rj), "closed");
+    assert_eq!(w.discord.posts("2").len(), 5);
+    let summary = w.last_patch().unwrap()["embeds"][0].clone();
+    assert_eq!(summary["fields"][0]["value"], "1");
+    let notes = summary["fields"][1]["value"].as_str().unwrap().to_string();
+    assert!(
+        notes.contains("Failed to post `Rj 1` to #dev-jobs: Discord kept rate-limiting the bot"),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("Discord kept rate-limiting the bot; 1 job(s) were not posted."),
+        "{notes}"
+    );
+    assert_eq!(
+        w.store.text(
+            "SELECT owner FROM history WHERE key = 'https://jobs.example.com/rj1' AND state = 0"
+        ),
+        format!("{rj}:1")
+    );
+    w.openai.push(openai_jobs(json!([{"job_title": "Rj 1", "company_name": "Pixel Forge", "team": "dev", "job_url": "https://jobs.example.com/rj1"}])));
+    let (other, _) = w.post("image: https://cdn.example.com/again.png");
+    w.drain();
+    assert_eq!(state(&w, &other), "closed");
+    assert!(w.logs.contains("🔁 Duplicate job ignored: 'Rj 1'"));
+    assert_eq!(w.discord.posts("2").len(), 5);
 }
 
 #[test]

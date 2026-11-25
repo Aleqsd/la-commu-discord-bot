@@ -5,12 +5,14 @@
 mod common;
 
 use common::world::*;
-use la_commu_core::flow::{self, ConsumerQueue, MessageMeta};
+use la_commu_core::flow::{self, ConsumerQueue, Disposition, MessageMeta};
 use la_commu_core::history::lookup_keys;
 use la_commu_core::io::{HttpMethod, Level, Sql, TransportError};
 use la_commu_core::jobs::JobPosting;
 use la_commu_core::queue_msg::Message;
-use la_commu_core::store_api::{PlanRequest, PlanResponse, StepRequest, StepReserve, StoreClient};
+use la_commu_core::store_api::{
+    DoneKind, PlanRequest, PlanResponse, StepDone, StepRequest, StepReserve, StoreClient,
+};
 use serde_json::{json, Value};
 
 const POSTER: &str = "https://cdn.example.com/p.png";
@@ -958,6 +960,172 @@ fn a_rate_limited_give_up_after_a_crash_keeps_the_reservation() {
     post_poster(&w, "https://cdn.example.com/other.png", json!([j]));
     assert!(w.logs.contains("🔁 Duplicate job ignored: 'Env'"));
     assert_eq!(w.discord.posts("1").len(), 5);
+}
+
+/// Long 429s on every post to `channel` (5: the re-post and those of four continuations).
+fn rate_limit_posts(w: &World, channel: &str) {
+    w.discord.script(
+        HttpMethod::Post,
+        &format!("/channels/{channel}/messages"),
+        (0..5)
+            .map(|_| {
+                discord_json(
+                    429,
+                    json!({"message": "You are being rate limited.", "retry_after": 12.5, "global": false}),
+                )
+            })
+            .collect(),
+    );
+}
+
+/// The give-up kept job `seq`'s reservation and named `title` in the summary, and a request
+/// with the same job a minute later reports a duplicate instead of posting it again.
+fn give_up_kept(w: &World, id: &str, seq: u32, title: &str, job: &Value, channel: &str) {
+    assert_eq!(w.state(id), "closed");
+    let embed = summary(w);
+    let notes = notes(&embed);
+    assert!(
+        notes.contains(&format!(
+            "Failed to post `{title}` to #dev-jobs: Discord kept rate-limiting the bot"
+        )),
+        "{notes}"
+    );
+    assert!(!notes.contains("job(s) were not posted"), "{notes}");
+    assert_eq!(
+        w.store.int(&format!(
+            "SELECT COUNT(*) FROM history WHERE state = 0 AND owner = '{id}:{seq}'"
+        )),
+        1,
+        "the reservation of job {seq} was deleted"
+    );
+    let before = w.discord.posts(channel).len();
+    w.clock.advance(60_000);
+    post_poster(w, "https://cdn.example.com/other.png", json!([job.clone()]));
+    assert!(w
+        .logs
+        .contains(&format!("🔁 Duplicate job ignored: '{title}'")));
+    assert_eq!(w.discord.posts(channel).len(), before);
+}
+
+#[test]
+fn a_rate_limited_give_up_after_a_death_past_the_plan_cursor_keeps_the_reservation() {
+    // F6 step 4, 2.5: the first delivery planned at job 0, posted it, committed it together
+    // with job 1's reservation, posted job 1 and died before that commit. Its redelivery plans
+    // at job 1, and every re-post of job 1 is rate-limited until the dispatch gives up. The
+    // death happened at job 1 although the dead delivery planned at job 0: job 1 may be in its
+    // channel, so it keeps its reservation and the summary names it.
+    let w = World::new();
+    let j0 = json!({"job_title": "J0", "company_name": "Pixel Forge", "team": "art", "job_url": "https://jobs.example.com/j0"});
+    let j1 = json!({"job_title": "J1", "company_name": "Pixel Forge", "team": "dev", "job_url": "https://jobs.example.com/j1"});
+    w.openai.push(openai_jobs(json!([j0.clone(), j1.clone()])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"parse\""))
+    {
+        w.step();
+    }
+    let stored: Value = serde_json::from_str(&w.store.text(&format!(
+        "SELECT jobs FROM sources WHERE request_id = '{id}'"
+    )))
+    .unwrap();
+    let keys0 = lookup_keys(&JobPosting::from_dict(&stored[0]));
+    let keys1 = lookup_keys(&JobPosting::from_dict(&stored[1]));
+    let finalize = {
+        let mut pending = w.queues.pending.borrow_mut();
+        let i = pending
+            .iter()
+            .position(|q| q.body.contains("\"finalize\""))
+            .unwrap();
+        pending.remove(i).unwrap()
+    };
+    let ctx = w.ctx();
+    let client = StoreClient::new(&ctx.store);
+    let step = |request: StepRequest| run(&w.clock, client.step(&request)).unwrap();
+    run(
+        &w.clock,
+        client.plan(&PlanRequest {
+            rid: id.clone(),
+            lease_id: finalize.id.clone(),
+            max_jobs: 36,
+        }),
+    )
+    .unwrap();
+    step(StepRequest {
+        rid: id.clone(),
+        lease_id: finalize.id.clone(),
+        reserve: Some(StepReserve {
+            seq: 0,
+            keys: keys0.clone(),
+        }),
+        ..StepRequest::default()
+    });
+    step(StepRequest {
+        rid: id.clone(),
+        lease_id: finalize.id.clone(),
+        done: Some(StepDone {
+            seq: 0,
+            kind: DoneKind::Posted,
+            key: keys0.first().cloned(),
+            line: "• J0 @ Pixel Forge → <#1>".into(),
+        }),
+        reserve: Some(StepReserve {
+            seq: 1,
+            keys: keys1,
+        }),
+        ..StepRequest::default()
+    });
+    // Job 1 went out to channel 2, then the invocation died.
+    rate_limit_posts(&w, "2");
+    w.queues.pending.borrow_mut().push_back(Queued {
+        attempts: 1,
+        due_ms: w.clock.now() + 15_000,
+        ..finalize
+    });
+    w.drain();
+    assert_eq!(w.discord.posts("2").len(), 5);
+    give_up_kept(&w, &id, 1, "J1", &j1, "2");
+}
+
+#[test]
+fn a_rate_limited_give_up_after_a_failed_commit_keeps_the_reservation() {
+    // The same without a kill: the first delivery posts both jobs, and the Store call that
+    // commits job 1 fails before it applies, so the delivery ends with an error after posting
+    // job 1. Its redelivery's re-posts of job 1 are rate-limited until the dispatch gives up.
+    let w = World::new();
+    let j0 = json!({"job_title": "J0", "company_name": "Pixel Forge", "team": "art", "job_url": "https://jobs.example.com/j0"});
+    let j1 = json!({"job_title": "J1", "company_name": "Pixel Forge", "team": "dev", "job_url": "https://jobs.example.com/j1"});
+    w.openai.push(openai_jobs(json!([j0, j1.clone()])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"parse\""))
+    {
+        w.step();
+    }
+    w.store
+        .fail_body
+        .borrow_mut()
+        .push("\"done\":{\"seq\":1,".into());
+    let (q, d) = w.step().unwrap();
+    assert!(q.body.contains("\"finalize\""));
+    assert!(matches!(d, Disposition::Retry { .. }));
+    assert_eq!(
+        (w.discord.posts("1").len(), w.discord.posts("2").len()),
+        (1, 1)
+    );
+    rate_limit_posts(&w, "2");
+    w.drain();
+    assert_eq!(w.discord.posts("2").len(), 6);
+    let embed = summary(&w);
+    assert_eq!(embed["fields"][0]["value"], "1");
+    give_up_kept(&w, &id, 1, "J1", &j1, "2");
 }
 
 #[test]

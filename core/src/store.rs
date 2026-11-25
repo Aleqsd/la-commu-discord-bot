@@ -98,7 +98,7 @@ const SCHEMA: [&str; 10] = [
     "CREATE TABLE IF NOT EXISTS history (key TEXT PRIMARY KEY, state INTEGER NOT NULL, owner TEXT, created_ms INTEGER NOT NULL) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS rate_stamps (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, stamp_ms INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS rate_stamps_user ON rate_stamps(user_id, stamp_ms)",
-    "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('post','preview','probe')), guild_id TEXT NOT NULL, user_id TEXT NOT NULL, app_id TEXT NOT NULL, token TEXT NOT NULL, created_ms INTEGER NOT NULL, stamp_id INTEGER, pre_issues TEXT NOT NULL, sources_total INTEGER NOT NULL, sources_ended INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, jobs_found INTEGER NOT NULL DEFAULT 0, jobs_total INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0, outcomes TEXT NOT NULL DEFAULT '', lease_id TEXT, lease_until INTEGER NOT NULL DEFAULT 0, plan_open INTEGER NOT NULL DEFAULT 0, plan_cursor INTEGER NOT NULL DEFAULT -1, cursor_crashes INTEGER NOT NULL DEFAULT 0, interim_sent INTEGER NOT NULL DEFAULT 0, dlq_finalizes INTEGER NOT NULL DEFAULT 0, closed_ms INTEGER, lease_prev TEXT, dlq_spared INTEGER NOT NULL DEFAULT 0, dlq_last TEXT) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('post','preview','probe')), guild_id TEXT NOT NULL, user_id TEXT NOT NULL, app_id TEXT NOT NULL, token TEXT NOT NULL, created_ms INTEGER NOT NULL, stamp_id INTEGER, pre_issues TEXT NOT NULL, sources_total INTEGER NOT NULL, sources_ended INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, jobs_found INTEGER NOT NULL DEFAULT 0, jobs_total INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0, outcomes TEXT NOT NULL DEFAULT '', lease_id TEXT, lease_until INTEGER NOT NULL DEFAULT 0, plan_open INTEGER NOT NULL DEFAULT 0, plan_cursor INTEGER NOT NULL DEFAULT -1, cursor_crashes INTEGER NOT NULL DEFAULT 0, interim_sent INTEGER NOT NULL DEFAULT 0, dlq_finalizes INTEGER NOT NULL DEFAULT 0, closed_ms INTEGER, lease_prev TEXT, dlq_spared INTEGER NOT NULL DEFAULT 0, dlq_last TEXT, died_cursor INTEGER NOT NULL DEFAULT -1) WITHOUT ROWID",
     "CREATE INDEX IF NOT EXISTS requests_created ON requests(created_ms)",
     "CREATE TABLE IF NOT EXISTS sources (request_id TEXT NOT NULL, idx INTEGER NOT NULL, url TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('page','image')), host_key TEXT NOT NULL, status TEXT NOT NULL, claimed_by INTEGER, fetch_starts INTEGER NOT NULL DEFAULT 0, parse_starts INTEGER NOT NULL DEFAULT 0, issues TEXT NOT NULL DEFAULT '[]', retryable INTEGER NOT NULL DEFAULT 0, job_count INTEGER NOT NULL DEFAULT 0, jobs TEXT, PRIMARY KEY (request_id, idx)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS pages (request_id TEXT NOT NULL, idx INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY (request_id, idx)) WITHOUT ROWID",
@@ -117,10 +117,15 @@ const SCHEMA: [&str; 10] = [
 ///   since the cursor last moved, because another id held a live lease.
 /// - `dlq_last`: the answers to the latest dead finalize letters, one line `{answer} {id}` each
 ///   (`retry`, `gave_up`, `spared`, `released`), repeated when the same dead letter comes again.
-pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 3] = [
+/// - `died_cursor`: the cursor at which the last delivery that died with its chunk open stood
+///   (-1: none), whatever cursor it planned at: that delivery may have posted the job there
+///   before its commit. The cursor only moves forward, so a value left at an earlier position
+///   (or by code that does not know the column) never matches the cursor again.
+pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 4] = [
     ("lease_prev", "TEXT"),
     ("dlq_spared", "INTEGER NOT NULL DEFAULT 0"),
     ("dlq_last", "TEXT"),
+    ("died_cursor", "INTEGER NOT NULL DEFAULT -1"),
 ];
 
 /// The DO's answer to one route.
@@ -251,6 +256,8 @@ struct RequestRow {
     dlq_spared: i64,
     /// The answers to the latest dead letters (see [`record_letter`]).
     dlq_last: Option<String>,
+    /// The cursor at which the last delivery that died with its chunk open stood (-1: none).
+    died_cursor: i64,
 }
 
 impl RequestRow {
@@ -288,6 +295,13 @@ impl RequestRow {
     /// resumes at once instead of waiting for the minted lease to expire.
     fn may_take_back(&self, holder: &str) -> bool {
         self.lease_prev.as_deref() == Some(holder) && self.between_chunks()
+    }
+
+    /// A delivery died while the cursor was at its job, whether it planned there or moved the
+    /// cursor there first: it may have posted that job before its commit. `cursor_crashes` also
+    /// counts the deaths that the first deployed version recorded.
+    fn died_at_cursor(&self) -> bool {
+        self.cursor_crashes > 0 || self.died_cursor == self.cursor
     }
 }
 
@@ -523,7 +537,7 @@ impl<S: Sql> Store<S> {
 
     fn request(&self, rid: &str) -> R<Option<RequestRow>> {
         let row = self.one(
-            "SELECT kind, guild_id, app_id, token, created_ms, sources_total, sources_ended, state, jobs_found, jobs_total, cursor, lease_id, lease_until, plan_open, plan_cursor, cursor_crashes, interim_sent, dlq_finalizes, lease_prev, dlq_spared, dlq_last FROM requests WHERE id = ?",
+            "SELECT kind, guild_id, app_id, token, created_ms, sources_total, sources_ended, state, jobs_found, jobs_total, cursor, lease_id, lease_until, plan_open, plan_cursor, cursor_crashes, interim_sent, dlq_finalizes, lease_prev, dlq_spared, dlq_last, died_cursor FROM requests WHERE id = ?",
             &[rid.into()],
         )?;
         Ok(row.map(|r| RequestRow {
@@ -548,6 +562,7 @@ impl<S: Sql> Store<S> {
             lease_prev: opt_text(r.get(18)),
             dlq_spared: int(r.get(19)),
             dlq_last: opt_text(r.get(20)),
+            died_cursor: r.get(21).and_then(SqlValue::as_i64).unwrap_or(-1),
         }))
     }
 
@@ -1211,16 +1226,25 @@ impl<S: Sql> Store<S> {
         if r.state == "collecting" {
             return Ok(PlanResponse::NotReady);
         }
-        let mut crashes = r.cursor_crashes;
-        if r.plan_open && r.plan_cursor == r.cursor {
-            crashes += 1;
+        // A chunk still open means its delivery died (or lost its lease) while the cursor was
+        // at the job there. Poison counts only the deaths of deliveries that planned at that
+        // job (M3); every death is remembered by its cursor, since the delivery may have moved
+        // the cursor there and posted the job before its commit.
+        let mut r = r;
+        if r.plan_open {
+            if r.plan_cursor == r.cursor {
+                r.cursor_crashes += 1;
+            }
+            r.died_cursor = r.cursor;
         }
+        let crashes = r.cursor_crashes;
         self.exec(
-            "UPDATE requests SET lease_id = ?, lease_until = ?, lease_prev = NULL, state = CASE WHEN state = 'ready' THEN 'dispatching' ELSE state END, plan_open = 1, plan_cursor = cursor, cursor_crashes = ? WHERE id = ?",
+            "UPDATE requests SET lease_id = ?, lease_until = ?, lease_prev = NULL, state = CASE WHEN state = 'ready' THEN 'dispatching' ELSE state END, plan_open = 1, plan_cursor = cursor, cursor_crashes = ?, died_cursor = ? WHERE id = ?",
             &[
                 req.lease_id.as_str().into(),
                 (now + LEASE_MS).into(),
                 crashes.into(),
+                r.died_cursor.into(),
                 req.rid.as_str().into(),
             ],
         )?;
@@ -1283,7 +1307,7 @@ impl<S: Sql> Store<S> {
             });
         }
         let poison_seq = (crashes >= 2 && r.kind != RequestKind::Preview).then_some(cursor);
-        let cursor_crashes = u32::try_from(crashes).unwrap_or(u32::MAX);
+        let died_at_cursor = r.died_at_cursor();
         Ok(PlanResponse::Ok(Box::new(Plan {
             request: PlanInfo {
                 kind: r.kind,
@@ -1302,7 +1326,7 @@ impl<S: Sql> Store<S> {
             outcomes,
             channels: self.channels(&r.guild_id)?,
             poison_seq,
-            cursor_crashes,
+            died_at_cursor,
         })))
     }
 
@@ -1475,9 +1499,10 @@ impl<S: Sql> Store<S> {
         if let Some(give_up) = &req.give_up {
             // The job at the cursor keeps its reservation when a delivery died there: it may
             // have posted the job before its commit (as after a failed re-post, 2.5), and
-            // another request must not post it again while the reservation is fresh.
-            let crashed_here = r.cursor_crashes > 0 && cursor == r.cursor;
-            if !crashed_here {
+            // another request must not post it again while the reservation is fresh. A Worker
+            // of this version names that job in `done` first, which moves the cursor past it.
+            let died_here = r.died_at_cursor() && cursor == r.cursor;
+            if !died_here {
                 self.exec(
                     "DELETE FROM history WHERE state = 0 AND owner = ?",
                     &[Self::owner(&req.rid, cursor).into()],

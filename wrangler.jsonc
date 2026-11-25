@@ -9,6 +9,7 @@
     "watch_dir": ["src", "core/src"]
   },
   "workers_dev": true,                                         // https://la-commu-discord-bot.aleqsd.workers.dev
+  "preview_urls": false,                                       // no per-version preview URLs (unused)
   "observability": { "enabled": true, "head_sampling_rate": 1 },
   "vars": {
     "LOG_LEVEL": "INFO",

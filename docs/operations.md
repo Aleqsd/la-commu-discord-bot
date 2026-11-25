@@ -14,7 +14,7 @@ never printed; nothing in this repository holds a real value.
 | Queue `lacommu-dispatch` | `finalize`: posting jobs to the team channels and the summary (post), the preview embed (preview) |
 | Queue `lacommu-timers` | The 13-minute interim message and the 2-hour collection hard stop |
 | Queue `lacommu-dlq` | Dead letters of the three queues above, consumed: a dead source ends with an "internal error" note, a dead finalize gets one more try and the next one closes the request without a summary (`🪦 Gave up`), but a dead finalize that carried no lease while another finalize holds a live one gets one more try that is not counted (at most 3 per request, then nothing): it never closes the request under a live dispatcher. A dead timer still runs its stage (a dead 13-minute timer schedules the 2-hour hard stop without the interim message; a dead hard stop abandons the unfinished sources) |
-| Public URL | `https://la-commu-discord-bot.aleqsd.workers.dev` (`workers_dev: true`, no routes) |
+| Public URL | `https://la-commu-discord-bot.aleqsd.workers.dev` (`workers_dev: true`, no routes; `preview_urls: false`, so versions get no preview URL) |
 
 ### Secrets and vars
 

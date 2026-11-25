@@ -1,8 +1,9 @@
 //! Chaos simulation: queue invocations interleaved on the virtual clock (up to `parallel` at
 //! once), random Store latency, Store and Queue failures before and after their effect, SQL
 //! failures in the middle of a route (rolled back like `transactionSync`), killed invocations and
-//! lost acks, Discord 5xx and 429s, dead letters with new message ids, lost source messages,
-//! crashing timer deliveries, finalize deliveries dying right after `/plan`, and dead letters
+//! lost acks, Discord 5xx and 429s, storms and runs of long 429s, dead letters with new message
+//! ids, lost source messages, crashing timer deliveries, finalize deliveries dying right after
+//! `/plan`, lost `/v1/step` and `/v1/dlq` answers, Store outages of 30-150 s, and dead letters
 //! dropped once their DLQ deliveries ran out. Two `post` requests with the same reference race
 //! each other: 1-4 pages on two hosts and maybe a poster, or one poster with 30-49 jobs whose
 //! dispatch hands over to continuations. Admissions can run beside the queue work (their
@@ -12,15 +13,18 @@
 //! Store's lease, a job posted after its outcome was committed, the same nonce posted again while
 //! the delivery that posted it runs on or after it committed, a posted job's commit refused, a
 //! summary sent without the lease, the DLQ giving a request up while another id holds a live
-//! lease. After the queues drain: each request closed (an open one has no message left to finish
-//! it), or undone at admission after a "not started" card (no post, no PATCH, its rate stamp and
-//! budget share released); exactly one rate stamp per admitted member; the daily budget equal to
-//! the sources of the requests that exist; no orphan rows; a summary (or a logged reason not to
-//! send one: token expired, `🪦 Gave up`) for every closed request, listing only jobs it posted
-//! and accounting for each job it posted (listed, reported failed by name, or one per poison
-//! line); a job posted by one request at most; the history holding every job posted for
-//! certain; no continuation's lease holding a request more than 150 s with no message carrying
-//! it, when dead letters keep their ids.
+//! lease, a finalize sent without a lease in reply to a finalize (busy copies and dead-letter
+//! retries carry minted leases), a rate-limited give-up although a post of that request went out
+//! after its last 429. After the queues drain: each request closed (an open one has no message
+//! left to finish it), or undone at admission after a "not started" card (no post, no PATCH, its
+//! rate stamp and budget share released); exactly one rate stamp per admitted member; the daily
+//! budget equal to the sources of the requests that exist; no orphan rows; a summary (or a
+//! logged reason not to send one: token expired, `🪦 Gave up`) for every closed request, listing
+//! only jobs it posted and accounting for each job it posted (listed, reported failed by name, or
+//! one per poison line); a job posted by one request at most; the history holding every job
+//! posted for certain; no continuation's lease holding a request more than 150 s with no message
+//! carrying it, when dead letters keep their ids; no request without progress (a plan, a step,
+//! a dead letter answered, a close) for more than 270 s outside Store outages.
 //!
 //! Accepted and counted, not flagged (docs/operations.md, "Known residuals"): a job that a
 //! delivery posted and could not commit, then skipped as poison after two crashed deliveries (or
@@ -29,9 +33,10 @@
 //! a dead letter dropped after its DLQ deliveries ran out.
 //!
 //! The sweep is deterministic (seeded). `chaos_sweep` runs a few seeds per profile in a few
-//! seconds; `CHAOS_SEEDS=n` sets the count, `CHAOS_ONLY=name,name` the profiles, `CHAOS_STATS`
-//! prints every run, and `cargo test --release -p la-commu-core --test chaos -- --ignored` runs
-//! the long sweep (300 per profile). `chaos_pinned_seeds` replays the seeds that found defects.
+//! seconds; `CHAOS_SEEDS=n` sets the count, `CHAOS_FROM=n` skips the first n seeds of each
+//! profile, `CHAOS_ONLY=name,name` picks profiles, `CHAOS_STATS` prints every run, and
+//! `cargo test --release -p la-commu-core --test chaos -- --ignored` runs the long sweep (300 per
+//! profile). `chaos_pinned_seeds` replays the seeds that found defects.
 //! `CHAOS_PROFILE=name CHAOS_SEED=n cargo test -p la-commu-core --test chaos chaos_one --
 //! --nocapture` replays one run with its log (`CHAOS_TRACE` adds every Store call). From the
 //! repository root `-p la-commu-core` is needed: the root manifest is a package, so only its own
@@ -128,6 +133,20 @@ struct Knobs {
     /// Retries of a dead letter (`max_retries` of `lacommu-dlq` in `wrangler.jsonc`: 2). A dead
     /// letter whose deliveries all fail is dropped, as Queues drops it.
     dlq_max: u32,
+    /// Chance per run of a storm of 5-9 long 429s (11-31 s) on the channel posts, after a few
+    /// that succeed: the dispatch stalls until it gives up.
+    rl_storm: f64,
+    /// Runs of long 429s (12.5 s) between successes on the channel posts, in place of the
+    /// `discord_faults` script.
+    long_429: bool,
+    /// Chance per run of 1-3 Store outages of 30-150 s, in which every Store call fails.
+    outage: f64,
+    /// In an outage the calls apply, and only their answers are lost.
+    outage_after: bool,
+    /// Lost answers of `/v1/dlq` (after it applied).
+    dlq_lost: f64,
+    /// Lost answers of `/v1/step` (after it applied).
+    step_lost: f64,
 }
 
 const fn base(parallel: usize, store_latency: u64) -> Knobs {
@@ -152,6 +171,12 @@ const fn base(parallel: usize, store_latency: u64) -> Knobs {
         cont_after: 0.0,
         plan_lost: 0.0,
         dlq_max: 2,
+        rl_storm: 0.0,
+        long_429: false,
+        outage: 0.0,
+        outage_after: false,
+        dlq_lost: 0.0,
+        step_lost: 0.0,
     }
 }
 
@@ -168,7 +193,7 @@ const EVERYTHING: Knobs = Knobs {
 
 /// The profiles: name, faults, first seed, seeds in the default sweep (the handover profiles
 /// post up to 49 jobs per request, so they run fewer).
-const PROFILES: [(&str, Knobs, u64, u64); 20] = [
+const PROFILES: [(&str, Knobs, u64, u64); 29] = [
     ("calm", base(4, 300), 0, 30),
     (
         "store-faults",
@@ -399,6 +424,170 @@ const PROFILES: [(&str, Knobs, u64, u64); 20] = [
         18_000,
         8,
     ),
+    (
+        // A large dispatch whose commits get lost (Store failures before the step applies,
+        // kills) between runs of long 429s: deliveries die past their plan cursor, then the
+        // re-posts stall until the dispatch gives up.
+        "giveup-hunt",
+        Knobs {
+            store_before: 0.06,
+            kill: 0.01,
+            discord_faults: true,
+            long_429: true,
+            many_jobs: true,
+            ..base(4, 300)
+        },
+        70_000,
+        8,
+    ),
+    (
+        "giveup-hunt-small",
+        Knobs {
+            store_before: 0.06,
+            kill: 0.01,
+            discord_faults: true,
+            long_429: true,
+            ..base(4, 300)
+        },
+        90_000,
+        30,
+    ),
+    (
+        // 429 storms (5-9 long 429s in a row) with kills and Store faults.
+        "rl-storm",
+        Knobs {
+            rl_storm: 0.8,
+            store_before: 0.03,
+            store_after: 0.05,
+            lost_ack: 0.03,
+            kill: 0.02,
+            discord_faults: true,
+            concurrent: true,
+            ..base(4, 500)
+        },
+        160_000,
+        20,
+    ),
+    (
+        "rl-storm+new-ids",
+        Knobs {
+            rl_storm: 0.8,
+            store_after: 0.05,
+            step_lost: 0.05,
+            kill: 0.03,
+            plan_lost: 0.1,
+            cont_after: 0.3,
+            lost_ack: 0.03,
+            concurrent: true,
+            many_jobs: true,
+            dlq_new_id: true,
+            ..base(6, 500)
+        },
+        180_000,
+        8,
+    ),
+    (
+        // Heavy faults with dead letters under new ids: busy copies fork (sends that report an
+        // error after they went out) and die under a live holder.
+        "heavy-lost+new-ids",
+        Knobs {
+            store_before: 0.10,
+            store_after: 0.12,
+            queue_before: 0.05,
+            queue_after: 0.2,
+            kill: 0.03,
+            lost_ack: 0.05,
+            cont_after: 0.9,
+            mid_route: 0.03,
+            discord_faults: true,
+            concurrent: true,
+            many_jobs: true,
+            dlq_new_id: true,
+            ..base(6, 1_500)
+        },
+        110_000,
+        8,
+    ),
+    (
+        // Store outages (every call fails for 30-150 s, 1-3 times).
+        "outage",
+        Knobs {
+            outage: 0.9,
+            store_after: 0.03,
+            queue_after: 0.05,
+            lost_ack: 0.03,
+            kill: 0.005,
+            cont_after: 0.3,
+            discord_faults: true,
+            concurrent: true,
+            many_jobs: true,
+            ..base(6, 500)
+        },
+        120_000,
+        8,
+    ),
+    (
+        // Store outages in which the calls apply and their answers are lost.
+        "outage-lost",
+        Knobs {
+            outage: 0.9,
+            outage_after: true,
+            store_after: 0.03,
+            queue_after: 0.05,
+            lost_ack: 0.03,
+            kill: 0.005,
+            cont_after: 0.3,
+            discord_faults: true,
+            concurrent: true,
+            many_jobs: true,
+            ..base(6, 500)
+        },
+        140_000,
+        8,
+    ),
+    (
+        // Lost `/v1/dlq` answers (each dead letter is delivered again) under new ids.
+        "dlq-lost+new-ids",
+        Knobs {
+            plan_lost: 0.25,
+            dlq_lost: 0.5,
+            queue_before: 0.1,
+            lost_ack: 0.05,
+            cont_after: 0.3,
+            many_jobs: true,
+            concurrent: true,
+            dlq_new_id: true,
+            dlq_max: 4,
+            ..base(6, 500)
+        },
+        200_000,
+        8,
+    ),
+    (
+        "everything-max",
+        Knobs {
+            store_before: 0.04,
+            store_after: 0.04,
+            queue_before: 0.04,
+            queue_after: 0.04,
+            kill: 0.01,
+            lost_ack: 0.04,
+            discord_faults: true,
+            mid_route: 0.05,
+            concurrent: true,
+            dlq_new_id: true,
+            many_jobs: true,
+            cont_after: 0.5,
+            plan_lost: 0.1,
+            outage: 0.3,
+            rl_storm: 0.3,
+            dlq_lost: 0.2,
+            step_lost: 0.03,
+            ..base(6, 800)
+        },
+        240_000,
+        8,
+    ),
 ];
 
 /// A channel post that went out.
@@ -443,6 +632,15 @@ struct Trace {
     /// the spans that ended.
     phantom_open: BTreeMap<(String, String), (u64, u64)>,
     phantoms: Vec<u64>,
+    /// Store outage windows (absolute ms).
+    outages: Vec<(u64, u64)>,
+    /// Per request, the time of its last progress (a plan or step answered `ok`, a finalize
+    /// dead letter answered, a close), and the gaps over 120 s between two: (request, from, to).
+    progress: BTreeMap<String, u64>,
+    long_gaps: Vec<(String, u64, u64)>,
+    /// Per request, the last 429 and the last successful post of its channel posts.
+    last_429: BTreeMap<String, u64>,
+    last_ok_post: BTreeMap<String, u64>,
 }
 
 type Shared = Rc<RefCell<Trace>>;
@@ -525,6 +723,18 @@ impl StoreApi for ChaosStore {
         if latency > 0 {
             self.clock.sleep(latency).await;
         }
+        let at = self.clock.now();
+        let in_outage = on
+            && self
+                .trace
+                .borrow()
+                .outages
+                .iter()
+                .any(|(a, b)| at >= *a && at < *b);
+        if in_outage && !self.knobs.outage_after {
+            self.trace.borrow_mut().faults += 1;
+            return Err(StoreError(format!("chaos outage before {}", request.route)));
+        }
         if on && self.rng.chance(self.knobs.store_before) {
             self.trace.borrow_mut().faults += 1;
             return Err(StoreError(format!("chaos before {}", request.route)));
@@ -548,11 +758,66 @@ impl StoreApi for ChaosStore {
         if mid {
             self.store.sql().countdown.set(1 + self.rng.below(8) as u32);
         }
+        // A rate-limited give-up: the request and whether it names the job at the cursor.
+        let give_up = (request.route == "step")
+            .then(|| serde_json::from_slice::<StepRequest>(&request.body).ok())
+            .flatten()
+            .filter(|s| {
+                s.give_up
+                    .as_ref()
+                    .is_some_and(|g| g.line.contains("Discord kept rate-limiting"))
+                    || s.done
+                        .as_ref()
+                        .is_some_and(|d| d.line.contains("Discord kept rate-limiting"))
+            })
+            .map(|s| s.rid);
         let now = self.clock.now() as i64;
         let reply = handle(&self.store, &request, now);
         self.store.sql().countdown.set(0);
         if mid && reply.rollback {
             self.trace.borrow_mut().mid_hits += 1;
+        }
+        // A rate-limited give-up must follow 5 continuations without a post: a post of that
+        // request after its last 429 means the stall count was stale.
+        if let Some(rid) = give_up.filter(|_| !reply.rollback && reply.status == 200) {
+            let mut trace = self.trace.borrow_mut();
+            let last_429 = trace.last_429.get(&rid).copied().unwrap_or(0);
+            let last_ok = trace.last_ok_post.get(&rid).copied().unwrap_or(0);
+            if last_ok > last_429 {
+                trace.notes.push(format!(
+                    "rate-limited give-up of {rid} although a post went out {} s after its last 429",
+                    (last_ok - last_429) / 1000
+                ));
+            }
+        }
+        let progressed = !reply.rollback
+            && match request.route.as_str() {
+                "plan" => reply.body.starts_with(b"{\"status\":\"ok\""),
+                "step" => matches!(
+                    serde_json::from_slice::<StepResponse>(&reply.body),
+                    Ok(StepResponse::Ok { .. })
+                ),
+                "close" => reply.status == 200,
+                "dlq" => {
+                    reply.status == 200
+                        && serde_json::from_slice::<DlqRequest>(&request.body)
+                            .is_ok_and(|d| d.t == "finalize")
+                }
+                _ => false,
+            };
+        if progressed {
+            let rid = serde_json::from_slice::<Value>(&request.body)
+                .ok()
+                .and_then(|v| v.get("rid").and_then(Value::as_str).map(str::to_string));
+            if let Some(rid) = rid {
+                let at = now as u64;
+                let mut trace = self.trace.borrow_mut();
+                let from = *trace.progress.get(&rid).unwrap_or(&at);
+                if at.saturating_sub(from) > 120_000 {
+                    trace.long_gaps.push((rid.clone(), from, at));
+                }
+                trace.progress.insert(rid, at);
+            }
         }
         if self.verbose {
             let cut = |b: &[u8]| {
@@ -632,9 +897,29 @@ impl StoreApi for ChaosStore {
         if latency > 0 {
             self.clock.sleep(latency).await;
         }
+        if in_outage && self.knobs.outage_after {
+            self.trace.borrow_mut().faults += 1;
+            return Err(StoreError(format!("chaos outage after {}", request.route)));
+        }
         if on && self.rng.chance(self.knobs.store_after) {
             self.trace.borrow_mut().faults += 1;
             return Err(StoreError(format!("chaos after {}", request.route)));
+        }
+        if on
+            && self.knobs.dlq_lost > 0.0
+            && request.route == "dlq"
+            && self.rng.chance(self.knobs.dlq_lost)
+        {
+            self.trace.borrow_mut().faults += 1;
+            return Err(StoreError("chaos after dlq (answer lost)".into()));
+        }
+        if on
+            && self.knobs.step_lost > 0.0
+            && request.route == "step"
+            && self.rng.chance(self.knobs.step_lost)
+        {
+            self.trace.borrow_mut().faults += 1;
+            return Err(StoreError("chaos after step (answer lost)".into()));
         }
         if on
             && self.knobs.plan_lost > 0.0
@@ -659,6 +944,9 @@ struct ChaosQueues {
     knobs: Knobs,
     enabled: Rc<Cell<bool>>,
     trace: Shared,
+    /// The handle of a finalize delivery (dead letters included): every finalize it sends
+    /// must carry a lease (a continuation's, a busy copy's or a retry's).
+    replying: bool,
 }
 
 impl QueueApi for ChaosQueues {
@@ -689,6 +977,18 @@ impl QueueApi for ChaosQueues {
         let continuation = kept.iter().any(|m| {
             matches!(Message::decode(&m.body), Ok(Message::Finalize { lease: Some(l), .. }) if l.starts_with("cont-"))
         });
+        if self.replying {
+            for m in &kept {
+                if let Ok(Message::Finalize {
+                    rid, lease: None, ..
+                }) = Message::decode(&m.body)
+                {
+                    self.trace.borrow_mut().notes.push(format!(
+                        "a finalize delivery sent a finalize of {rid} without a lease"
+                    ));
+                }
+            }
+        }
         self.inner.send(queue, kept).await?;
         if on && continuation && self.rng.chance(self.knobs.cont_after) {
             self.trace.borrow_mut().faults += 1;
@@ -786,6 +1086,16 @@ impl DiscordTransport for ChaosDiscord {
             let body: Value =
                 serde_json::from_str(request.body.as_deref().unwrap_or("null")).unwrap();
             let nonce = body["nonce"].as_str().unwrap_or("").to_string();
+            if let Some((_, rid, _)) = &self.who {
+                let status = reply.as_ref().map(|r| r.status).unwrap_or(0);
+                let now = self.clock.now();
+                let mut trace = self.trace.borrow_mut();
+                if status == 429 {
+                    trace.last_429.insert(rid.clone(), now);
+                } else if (200..300).contains(&status) {
+                    trace.last_ok_post.insert(rid.clone(), now);
+                }
+            }
             match &reply {
                 Ok(response) if (200..300).contains(&response.status) => {
                     let title = body["embeds"][0]["title"]
@@ -889,6 +1199,7 @@ impl Sim {
                 knobs,
                 enabled,
                 trace: trace.clone(),
+                replying: false,
             },
             logs: Logs::default(),
             isolate: Rc::default(),
@@ -902,19 +1213,27 @@ impl Sim {
         }
     }
 
-    /// The ports of one invocation (`flight`), with the finalize's request and lease.
-    fn ctx(&self, flight: Option<u64>, who: Option<(String, String)>) -> Ctx<ChaosRt> {
+    /// The ports of one invocation (`flight`), with the finalize's request and lease;
+    /// `replying` for a finalize delivery, dead letters included.
+    fn ctx(
+        &self,
+        flight: Option<u64>,
+        who: Option<(String, String)>,
+        replying: bool,
+    ) -> Ctx<ChaosRt> {
         let mut discord = self.discord.clone();
         discord.who = flight.zip(who).map(|(f, (rid, lease))| (f, rid, lease));
         let mut store = self.store.clone();
         store.flight = flight;
+        let mut queues = self.queues.clone();
+        queues.replying = replying;
         Ctx {
             config: self.config.clone(),
             page: self.pages.clone(),
             openai: self.openai.clone(),
             discord,
             store,
-            queues: self.queues.clone(),
+            queues,
             timer: self.clock.clone(),
             log: self.logs.clone(),
             isolate: self.isolate.clone(),
@@ -941,7 +1260,7 @@ impl Sim {
             "member": {"user": {"id": user, "username": format!("user{user}"), "discriminator": "0"}, "permissions": "2048"},
             "data": {"name": "jobbot", "options": [{"type": 1, "name": "post", "options": [{"name": "reference", "type": 3, "value": reference}]}]}
         });
-        let ctx = self.ctx(None, None);
+        let ctx = self.ctx(None, None, false);
         let raw = payload.to_string();
         let received = self.clock.now();
         let mut reply = admission::handle_interaction(&ctx, raw.as_bytes(), received).await;
@@ -1051,7 +1370,8 @@ impl Sim {
                     q.body.chars().take(120).collect::<String>()
                 );
             }
-            let ctx = self.ctx(Some(flight), who);
+            let replying = matches!(Message::decode(&q.body), Ok(Message::Finalize { .. }));
+            let ctx = self.ctx(Some(flight), who, replying);
             let body = q.body.clone();
             let invocation =
                 Box::pin(async move { flow::consume(&ctx, queue, &body, &meta).await });
@@ -1209,6 +1529,9 @@ fn count(sim: &Sim, sql: &str, params: &[SqlValue]) -> i64 {
 /// The longest a minted lease may hold a request with no message carrying it, when dead
 /// letters keep their message ids.
 const PHANTOM_LIMIT_MS: u64 = 150_000;
+/// The longest a request may go without progress outside Store outages: a dead holder's
+/// lease (180 s) plus the retries' delays.
+const STUCK_LIMIT_MS: u64 = 270_000;
 
 /// A request's summary: the titles it lists and its notes.
 fn summary_of(patch: &Value) -> (BTreeSet<String>, String) {
@@ -1306,7 +1629,24 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
             refs.push(format!("image: https://cdn.example.com/s{seed}.png"));
         }
     }
-    if knobs.discord_faults {
+    if knobs.long_429 {
+        // Runs of long 429s between successes, on every channel post.
+        let mut posts = Vec::new();
+        for _ in 0..12 {
+            for _ in 0..rng.below(6) {
+                posts.push(discord_json(200, json!({"id": "1", "channel_id": "1"})));
+            }
+            for _ in 0..rng.below(8) {
+                posts.push(discord_json(
+                    429,
+                    json!({"message": "You are being rate limited.", "retry_after": 12.5, "global": false}),
+                ));
+            }
+        }
+        sim.discord
+            .inner
+            .script(HttpMethod::Post, "/channels/", posts);
+    } else if knobs.discord_faults {
         let posts = (0..rng.below(10))
             .map(|_| match rng.below(5) {
                 0 | 1 => discord_json(502, json!({"message": "bad gateway", "code": 0})),
@@ -1330,6 +1670,36 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
         sim.discord
             .inner
             .script(HttpMethod::Get, "/channels/", gets);
+    }
+    if knobs.rl_storm > 0.0 && rng.chance(knobs.rl_storm) {
+        let ok_first = if knobs.many_jobs {
+            rng.below(30)
+        } else {
+            rng.below(4)
+        };
+        let storm = 5 + rng.below(5);
+        let mut posts: Vec<DiscordReply> = (0..ok_first)
+            .map(|_| discord_json(200, json!({"id": "1", "channel_id": "1"})))
+            .collect();
+        for _ in 0..storm {
+            let after = 11 + rng.below(20);
+            posts.push(discord_json(
+                429,
+                json!({"message": "You are being rate limited.", "retry_after": after as f64 + 0.5, "global": false}),
+            ));
+        }
+        sim.discord
+            .inner
+            .script(HttpMethod::Post, "/channels/", posts);
+    }
+    if knobs.outage > 0.0 && rng.chance(knobs.outage) {
+        let windows = 1 + rng.below(3);
+        let mut trace = sim.trace.borrow_mut();
+        for _ in 0..windows {
+            let start = START_MS + 20_000 + rng.below(900_000);
+            let length = 30_000 + rng.below(120_000);
+            trace.outages.push((start, start + length));
+        }
     }
     let reference = refs.join(" ");
     let b_delay = rng.below(30_000);
@@ -1628,6 +1998,30 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
         ));
     }
     anomalies.extend(trace.notes.iter().cloned());
+    // A request without progress for long, outside Store outages: something waits for nothing
+    // (a dead letter dropped after its DLQ deliveries ran out is the documented residual).
+    let mut max_gap = 0u64;
+    for (rid, from, to) in &trace.long_gaps {
+        if trace.dlq_dropped.contains(rid.as_str()) {
+            continue;
+        }
+        let overlap: u64 = trace
+            .outages
+            .iter()
+            .map(|(a, b)| (*b).min(*to).saturating_sub((*a).max(*from)))
+            .sum();
+        let gap = (to - from).saturating_sub(overlap);
+        max_gap = max_gap.max(gap);
+        if gap > STUCK_LIMIT_MS {
+            anomalies.push(format!(
+                "request {rid} made no progress for {} s (t={}..{} s, {} s of Store outage)",
+                gap / 1000,
+                from.saturating_sub(START_MS) / 1000,
+                to.saturating_sub(START_MS) / 1000,
+                overlap / 1000
+            ));
+        }
+    }
     let handovers = sim
         .queues
         .inner
@@ -1637,7 +2031,7 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
         .count();
     let nonces: BTreeSet<&String> = trace.posts.iter().map(|p| &p.nonce).collect();
     let stats = format!(
-        "seed={seed} titles={} posts={} nonces={} posted={} uncertain={} keys={posted_keys} reposts={} residuals={residuals} exhausted={exhausted} max_phantom={}s undone={undone} handovers={handovers} faults={} mid={} dropped={} timer_fails={} poison={} deliveries={deliveries} t={}s",
+        "seed={seed} titles={} posts={} nonces={} posted={} uncertain={} keys={posted_keys} reposts={} residuals={residuals} exhausted={exhausted} max_phantom={}s max_gap={}s outages={} undone={undone} handovers={handovers} faults={} mid={} dropped={} timer_fails={} poison={} deliveries={deliveries} t={}s",
         titles.len(),
         trace.posts.len(),
         nonces.len(),
@@ -1645,6 +2039,8 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
         uncertain.len(),
         trace.reposts,
         max_phantom / 1000,
+        max_gap / 1000,
+        trace.outages.len(),
         trace.faults,
         trace.mid_hits,
         trace.dropped,
@@ -1670,6 +2066,10 @@ fn sweep(seeds: impl Fn(u64) -> u64) -> Vec<String> {
         .ok()
         .map(|v| v.split(',').map(str::to_string).collect());
     let every_run = std::env::var("CHAOS_STATS").is_ok();
+    let from: u64 = std::env::var("CHAOS_FROM")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
     for (name, knobs, base, default) in PROFILES {
         if only.as_ref().is_some_and(|o| !o.iter().any(|x| x == name)) {
             continue;
@@ -1678,7 +2078,7 @@ fn sweep(seeds: impl Fn(u64) -> u64) -> Vec<String> {
         let mut bad = 0;
         let mut residuals = 0;
         let mut exhausted = 0;
-        for seed in base..base + n {
+        for seed in base + from..base + from + n {
             let run = scenario(seed, knobs);
             if every_run {
                 println!("[{name}] {}", run.stats);
@@ -1723,9 +2123,15 @@ fn chaos_long_sweep() {
 }
 
 /// Seeds that found a defect, replayed on every run: a give-up deleting the reservation of a
-/// job a crashed delivery may have posted (`handover+deaths` 20043, `everything+` 21703); a
-/// dead letter that handed over closing the request under its queued continuation
-/// (`handover+heavy` 40456); spares used up by one letter delivered again (42299).
+/// job a crashed delivery may have posted (`handover+deaths` 20043, `everything+` 21703), or
+/// that the delivery posted after moving the cursor (`giveup-hunt` 70172 and 70461,
+/// `giveup-hunt-small` 90792 and 90909, `rl-storm` 160764, `rl-storm+new-ids` 180023: double
+/// posts); a dead letter that handed over closing the request under its queued continuation
+/// (`handover+heavy` 40456); spares used up by one letter delivered again (42299); dead letters
+/// of busy copies with new ids closing requests under a running holder, which then posted a job
+/// after the close (`heavy-lost+new-ids` 113505, 116264); a busy copy carrying a stale stall
+/// count and giving up at once although posts went out (`everything-max` 243372, 244883,
+/// 245872).
 #[test]
 fn chaos_pinned_seeds() {
     let mut failures = Vec::new();
@@ -1734,6 +2140,17 @@ fn chaos_pinned_seeds() {
         ("everything+", 21_703),
         ("handover+heavy", 40_456),
         ("handover+heavy", 42_299),
+        ("giveup-hunt", 70_172),
+        ("giveup-hunt", 70_461),
+        ("giveup-hunt-small", 90_792),
+        ("giveup-hunt-small", 90_909),
+        ("rl-storm", 160_764),
+        ("rl-storm+new-ids", 180_023),
+        ("heavy-lost+new-ids", 113_505),
+        ("heavy-lost+new-ids", 116_264),
+        ("everything-max", 243_372),
+        ("everything-max", 244_883),
+        ("everything-max", 245_872),
     ] {
         let (_, knobs, _, _) = PROFILES
             .iter()

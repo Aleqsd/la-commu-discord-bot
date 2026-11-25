@@ -1310,9 +1310,11 @@ impl<S: Sql> Store<S> {
     /// to a named id (both only for the holder: the compare-and-set below), so a lease id is
     /// always carried by one message. `outcomes` answers with every outcome line recorded.
     ///
-    /// `lease_to` (a sender taking its lease back from a continuation it could not send) is
-    /// refused once the continuation has started: it may be posting, or sending the summary
-    /// after its final flush, and a second dispatcher would post its jobs again.
+    /// `lease_to` (a sender of the first deployed version taking its lease back from a
+    /// continuation it could not send; this code's senders do it at `/plan`) is accepted only
+    /// from the holder that handed over, while that continuation has not started
+    /// (`may_take_back`): once started it may be posting, or sending the summary after its
+    /// final flush, and a second dispatcher would post its jobs again.
     fn step(&self, req: &StepRequest, now: i64) -> R<StepResponse> {
         let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
             return Ok(StepResponse::LeaseLost);

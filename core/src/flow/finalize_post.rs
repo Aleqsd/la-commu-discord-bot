@@ -75,11 +75,22 @@ async fn run_inner<R: Runtime>(
             rid: rid.to_string(),
             lease_id: lease_id.clone(),
             max_jobs: MAX_JOBS_PER_CHUNK,
+            one_copy: true,
         })
         .await?;
     let plan = match answer {
         PlanResponse::Closed | PlanResponse::NotReady => return Ok(Disposition::Ack),
-        PlanResponse::Busy { retry_in_s, lease } => {
+        PlanResponse::Busy { covered: true, .. } => {
+            // Another finalize's copy waits to look at the request again (the Store keeps one
+            // per request): a copy of this one would only add a chain of deliveries.
+            ctx.log.debug(&format!(
+                "⏳ Request {rid} is being finalized elsewhere; another waiting copy checks again"
+            ));
+            return Ok(Disposition::Ack);
+        }
+        PlanResponse::Busy {
+            retry_in_s, lease, ..
+        } => {
             // Another finalize (or the interim message) holds the lease. Look again later in a
             // new message: retrying this one would count toward the queue's `max_retries`, so a
             // long dispatch would dead-letter it and the DLQ would close the request under the

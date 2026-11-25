@@ -207,6 +207,7 @@ fn plan(store: &Store<Sqlite>, rid: &str, lease: &str, now: i64) -> PlanResponse
             rid: rid.into(),
             lease_id: lease.into(),
             max_jobs: 36,
+            one_copy: false,
         },
         now,
     )
@@ -3601,6 +3602,7 @@ fn a_busy_answer_mints_a_lease_for_the_copy() {
                 rid: "400".into(),
                 lease_id: lease.into(),
                 max_jobs: 36,
+                one_copy: false,
             },
             now,
         )
@@ -3632,6 +3634,129 @@ fn a_busy_answer_mints_a_lease_for_the_copy() {
         ),
         1
     );
+}
+
+/// `/v1/plan` by `lease`, from a Worker that keeps one copy waiting (`one_copy`) or not.
+fn plan_as(store: &Store<Sqlite>, rid: &str, lease: &str, one_copy: bool, now: i64) -> Value {
+    call(
+        store,
+        "plan",
+        &PlanRequest {
+            rid: rid.into(),
+            lease_id: lease.into(),
+            max_jobs: 36,
+            one_copy,
+        },
+        now,
+    )
+}
+
+/// The waiting copy of a request: (its lease, its sender, when it is due back).
+fn waiting_copy(store: &Store<Sqlite>, rid: &str) -> (Option<String>, Option<String>, i64) {
+    let row = &store
+        .sql()
+        .exec(
+            "SELECT copy_lease, copy_prev, copy_due FROM requests WHERE id = ?",
+            &[rid.into()],
+        )
+        .unwrap()
+        .rows[0];
+    (
+        row[0].as_str().map(str::to_string),
+        row[1].as_str().map(str::to_string),
+        row[2].as_i64().unwrap_or(0),
+    )
+}
+
+#[test]
+fn a_busy_request_keeps_one_copy_waiting() {
+    // F6 step 1: a finalize that finds the request busy sends a copy of itself to look again
+    // later. Each busy finalize delivered again (a lost ack, a send that reported an error after
+    // it went out, a kill after the send) got one more copy, and so did each copy that found the
+    // request still busy, so the copies of a request open for long multiplied. The Store keeps
+    // one copy waiting per request: while it is due, the other busy finalizes of a Worker that
+    // knows the answer are `covered` and send none. The copy itself and its sender (delivered
+    // again, its send may have failed) keep the chain; a copy late past the grace is replaced;
+    // one that plans or dies gives the record up. An older Worker's busy finalize still gets a
+    // copy, which becomes the waiting one.
+    let store = new_store();
+    ready_request(&store, "424", json!([{}, {}]), T);
+    plan(&store, "424", "h1", T);
+    let copy_of = |answer: &Value| -> String {
+        assert_eq!(answer["status"], "busy", "{answer}");
+        assert!(answer.get("covered").is_none(), "{answer}");
+        answer["lease"].as_str().expect("a copy").to_string()
+    };
+    let covered = |answer: &Value| {
+        assert_eq!(answer["status"], "busy", "{answer}");
+        assert_eq!(answer["covered"], true, "{answer}");
+        assert!(answer.get("lease").is_none(), "{answer}");
+    };
+    // The first busy finalize sends a copy, due when it comes back (60 s at most).
+    let c1 = copy_of(&plan_as(&store, "424", "m2", true, T + 1_000));
+    assert_eq!(
+        waiting_copy(&store, "424"),
+        (Some(c1.clone()), Some("m2".into()), T + 61_000)
+    );
+    // The others end without one while it waits; no lease is minted for them.
+    let seq = int(
+        &store,
+        "SELECT CAST(v AS INTEGER) FROM meta WHERE k = 'lease_seq'",
+    );
+    for (n, lease) in ["m3", "timer-9", "retry-77"].iter().enumerate() {
+        covered(&plan_as(&store, "424", lease, true, T + 2_000 + n as i64));
+    }
+    assert_eq!(
+        int(
+            &store,
+            "SELECT CAST(v AS INTEGER) FROM meta WHERE k = 'lease_seq'"
+        ),
+        seq
+    );
+    // m2 delivered again (its copy's send may have failed): a fresh copy replaces the first,
+    // which ends if it comes back after all.
+    let c2 = copy_of(&plan_as(&store, "424", "m2", true, T + 16_000));
+    covered(&plan_as(&store, "424", &c1, true, T + 61_000));
+    // The waiting copy comes back to a request still busy: it sends the next one.
+    let c3 = copy_of(&plan_as(&store, "424", &c2, true, T + 76_000));
+    assert_eq!(
+        waiting_copy(&store, "424"),
+        (Some(c3.clone()), Some(c2.clone()), T + 136_000)
+    );
+    // The holder lives on (a step renews its lease). c3 never comes back: within the grace
+    // the others still end; past it, the next busy finalize sends a copy in its place.
+    step(
+        &store,
+        &StepRequest {
+            rid: "424".into(),
+            lease_id: "h1".into(),
+            ..StepRequest::default()
+        },
+        T + 100_000,
+    );
+    covered(&plan_as(&store, "424", "m4", true, T + 196_000));
+    let c4 = copy_of(&plan_as(&store, "424", "m5", true, T + 197_000));
+    covered(&plan_as(&store, "424", &c3, true, T + 200_000));
+    // An older Worker's busy finalize always gets a copy: it becomes the waiting one.
+    let old = copy_of(&plan_as(&store, "424", "m6", false, T + 201_000));
+    assert_ne!(old, c4);
+    assert_eq!(waiting_copy(&store, "424").0, Some(old.clone()));
+    covered(&plan_as(&store, "424", &c4, true, T + 257_000));
+    // The holder dies; once its lease expired, the waiting copy plans and gives the record up.
+    assert!(matches!(
+        plan(&store, "424", &old, T + 281_000),
+        PlanResponse::Ok(_)
+    ));
+    assert_eq!(waiting_copy(&store, "424").0, None);
+    // The next busy finalize sends a copy again; when that copy dies, the record goes too, and
+    // its letter's retry (spared under the live lease) sends the next one.
+    let c5 = copy_of(&plan_as(&store, "424", "m7", true, T + 282_000));
+    assert_eq!(
+        dead_letter(&store, "424", Some(&c5), "msg-9-dlq", T + 360_000),
+        retry()
+    );
+    assert_eq!(waiting_copy(&store, "424").0, None);
+    copy_of(&plan_as(&store, "424", "retry-x", true, T + 361_000));
 }
 
 #[test]

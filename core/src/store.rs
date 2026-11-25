@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 
 use crate::discord_http::{ATTEMPT_TIMEOUT_MS, MAX_SLEEP_MS};
+use crate::flow::finalize_post::MAX_BUSY_RETRY_S;
 use crate::flow::timers::INTERIM_BUDGET;
 use crate::io::{HttpMethod, Sql, SqlError, SqlValue, StoreHttpRequest};
 use crate::queue_msg::{SourceKind, TimerStage};
@@ -58,6 +59,9 @@ pub const COPY_LEASE_PREFIX: &str = "copy-";
 /// Prefix of the lease ids minted for the retry of a dead finalize (`/dlq` answers
 /// `finalize`).
 pub const RETRY_LEASE_PREFIX: &str = "retry-";
+/// How late the waiting copy of a request (`copy_lease`) may come back before another busy
+/// finalize replaces it: four retries of its delivery (15 s each).
+pub const COPY_GRACE_MS: i64 = 60_000;
 /// Uncounted answers to dead letters (`spared`, `released`) that `dlq_last` keeps (the latest
 /// ones); the counted answers are all kept.
 pub const DLQ_LETTERS_KEPT: usize = 8;
@@ -125,7 +129,7 @@ const SCHEMA: [&str; 10] = [
     "CREATE TABLE IF NOT EXISTS history (key TEXT PRIMARY KEY, state INTEGER NOT NULL, owner TEXT, created_ms INTEGER NOT NULL) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS rate_stamps (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, stamp_ms INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS rate_stamps_user ON rate_stamps(user_id, stamp_ms)",
-    "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('post','preview','probe')), guild_id TEXT NOT NULL, user_id TEXT NOT NULL, app_id TEXT NOT NULL, token TEXT NOT NULL, created_ms INTEGER NOT NULL, stamp_id INTEGER, pre_issues TEXT NOT NULL, sources_total INTEGER NOT NULL, sources_ended INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, jobs_found INTEGER NOT NULL DEFAULT 0, jobs_total INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0, outcomes TEXT NOT NULL DEFAULT '', lease_id TEXT, lease_until INTEGER NOT NULL DEFAULT 0, plan_open INTEGER NOT NULL DEFAULT 0, plan_cursor INTEGER NOT NULL DEFAULT -1, cursor_crashes INTEGER NOT NULL DEFAULT 0, interim_sent INTEGER NOT NULL DEFAULT 0, dlq_finalizes INTEGER NOT NULL DEFAULT 0, closed_ms INTEGER, lease_prev TEXT, dlq_last TEXT, died_cursor INTEGER NOT NULL DEFAULT -1, stalls INTEGER NOT NULL DEFAULT 0, stall_cursor INTEGER NOT NULL DEFAULT -1, admitted_ms INTEGER, req_stalls INTEGER NOT NULL DEFAULT 0, stall_posts INTEGER NOT NULL DEFAULT -1, stall_until INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('post','preview','probe')), guild_id TEXT NOT NULL, user_id TEXT NOT NULL, app_id TEXT NOT NULL, token TEXT NOT NULL, created_ms INTEGER NOT NULL, stamp_id INTEGER, pre_issues TEXT NOT NULL, sources_total INTEGER NOT NULL, sources_ended INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, jobs_found INTEGER NOT NULL DEFAULT 0, jobs_total INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0, outcomes TEXT NOT NULL DEFAULT '', lease_id TEXT, lease_until INTEGER NOT NULL DEFAULT 0, plan_open INTEGER NOT NULL DEFAULT 0, plan_cursor INTEGER NOT NULL DEFAULT -1, cursor_crashes INTEGER NOT NULL DEFAULT 0, interim_sent INTEGER NOT NULL DEFAULT 0, dlq_finalizes INTEGER NOT NULL DEFAULT 0, closed_ms INTEGER, lease_prev TEXT, dlq_last TEXT, died_cursor INTEGER NOT NULL DEFAULT -1, stalls INTEGER NOT NULL DEFAULT 0, stall_cursor INTEGER NOT NULL DEFAULT -1, admitted_ms INTEGER, req_stalls INTEGER NOT NULL DEFAULT 0, stall_posts INTEGER NOT NULL DEFAULT -1, stall_until INTEGER NOT NULL DEFAULT 0, copy_lease TEXT, copy_prev TEXT, copy_due INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID",
     "CREATE INDEX IF NOT EXISTS requests_created ON requests(created_ms)",
     "CREATE TABLE IF NOT EXISTS sources (request_id TEXT NOT NULL, idx INTEGER NOT NULL, url TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('page','image')), host_key TEXT NOT NULL, status TEXT NOT NULL, claimed_by INTEGER, fetch_starts INTEGER NOT NULL DEFAULT 0, parse_starts INTEGER NOT NULL DEFAULT 0, issues TEXT NOT NULL DEFAULT '[]', retryable INTEGER NOT NULL DEFAULT 0, job_count INTEGER NOT NULL DEFAULT 0, jobs TEXT, PRIMARY KEY (request_id, idx)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS pages (request_id TEXT NOT NULL, idx INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY (request_id, idx)) WITHOUT ROWID",
@@ -168,7 +172,16 @@ const SCHEMA: [&str; 10] = [
 ///   same 429 met again (by the sender's redelivery after a lost step answer or a failed send,
 ///   which takes the lease back at once, or by another finalize that took over) and is not
 ///   counted again, so STR-N13 counts rate-limit windows, not attempts.
-pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 9] = [
+/// - `copy_lease`, `copy_prev`, `copy_due`: the request's waiting copy (F6 step 1): the lease
+///   minted for the last copy a busy finalize was told to send of itself, the finalize that
+///   sent it, and when it is due back. While it is due, another busy finalize ends without
+///   sending a copy (`covered`), so one copy at a time looks at a busy request again, however
+///   often busy finalizes are delivered again (lost acks, sends that reported an error after
+///   they went out, kills after the send): their copies used to multiply while the request
+///   stayed open. The copy itself and its sender (delivered again, its send may have failed)
+///   keep the chain; a copy late by more than [`COPY_GRACE_MS`] is replaced; the copy that
+///   plans, or dies, gives the record up.
+pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 12] = [
     ("lease_prev", "TEXT"),
     ("dlq_last", "TEXT"),
     ("died_cursor", "INTEGER NOT NULL DEFAULT -1"),
@@ -178,6 +191,9 @@ pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 9] = [
     ("req_stalls", "INTEGER NOT NULL DEFAULT 0"),
     ("stall_posts", "INTEGER NOT NULL DEFAULT -1"),
     ("stall_until", "INTEGER NOT NULL DEFAULT 0"),
+    ("copy_lease", "TEXT"),
+    ("copy_prev", "TEXT"),
+    ("copy_due", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
 /// The DO's answer to one route.
@@ -318,6 +334,11 @@ struct RequestRow {
     req_stalls: i64,
     stall_posts: i64,
     stall_until: i64,
+    /// The waiting copy of a busy request: its lease, the finalize that sent it, when it is
+    /// due back.
+    copy_lease: Option<String>,
+    copy_prev: Option<String>,
+    copy_due: i64,
 }
 
 impl RequestRow {
@@ -362,6 +383,20 @@ impl RequestRow {
     /// counts the deaths that the first deployed version recorded.
     fn died_at_cursor(&self) -> bool {
         self.cursor_crashes > 0 || self.died_cursor == self.cursor
+    }
+
+    /// The request's waiting copy is due back soon (late by [`COPY_GRACE_MS`] at most), and
+    /// `planner` is neither that copy nor the finalize that sent it (whose send may have
+    /// failed): `planner`, busy, can end without a copy of its own.
+    fn copy_covers(&self, planner: &str, now: i64) -> bool {
+        match &self.copy_lease {
+            Some(copy) => {
+                copy != planner
+                    && self.copy_prev.as_deref() != Some(planner)
+                    && now <= self.copy_due.saturating_add(COPY_GRACE_MS)
+            }
+            None => false,
+        }
     }
 
     /// The rate-limited handovers since the cursor last moved (version 2's count).
@@ -618,7 +653,7 @@ impl<S: Sql> Store<S> {
 
     fn request(&self, rid: &str) -> R<Option<RequestRow>> {
         let row = self.one(
-            "SELECT kind, guild_id, app_id, token, created_ms, sources_total, sources_ended, state, jobs_found, jobs_total, cursor, lease_id, lease_until, plan_open, plan_cursor, cursor_crashes, interim_sent, dlq_finalizes, lease_prev, dlq_last, died_cursor, stalls, stall_cursor, admitted_ms, req_stalls, stall_posts, stall_until FROM requests WHERE id = ?",
+            "SELECT kind, guild_id, app_id, token, created_ms, sources_total, sources_ended, state, jobs_found, jobs_total, cursor, lease_id, lease_until, plan_open, plan_cursor, cursor_crashes, interim_sent, dlq_finalizes, lease_prev, dlq_last, died_cursor, stalls, stall_cursor, admitted_ms, req_stalls, stall_posts, stall_until, copy_lease, copy_prev, copy_due FROM requests WHERE id = ?",
             &[rid.into()],
         )?;
         Ok(row.map(|r| RequestRow {
@@ -649,6 +684,9 @@ impl<S: Sql> Store<S> {
             req_stalls: int(r.get(24)),
             stall_posts: r.get(25).and_then(SqlValue::as_i64).unwrap_or(-1),
             stall_until: int(r.get(26)),
+            copy_lease: opt_text(r.get(27)),
+            copy_prev: opt_text(r.get(28)),
+            copy_due: int(r.get(29)),
         }))
     }
 
@@ -1342,13 +1380,36 @@ impl<S: Sql> Store<S> {
             return Ok(PlanResponse::Closed);
         };
         if r.live_lease_by_other(&req.lease_id, now) && !r.may_take_back(&req.lease_id) {
-            let wait = (r.lease_until - now + 999) / 1000;
+            let wait = ((r.lease_until - now + 999) / 1000).max(1);
+            let retry_in_s = u32::try_from(wait).unwrap_or(1);
+            // Another finalize's copy is due back soon: this one ends without a copy (a Worker
+            // that knows the answer says so; an older one always sends its copy).
+            if req.one_copy && r.copy_covers(&req.lease_id, now) {
+                return Ok(PlanResponse::Busy {
+                    retry_in_s,
+                    lease: None,
+                    covered: true,
+                });
+            }
             // The finalize looks again in a copy of itself, which carries a lease of its own:
             // its dead letter then names the lease it dispatched under, whatever message id
-            // Queues gives it, and a redelivery of the busy finalize gets another one.
+            // Queues gives it, and a redelivery of the busy finalize gets another one. That
+            // copy becomes the request's waiting one, due when the Worker sends it back.
+            let lease = self.mint_lease(COPY_LEASE_PREFIX)?;
+            let due = now.saturating_add(wait.min(i64::from(MAX_BUSY_RETRY_S)) * 1000);
+            self.exec(
+                "UPDATE requests SET copy_lease = ?, copy_prev = ?, copy_due = ? WHERE id = ?",
+                &[
+                    lease.as_str().into(),
+                    req.lease_id.as_str().into(),
+                    due.into(),
+                    req.rid.as_str().into(),
+                ],
+            )?;
             return Ok(PlanResponse::Busy {
-                retry_in_s: u32::try_from(wait.max(1)).unwrap_or(1),
-                lease: Some(self.mint_lease(COPY_LEASE_PREFIX)?),
+                retry_in_s,
+                lease: Some(lease),
+                covered: false,
             });
         }
         if r.state == "collecting" {
@@ -1366,13 +1427,15 @@ impl<S: Sql> Store<S> {
             r.died_cursor = r.cursor;
         }
         let crashes = r.cursor_crashes;
+        // The waiting copy that plans here no longer waits: the next busy finalize sends one.
         self.exec(
-            "UPDATE requests SET lease_id = ?, lease_until = ?, lease_prev = NULL, state = CASE WHEN state = 'ready' THEN 'dispatching' ELSE state END, plan_open = 1, plan_cursor = cursor, cursor_crashes = ?, died_cursor = ? WHERE id = ?",
+            "UPDATE requests SET lease_id = ?, lease_until = ?, lease_prev = NULL, state = CASE WHEN state = 'ready' THEN 'dispatching' ELSE state END, plan_open = 1, plan_cursor = cursor, cursor_crashes = ?, died_cursor = ?, copy_lease = CASE WHEN copy_lease = ? THEN NULL ELSE copy_lease END WHERE id = ?",
             &[
                 req.lease_id.as_str().into(),
                 (now + LEASE_MS).into(),
                 crashes.into(),
                 r.died_cursor.into(),
+                req.lease_id.as_str().into(),
                 req.rid.as_str().into(),
             ],
         )?;
@@ -1863,6 +1926,17 @@ impl<S: Sql> Store<S> {
         // changed matches nothing.
         let letter = req.lease.as_deref().or(own);
         let held = letter.is_some() && r.lease_id.as_deref() == letter;
+        // The request's waiting copy died, or the finalize that sent it (its send may have
+        // failed): that copy may never come back, so the record goes, and the next busy
+        // finalize (this letter's retry, for one) sends a copy again.
+        if letter.is_some()
+            && (r.copy_lease.as_deref() == letter || r.copy_prev.as_deref() == letter)
+        {
+            self.exec(
+                "UPDATE requests SET copy_lease = NULL WHERE id = ?",
+                &[req.rid.as_str().into()],
+            )?;
+        }
         // It handed the request over to a continuation that has not started: nobody
         // dispatches, and that continuation may be queued with the minted lease (closing the
         // request would drop it) or may never have been sent. The minted lease is released and

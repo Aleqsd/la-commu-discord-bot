@@ -297,6 +297,11 @@ pub struct PlanRequest {
     pub rid: String,
     pub lease_id: String,
     pub max_jobs: u32,
+    /// This Worker ends a busy finalize without a copy when the Store answers `covered`
+    /// (another copy waits): the Store keeps one copy waiting per request. An older Worker
+    /// does not send it, and the Store mints a copy for each of its busy finalizes, as before.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub one_copy: bool,
 }
 
 /// The request part of a plan.
@@ -381,6 +386,10 @@ pub enum PlanResponse {
         /// mints none: the copy then carries no lease).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lease: Option<String>,
+        /// Another finalize's copy waits to look at the request again: this one ends without
+        /// a copy of its own (only to a Worker that sent `one_copy`).
+        #[serde(default, skip_serializing_if = "is_false")]
+        covered: bool,
     },
     Ok(Box<Plan>),
 }
@@ -393,6 +402,8 @@ struct PlanWire {
     retry_in_s: u32,
     #[serde(default)]
     lease: Option<String>,
+    #[serde(default)]
+    covered: bool,
     #[serde(default)]
     request: Option<PlanInfo>,
     #[serde(default)]
@@ -426,6 +437,7 @@ impl<'de> Deserialize<'de> for PlanResponse {
             "busy" => Ok(PlanResponse::Busy {
                 retry_in_s: wire.retry_in_s,
                 lease: wire.lease,
+                covered: wire.covered,
             }),
             "ok" => {
                 let request = wire

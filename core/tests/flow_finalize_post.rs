@@ -537,6 +537,7 @@ fn a_busy_copy_shares_the_stall_count_of_its_request() {
             rid: id.clone(),
             lease_id: "holder".into(),
             max_jobs: 36,
+            one_copy: false,
         }),
     )
     .unwrap();
@@ -612,6 +613,7 @@ fn a_busy_copy_takes_the_stall_count_over() {
                 rid: id.clone(),
                 lease_id: lease.clone(),
                 max_jobs: 36,
+                one_copy: false,
             }),
         )
         .unwrap() else {
@@ -647,6 +649,7 @@ fn a_busy_copy_takes_the_stall_count_over() {
             rid: id.clone(),
             lease_id: "timer-finalize".into(),
             max_jobs: 36,
+            one_copy: false,
         }),
     )
     .unwrap() else {
@@ -1139,6 +1142,7 @@ fn poison_job_is_skipped_after_two_crashes() {
                 rid: id.clone(),
                 lease_id: "msg-crash".into(),
                 max_jobs: 36,
+                one_copy: false,
             }),
         )
         .unwrap();
@@ -1464,6 +1468,7 @@ fn posted_then_crashed(w: &World, j: &Value) -> (String, Queued) {
             rid: id.clone(),
             lease_id: finalize.id.clone(),
             max_jobs: 36,
+            one_copy: false,
         }),
     )
     .unwrap();
@@ -1618,6 +1623,7 @@ fn a_rate_limited_give_up_after_a_death_past_the_plan_cursor_keeps_the_reservati
             rid: id.clone(),
             lease_id: finalize.id.clone(),
             max_jobs: 36,
+            one_copy: false,
         }),
     )
     .unwrap();
@@ -1736,6 +1742,7 @@ fn a_failed_post_after_a_crash_keeps_the_reservation() {
             rid: id.clone(),
             lease_id: finalize.id.clone(),
             max_jobs: 36,
+            one_copy: false,
         }),
     )
     .unwrap();

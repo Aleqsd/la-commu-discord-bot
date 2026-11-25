@@ -12,7 +12,9 @@ use futures_util::future::join;
 use la_commu_core::flow::{self, ConsumerQueue, Disposition, MessageMeta};
 use la_commu_core::io::{HttpMethod, QueueApi, QueueName, Timer};
 use la_commu_core::queue_msg::{Message, TimerStage};
-use la_commu_core::store_api::{StoreClient, TimerRequest, TimerResponse};
+use la_commu_core::store_api::{
+    PlanRequest, PlanResponse, StepRequest, StoreClient, TimerRequest, TimerResponse,
+};
 use serde_json::{json, Value};
 
 const POSTER: &str = "https://cdn.example.com/p.png";
@@ -236,6 +238,212 @@ fn dead_letters_of_other_finalizes_leave_a_live_dispatch_alone() {
     assert_eq!(w.posted_keys().len(), 10);
     let summary = w.last_patch().expect("a summary")["embeds"][0].clone();
     assert_eq!(summary["fields"][0]["value"], "10");
+}
+
+/// A post of two jobs whose source phase ran, with its finalize replaced by a holder that
+/// planned under `holder` (a dispatcher the test keeps alive by renewing its lease).
+fn held_request(w: &World, holder: &str) -> String {
+    w.openai.push(openai_jobs(json!([
+        job("A", "art", "https://jobs.example.com/a"),
+        job("B", "art", "https://jobs.example.com/b")
+    ])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"t\":\"parse\""))
+    {
+        w.step();
+    }
+    w.queues
+        .pending
+        .borrow_mut()
+        .retain(|q| !q.body.contains("\"t\":\"finalize\""));
+    let ctx = w.ctx();
+    let plan = run(
+        &w.clock,
+        StoreClient::new(&ctx.store).plan(&PlanRequest {
+            rid: id.clone(),
+            lease_id: holder.into(),
+            max_jobs: 36,
+            one_copy: true,
+        }),
+    )
+    .unwrap();
+    assert!(matches!(plan, PlanResponse::Ok(_)));
+    id
+}
+
+/// The holder's step (renewing its lease).
+fn renew(w: &World, id: &str, holder: &str) {
+    let ctx = w.ctx();
+    run(
+        &w.clock,
+        StoreClient::new(&ctx.store).step(&StepRequest {
+            rid: id.into(),
+            lease_id: holder.into(),
+            ..StepRequest::default()
+        }),
+    )
+    .unwrap();
+}
+
+/// The busy copies sent so far (finalizes carrying a `copy-` lease).
+fn copies_sent(w: &World) -> usize {
+    w.queues
+        .sent_messages()
+        .iter()
+        .filter(|m| matches!(m, Message::Finalize { lease: Some(l), .. } if l.starts_with("copy-")))
+        .count()
+}
+
+#[test]
+fn busy_finalizes_keep_one_copy_waiting_while_the_holder_lives() {
+    // F6 step 1: a finalize that finds the request busy sends a copy of itself to look again
+    // later, without spending its retries. Every busy finalize sent its own, and every copy
+    // delivered again (a lost ack, a send that reported an error after it went out, a kill
+    // after the send) added one more, each polling while the holder lived: the copies of a
+    // request open for long grew geometrically (the round-4 chaos runs reached 40,000
+    // deliveries in about 2 hours). The Store keeps one copy waiting per request now: here four
+    // other finalizes arrive (timers, duplicates) and every busy delivery's ack is lost once,
+    // for 10 minutes; the copies stay a few a minute. Then the holder dies, and the waiting copy
+    // takes over and finishes the request with its summary.
+    let w = World::new();
+    let id = held_request(&w, "holder");
+    for n in 0..4 {
+        w.queues.pending.borrow_mut().push_back(Queued {
+            queue: QueueName::Dispatch,
+            body: Message::finalize(&id).outgoing(0).body,
+            due_ms: w.clock.now() + 1_000 * n,
+            id: format!("extra-{n}"),
+            attempts: 0,
+            dlq: false,
+        });
+    }
+    let end = w.clock.now() + 10 * 60_000;
+    let mut renew_at = w.clock.now() + 60_000;
+    let mut lost: BTreeSet<String> = BTreeSet::new();
+    let mut most_waiting = 0;
+    while w.clock.now() < end {
+        let due = w.queues.pending.borrow().iter().map(|q| q.due_ms).min();
+        if due.is_none_or(|d| d > renew_at) {
+            w.clock.set(renew_at);
+            renew(&w, &id, "holder");
+            renew_at += 60_000;
+            continue;
+        }
+        let (q, d) = w.step().unwrap();
+        // Each busy delivery's ack is lost once: Queues delivers the message again 15 s later.
+        if d == Disposition::Ack && lost.insert(q.id.clone()) {
+            w.queues.pending.borrow_mut().push_back(Queued {
+                due_ms: w.clock.now() + 15_000,
+                ..q
+            });
+        }
+        let waiting = w
+            .queues
+            .pending
+            .borrow()
+            .iter()
+            .filter(|p| p.body.contains("\"lease\":\"copy-"))
+            .count();
+        most_waiting = most_waiting.max(waiting);
+        assert!(
+            copies_sent(&w) < 100,
+            "copies multiply: {}",
+            copies_sent(&w)
+        );
+    }
+    assert_eq!(w.state(&id), "dispatching");
+    assert!(w.discord.all_posts().is_empty());
+    // A copy a minute, and one more each time a delivery comes back.
+    assert!(copies_sent(&w) <= 25, "{} copies", copies_sent(&w));
+    assert!(most_waiting <= 3, "{most_waiting} copies queued at once");
+    // The holder dies: once its lease expired, the waiting copy finishes the request.
+    w.drain();
+    assert_eq!(w.state(&id), "closed");
+    assert_eq!(w.discord.posts("1").len(), 2);
+    let summary = w.last_patch().expect("a summary")["embeds"][0].clone();
+    assert_eq!(summary["fields"][0]["value"], "2");
+    assert_eq!(w.discord.patches().len(), 1);
+}
+
+#[test]
+fn a_dead_waiting_copy_leaves_the_wait_to_its_retry() {
+    // F6 step 1 + F10: the request's waiting copy dies (every delivery of it fails, then its
+    // dead letter comes with a new id). Its letter names its lease: the Store drops the record
+    // and spares the letter under the holder's live lease, and its retry, busy, becomes the
+    // waiting copy, so the request is still finished when the holder dies.
+    let w = World::new();
+    let id = held_request(&w, "holder");
+    w.queues.pending.borrow_mut().push_back(Queued {
+        queue: QueueName::Dispatch,
+        body: Message::finalize(&id).outgoing(0).body,
+        due_ms: w.clock.now(),
+        id: "extra-0".into(),
+        attempts: 0,
+        dlq: false,
+    });
+    w.step().unwrap();
+    let copy = w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .find(|q| q.body.contains("\"lease\":\"copy-"))
+        .cloned()
+        .expect("the waiting copy");
+    let lease = copy
+        .body
+        .split("\"lease\":\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .to_string();
+    for _ in 0..5 {
+        w.store
+            .fail_body
+            .borrow_mut()
+            .push(format!("\"lease_id\":\"{lease}\""));
+    }
+    // The copy's five deliveries fail (15 s apart); its dead letter comes with a new id.
+    while !w.queues.pending.borrow().iter().any(|q| q.dlq) {
+        renew(&w, &id, "holder");
+        w.step().unwrap();
+    }
+    {
+        let mut pending = w.queues.pending.borrow_mut();
+        let letter = pending.iter_mut().find(|q| q.dlq).unwrap();
+        letter.id = format!("{}-dlq", letter.id);
+    }
+    renew(&w, &id, "holder");
+    let (letter, d) = w.step().unwrap();
+    assert!(letter.dlq);
+    assert_eq!(d, Disposition::Ack);
+    assert!(!w.logs.contains("🪦 Gave up"));
+    // Its retry finds the request busy and sends the next waiting copy.
+    renew(&w, &id, "holder");
+    let (retry, d) = w.step().unwrap();
+    assert!(retry.body.contains("\"lease\":\"retry-"), "{}", retry.body);
+    assert_eq!(d, Disposition::Ack);
+    let next = w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .filter(|q| q.body.contains("\"lease\":\"copy-"))
+        .count();
+    assert_eq!(next, 1);
+    // The holder dies: the waiting copy finishes the request.
+    w.drain();
+    assert_eq!(w.state(&id), "closed");
+    assert_eq!(w.discord.posts("1").len(), 2);
+    let summary = w.last_patch().expect("a summary")["embeds"][0].clone();
+    assert_eq!(summary["fields"][0]["value"], "2");
 }
 
 #[test]

@@ -478,3 +478,39 @@ fn an_undo_sent_by_01b8dfe_releases_only_its_request_s_stamp() {
     store_call(&w, "abort_admission", body);
     assert_eq!(owner(4), "42");
 }
+
+#[test]
+fn lease_and_dead_letter_bodies_of_01b8dfe_meet_the_upgraded_store() {
+    // During the redeploy an old Worker may still send these. ra was handed over by 01b8dfe,
+    // which recorded no previous holder: the old sender's take-back is refused (its
+    // redelivery waits, as under 01b8dfe), and the continuation keeps its lease.
+    let w = world();
+    let requests = &wire()["store_requests"];
+    assert_eq!(
+        store_call(&w, "step", &requests["step_take_back"]),
+        json!({"status": "lease_lost"})
+    );
+    assert_eq!(
+        w.store.text(&format!(
+            "SELECT lease_id FROM requests WHERE id = '{}'",
+            named("ra")
+        )),
+        "cont-1"
+    );
+    // A dead continuation of ra (it carried cont-1, the live lease): released and counted.
+    let dead = store_call(&w, "dlq", &requests["dlq_continuation"]);
+    assert_eq!(
+        (dead["action"].as_str(), dead["gave_up"].as_bool()),
+        (Some("finalize"), Some(false))
+    );
+    // rf already had its DLQ retry under 01b8dfe (no lease left): a new dead letter gives up,
+    // and the same letter again repeats the give-up.
+    let dead = store_call(&w, "dlq", &requests["dlq_finalize"]);
+    assert_eq!(dead["gave_up"], true);
+    assert_eq!(state(&w, &named("rf")), "closed");
+    let again = store_call(&w, "dlq", &requests["dlq_finalize"]);
+    assert_eq!(again["gave_up"], true);
+    // A dead summary timer of rc1 (collecting, interim sent): the hard stop is scheduled.
+    let dead = store_call(&w, "dlq", &requests["dlq_timer"]);
+    assert_eq!(dead["action"], "schedule_hard");
+}

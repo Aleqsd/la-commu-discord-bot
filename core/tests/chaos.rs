@@ -46,9 +46,9 @@
 //! profile, `CHAOS_ONLY=name,name` picks profiles, `CHAOS_STATS` prints every run, and
 //! `cargo test --release -p la-commu-core --test chaos -- --ignored` runs the long sweep (300 per
 //! profile). `chaos_pinned_seeds` replays the seeds that found defects. `CHAOS_STATS` lines also
-//! count the DLQ give-ups (`dlq_giveups`), those after the cursor moved since the request's first
-//! counted dead letter (`after_progress`), the jobs they left unposted (`jobs_left`) and the most
-//! rate-limited handovers of one request at one job (`stall_run`).
+//! count the DLQ give-ups (`dlq_giveups`), those after the cursor moved since the dead letter that
+//! started the request's count (`after_progress`), the jobs they left unposted (`jobs_left`) and
+//! the most rate-limited handovers of one request at one job (`stall_run`).
 //! `CHAOS_PROFILE=name CHAOS_SEED=n cargo test -p la-commu-core --test chaos chaos_one --
 //! --nocapture` replays one run with its log (`CHAOS_TRACE` adds every Store call). From the
 //! repository root `-p la-commu-core` is needed: the root manifest is a package, so only its own
@@ -801,8 +801,9 @@ struct Trace {
     second_drawn: BTreeSet<String>,
     /// The simulation was stopped at its horizon.
     stopped: Option<String>,
-    /// Per request, the cursor when its first dead letter was counted; the DLQ give-ups, those
-    /// after the cursor moved since that letter, and the jobs they left unposted.
+    /// Per request, the cursor when its count of dead finalizes last started (a letter counted
+    /// from 0); the DLQ give-ups, those after the cursor moved since that letter, and the jobs
+    /// they left unposted.
     first_count: BTreeMap<String, i64>,
     dlq_giveups: u32,
     dlq_giveups_after_progress: u32,
@@ -1054,8 +1055,8 @@ impl StoreApi for ChaosStore {
             let gave_up =
                 serde_json::from_slice::<DlqResponse>(&reply.body).is_ok_and(|a| a.gave_up);
             let mut trace = self.trace.borrow_mut();
-            if after > before {
-                trace.first_count.entry(rid.clone()).or_insert(cursor);
+            if after > before && before == 0 {
+                trace.first_count.insert(rid.clone(), cursor);
             }
             if gave_up && state != "closed" {
                 trace.dlq_giveups += 1;

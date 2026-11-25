@@ -23,6 +23,8 @@ pub mod parse_phase;
 pub mod timers;
 
 use std::cell::RefCell;
+use std::future::Future;
+use std::pin::Pin;
 use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
@@ -265,9 +267,29 @@ pub async fn hand_off<R: Runtime>(
     send_messages(&ctx.queues, &messages).await
 }
 
+/// A flow's future behind a `dyn Future` vtable that the optimizer cannot see through.
+type FlowFuture<'a> = Pin<Box<dyn Future<Output = Disposition> + 'a>>;
+
+/// Boxes one flow for `consume`, so that each flow stays a wasm function of its own (D4: each
+/// invocation touches only its part of the code).
+///
+/// V8 compiles a wasm function whole, on its first call. Awaited directly, each flow's state
+/// machine has a single caller, and LTO and `wasm-opt` inline them all into `consume`: one
+/// function of about 165 KB in the shipped module, which the first message of every isolate
+/// compiled (5-6 ms of Liftoff on the reference desktop) whatever the message. Polled through
+/// this vtable, the first `fetch` of an isolate compiles the phase-1 flow (about 42 KB), the
+/// first `parse` the phase-2 flow (about 38 KB) and the first `finalize` the dispatch flow
+/// (about 48 KB), about 1 ms each.
+fn boxed<'a, F>(flow: F) -> FlowFuture<'a>
+where
+    F: Future<Output = Disposition> + 'a,
+{
+    std::hint::black_box(Box::pin(flow))
+}
+
 /// Dispatches one queue message (design 1.2): `fetch`/`parse`/`cpu_probe` on sources, `finalize`
 /// on dispatch, `timer` on timers, anything on the DLQ. An unparseable body or an unknown `v`
-/// is logged at ERROR and acked.
+/// is logged at ERROR and acked. Each flow runs boxed (`boxed`), compiled on its own.
 pub async fn consume<R: Runtime>(
     ctx: &Ctx<R>,
     queue: ConsumerQueue,
@@ -275,7 +297,7 @@ pub async fn consume<R: Runtime>(
     meta: &MessageMeta,
 ) -> Disposition {
     if queue == ConsumerQueue::Dlq {
-        return dlq::run(ctx, body, meta).await;
+        return boxed(dlq::run(ctx, body, meta)).await;
     }
     let message = match Message::decode(body) {
         Ok(m) => m,
@@ -292,7 +314,7 @@ pub async fn consume<R: Runtime>(
             url,
             probe,
             ..
-        } => fetch_phase::run(ctx, &rid, idx, &url, probe.as_ref()).await,
+        } => boxed(fetch_phase::run(ctx, &rid, idx, &url, probe.as_ref())).await,
         Message::Parse {
             rid,
             idx,
@@ -301,7 +323,18 @@ pub async fn consume<R: Runtime>(
             attempt,
             probe,
             ..
-        } => parse_phase::run(ctx, &rid, idx, &url, kind, attempt, probe.as_ref()).await,
+        } => {
+            boxed(parse_phase::run(
+                ctx,
+                &rid,
+                idx,
+                &url,
+                kind,
+                attempt,
+                probe.as_ref(),
+            ))
+            .await
+        }
         Message::CpuProbe { iterations, .. } => {
             crate::http::cpu_burn(iterations);
             ctx.log
@@ -320,15 +353,36 @@ pub async fn consume<R: Runtime>(
                 stalls,
                 cursor_at_send,
             };
-            finalize_post::run(ctx, &rid, args, meta).await
+            boxed(finalize_post::run(ctx, &rid, args, meta)).await
         }
-        Message::Timer { rid, stage, .. } => timers::run(ctx, &rid, stage, meta).await,
+        Message::Timer { rid, stage, .. } => boxed(timers::run(ctx, &rid, stage, meta)).await,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_boxed_flow_resolves_to_the_flow_disposition() {
+        for disposition in [Disposition::Ack, Disposition::Retry { delay_s: 15 }] {
+            let flow: FlowFuture<'_> = boxed(async move { disposition });
+            assert_eq!(futures_executor::block_on(flow), disposition);
+        }
+        // A flow borrows the decoded message's fields, which outlive the boxed future.
+        let rid = String::from("r1");
+        let flow = boxed(async {
+            if rid.is_empty() {
+                Disposition::Ack
+            } else {
+                Disposition::Retry { delay_s: 1 }
+            }
+        });
+        assert_eq!(
+            futures_executor::block_on(flow),
+            Disposition::Retry { delay_s: 1 }
+        );
+    }
 
     #[test]
     fn invalid_configuration_retries_last_hours_not_seconds() {

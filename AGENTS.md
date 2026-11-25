@@ -63,10 +63,11 @@
 - Add a test for every behaviour change; golden-vector groups must all stay consumed (`golden_vectors.rs` checks it).
 - `core/tests/chaos.rs` sweeps seeded fault-injection runs (racing requests, handovers of 30-49 jobs, admissions
   beside the queue work, Store/Queue/Discord faults incl. SQL errors mid-route, kills, lost acks, dead letters with
-  new ids, lost sources, crashing timers) and must find no anomaly (it checks leases at each post, commits, nonces,
-  summaries, rate stamps, the budget and orphan rows); run the long sweep (`cargo test --release -p la-commu-core --test chaos --
-  --ignored`, more seeds with `CHAOS_SEEDS`) after any change to the flows or the Store. The root manifest is a
-  package, so `--test chaos` needs `-p la-commu-core` from the repository root.
+  new ids, lost sources, crashing timers, dying finalizes) and must find no anomaly (it checks leases at each post,
+  commits, nonces, the DLQ's give-ups, summaries, rate stamps, the budget, orphan rows and continuation leases no
+  message carries); run the long sweep (`cargo test --release -p la-commu-core --test chaos -- --ignored`, more
+  seeds with `CHAOS_SEEDS`, some profiles with `CHAOS_ONLY`) after any change to the flows or the Store. The root
+  manifest is a package, so `--test chaos` needs `-p la-commu-core` from the repository root.
 - Validate glue changes with `wrangler dev` and the dev scripts in dry-run mode.
 
 ## Commit & Pull Request Guidelines

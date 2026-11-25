@@ -1,34 +1,42 @@
 //! Chaos simulation: queue invocations interleaved on the virtual clock (up to `parallel` at
 //! once), random Store latency, Store and Queue failures before and after their effect, SQL
 //! failures in the middle of a route (rolled back like `transactionSync`), killed invocations and
-//! lost acks, Discord 5xx and 429s, dead letters with new message ids, lost source messages and
-//! crashing timer deliveries. Two `post` requests with the same reference race each other: 1-4
-//! pages on two hosts and maybe a poster, or one poster with 30-49 jobs whose dispatch hands over
-//! to continuations. Admissions can run beside the queue work (their `wait_until` continuation
-//! too) and be older than they look (late summary timers).
+//! lost acks, Discord 5xx and 429s, dead letters with new message ids, lost source messages,
+//! crashing timer deliveries, finalize deliveries dying right after `/plan`, and dead letters
+//! dropped once their DLQ deliveries ran out. Two `post` requests with the same reference race
+//! each other: 1-4 pages on two hosts and maybe a poster, or one poster with 30-49 jobs whose
+//! dispatch hands over to continuations. Admissions can run beside the queue work (their
+//! `wait_until` continuation too) and be older than they look (late summary timers).
 //!
 //! Checks, live while the simulation runs: a job posted while its poster does not hold the
 //! Store's lease, a job posted after its outcome was committed, the same nonce posted again while
 //! the delivery that posted it runs on or after it committed, a posted job's commit refused, a
-//! summary sent without the lease. After the queues drain: each request closed, or undone at
-//! admission after a "not started" card (no post, no PATCH, its rate stamp and budget share
-//! released); exactly one rate stamp per admitted member; the daily budget equal to the sources
-//! of the requests that exist; no orphan rows; a summary (or a logged reason not to send one:
-//! token expired, `🪦 Gave up`) for every closed request, listing only jobs it posted and
-//! accounting for each job it posted (listed, reported failed by name, or one per poison line);
-//! a job posted by one request at most; the history holding every job posted for certain.
+//! summary sent without the lease, the DLQ giving a request up while another id holds a live
+//! lease. After the queues drain: each request closed (an open one has no message left to finish
+//! it), or undone at admission after a "not started" card (no post, no PATCH, its rate stamp and
+//! budget share released); exactly one rate stamp per admitted member; the daily budget equal to
+//! the sources of the requests that exist; no orphan rows; a summary (or a logged reason not to
+//! send one: token expired, `🪦 Gave up`) for every closed request, listing only jobs it posted
+//! and accounting for each job it posted (listed, reported failed by name, or one per poison
+//! line); a job posted by one request at most; the history holding every job posted for
+//! certain; no continuation's lease holding a request more than 150 s with no message carrying
+//! it, when dead letters keep their ids.
 //!
-//! One residual is accepted and counted, not flagged (docs/operations.md, "Known residuals"): a
-//! job that a delivery posted and could not commit, then skipped as poison after two crashed
-//! deliveries, keeps its reservation 15 minutes only, so another request finalized later (at the
-//! 2-hour hard stop) can post it again.
+//! Accepted and counted, not flagged (docs/operations.md, "Known residuals"): a job that a
+//! delivery posted and could not commit, then skipped as poison after two crashed deliveries (or
+//! whose request the DLQ gave up), keeps its reservation 15 minutes only, so another request
+//! finalized later can post it again; a give-up under another id's live lease by a lease-less
+//! dead letter once `DLQ_SPARED_MAX` were spared at the cursor; a request left open, or given up
+//! without its log line, by a dead letter dropped after its DLQ deliveries ran out.
 //!
 //! The sweep is deterministic (seeded). `chaos_sweep` runs a few seeds per profile in a few
-//! seconds; `CHAOS_SEEDS=n` sets the count, and `cargo test --release -p la-commu-core --test
-//! chaos -- --ignored` runs the long sweep (300 per profile). `CHAOS_PROFILE=name CHAOS_SEED=n
-//! cargo test -p la-commu-core --test chaos chaos_one -- --nocapture` replays one run with its
-//! log. From the repository root `-p la-commu-core` is needed: the root manifest is a package,
-//! so only its own crate's tests are run by default.
+//! seconds; `CHAOS_SEEDS=n` sets the count, `CHAOS_ONLY=name,name` the profiles, `CHAOS_STATS`
+//! prints every run, and `cargo test --release -p la-commu-core --test chaos -- --ignored` runs
+//! the long sweep (300 per profile). `chaos_pinned_seeds` replays the seeds that found defects.
+//! `CHAOS_PROFILE=name CHAOS_SEED=n cargo test -p la-commu-core --test chaos chaos_one --
+//! --nocapture` replays one run with its log (`CHAOS_TRACE` adds every Store call). From the
+//! repository root `-p la-commu-core` is needed: the root manifest is a package, so only its own
+//! crate's tests are run by default.
 
 mod common;
 
@@ -47,8 +55,10 @@ use la_commu_core::flow::{
 use la_commu_core::io::*;
 use la_commu_core::queue_msg::Message;
 use la_commu_core::snowflake::{self, DISCORD_EPOCH_MS};
-use la_commu_core::store::Store;
-use la_commu_core::store_api::{DoneKind, StepRequest, StepResponse};
+use la_commu_core::store::{Store, DLQ_SPARED_MAX};
+use la_commu_core::store_api::{
+    DlqRequest, DlqResponse, DoneKind, PlanRequest, StepRequest, StepResponse,
+};
 use serde_json::{json, Value};
 
 /// A xorshift generator (deterministic per seed).
@@ -113,6 +123,12 @@ struct Knobs {
     timer_fail: f64,
     /// A continuation's send reports an error although the message went out.
     cont_after: f64,
+    /// A finalize delivery dies right after its `/plan` applied (its answer is lost), so a
+    /// holder can be dead-lettered while its lease is live.
+    plan_lost: f64,
+    /// Retries of a dead letter (`max_retries` of `lacommu-dlq` in `wrangler.jsonc`: 2). A dead
+    /// letter whose deliveries all fail is dropped, as Queues drops it.
+    dlq_max: u32,
 }
 
 const fn base(parallel: usize, store_latency: u64) -> Knobs {
@@ -135,6 +151,8 @@ const fn base(parallel: usize, store_latency: u64) -> Knobs {
         drop_source: 0.0,
         timer_fail: 0.0,
         cont_after: 0.0,
+        plan_lost: 0.0,
+        dlq_max: 2,
     }
 }
 
@@ -151,7 +169,7 @@ const EVERYTHING: Knobs = Knobs {
 
 /// The profiles: name, faults, first seed, seeds in the default sweep (the handover profiles
 /// post up to 49 jobs per request, so they run fewer).
-const PROFILES: [(&str, Knobs, u64, u64); 18] = [
+const PROFILES: [(&str, Knobs, u64, u64); 20] = [
     ("calm", base(4, 300), 0, 30),
     (
         "store-faults",
@@ -341,6 +359,47 @@ const PROFILES: [(&str, Knobs, u64, u64); 18] = [
         17_000,
         20,
     ),
+    (
+        // Handovers under heavy faults: nearly every continuation's send reports an error, so
+        // senders die beside their queued continuations, and requests get several dead letters.
+        "handover+heavy",
+        Knobs {
+            store_before: 0.15,
+            store_after: 0.05,
+            queue_after: 0.2,
+            kill: 0.03,
+            cont_after: 0.9,
+            discord_faults: true,
+            many_jobs: true,
+            ..base(6, 1_500)
+        },
+        40_000,
+        8,
+    ),
+    (
+        // Holders die while their lease is live, and their dead letters come with new ids:
+        // four or more dead finalize letters per request, and retries whose sends fail. The DLQ
+        // deliveries do not run out here (`dlq_max`), so every open request at the end is one
+        // the Store left without a retry.
+        "new-ids+deaths",
+        Knobs {
+            store_before: 0.08,
+            store_after: 0.03,
+            queue_before: 0.15,
+            queue_after: 0.03,
+            cont_after: 0.2,
+            lost_ack: 0.05,
+            kill: 0.01,
+            plan_lost: 0.45,
+            concurrent: true,
+            many_jobs: true,
+            dlq_new_id: true,
+            dlq_max: 6,
+            ..base(6, 500)
+        },
+        18_000,
+        8,
+    ),
 ];
 
 /// A channel post that went out.
@@ -373,6 +432,23 @@ struct Trace {
     mid_hits: u32,
     dropped: u32,
     timer_fails: u32,
+    /// Requests whose dead letter was dropped after its DLQ deliveries ran out (it may have
+    /// carried the request's last retry, or a give-up that no consumer saw).
+    dlq_dropped: BTreeSet<String>,
+    /// Requests the Store gave up (`/v1/dlq` closed them), whether or not a consumer saw it.
+    store_gave_up: BTreeSet<String>,
+    /// Give-ups while another id held a live lease, after `DLQ_SPARED_MAX` lease-less letters
+    /// were spared at the cursor (the documented bound), and those of them that closed the
+    /// request under a delivery still running with that lease.
+    bounded_give_ups: u32,
+    bounded_running: u32,
+    /// Deliveries whose `/plan` answered `ok`: flight → (request, lease).
+    planned: BTreeMap<u64, (String, String)>,
+    /// Minted continuation leases holding a request (live, no continuation planned) while no
+    /// queued or running message carries them: (request, lease) → (since, lease end), and
+    /// the spans that ended.
+    phantom_open: BTreeMap<(String, String), (u64, u64)>,
+    phantoms: Vec<u64>,
 }
 
 type Shared = Rc<RefCell<Trace>>;
@@ -386,6 +462,29 @@ fn seq_of(nonce: &str) -> Option<u32> {
 /// The request id part of a nonce.
 fn nonce_rid(nonce: &str) -> &str {
     nonce.split('-').next().unwrap_or("")
+}
+
+/// A dead finalize letter and the request row before `/v1/dlq` ran: (letter, state, lease id,
+/// lease end, letters spared at the cursor).
+type DeadLetter = (DlqRequest, String, Option<String>, i64, i64);
+
+fn dead_letter_row(store: &Store<Sqlite>, letter: DlqRequest) -> Option<DeadLetter> {
+    let rows = store
+        .sql()
+        .exec(
+            "SELECT state, lease_id, lease_until, dlq_spared FROM requests WHERE id = ?",
+            &[letter.rid.as_str().into()],
+        )
+        .ok()?
+        .rows;
+    let row = rows.first()?;
+    Some((
+        letter,
+        row[0].as_str().unwrap_or("").to_string(),
+        row[1].as_str().map(str::to_string),
+        row[2].as_i64().unwrap_or(0),
+        row[3].as_i64().unwrap_or(0),
+    ))
 }
 
 /// The request row's (lease, cursor, state).
@@ -418,6 +517,8 @@ struct ChaosStore {
     trace: Shared,
     /// The delivery using this handle.
     flight: Option<u64>,
+    /// `CHAOS_TRACE` is set: `chaos_one` prints every Store call.
+    verbose: bool,
 }
 
 impl StoreApi for ChaosStore {
@@ -444,14 +545,82 @@ impl StoreApi for ChaosStore {
                 let cursor = request_row(&self.store, &step.rid)?.1;
                 Some((step.rid, step.lease_id, done.seq, cursor))
             });
+        // A dead finalize letter: the request row before the route.
+        let dead_letter = (request.route == "dlq")
+            .then(|| serde_json::from_slice::<DlqRequest>(&request.body).ok())
+            .flatten()
+            .filter(|d| d.t == "finalize")
+            .and_then(|d| dead_letter_row(&self.store, d));
         let mid = on && self.rng.chance(self.knobs.mid_route);
         if mid {
             self.store.sql().countdown.set(1 + self.rng.below(8) as u32);
         }
-        let reply = handle(&self.store, &request, self.clock.now() as i64);
+        let now = self.clock.now() as i64;
+        let reply = handle(&self.store, &request, now);
         self.store.sql().countdown.set(0);
         if mid && reply.rollback {
             self.trace.borrow_mut().mid_hits += 1;
+        }
+        if self.verbose {
+            let cut = |b: &[u8]| {
+                String::from_utf8_lossy(b)
+                    .chars()
+                    .take(200)
+                    .collect::<String>()
+            };
+            println!(
+                "    store t={} flight={:?} {} {} -> {} {}{}",
+                (now as u64).saturating_sub(START_MS),
+                self.flight,
+                request.route,
+                cut(&request.body),
+                reply.status,
+                cut(&reply.body),
+                if reply.rollback { " (rolled back)" } else { "" }
+            );
+        }
+        // The DLQ never closes a request under another id's live lease (that finalize would
+        // lose its commits and its summary), except for a lease-less letter once the spares at
+        // the cursor reached the bound.
+        if let Some((letter, state, held, until, spared)) = dead_letter {
+            let gave_up =
+                serde_json::from_slice::<DlqResponse>(&reply.body).is_ok_and(|a| a.gave_up);
+            let mine = letter.lease.as_deref().or(letter.own_id.as_deref());
+            let live_other = held.filter(|h| Some(h.as_str()) != mine && until > now);
+            if gave_up && state != "closed" {
+                self.trace
+                    .borrow_mut()
+                    .store_gave_up
+                    .insert(letter.rid.clone());
+            }
+            if let (true, Some(holder)) = (gave_up && state != "closed", live_other) {
+                let mut trace = self.trace.borrow_mut();
+                if letter.lease.is_none() && spared >= DLQ_SPARED_MAX {
+                    trace.bounded_give_ups += 1;
+                    let running = trace.planned.iter().any(|(f, (r, l))| {
+                        *r == letter.rid && *l == holder && !trace.ended.contains(f)
+                    });
+                    if running {
+                        trace.bounded_running += 1;
+                    }
+                } else {
+                    trace.notes.push(format!(
+                        "DLQ gave {} up while {holder} held a live lease (dead letter lease {:?}, own {:?}, spared {spared})",
+                        letter.rid, letter.lease, letter.own_id
+                    ));
+                }
+            }
+        }
+        if let (Some(flight), true) = (
+            self.flight,
+            request.route == "plan" && reply.body.starts_with(b"{\"status\":\"ok\""),
+        ) {
+            if let Ok(plan) = serde_json::from_slice::<PlanRequest>(&request.body) {
+                self.trace
+                    .borrow_mut()
+                    .planned
+                    .insert(flight, (plan.rid, plan.lease_id));
+            }
         }
         if let Some((rid, lease, seq, cursor)) = commit {
             match serde_json::from_slice::<StepResponse>(&reply.body) {
@@ -478,6 +647,14 @@ impl StoreApi for ChaosStore {
         if on && self.rng.chance(self.knobs.store_after) {
             self.trace.borrow_mut().faults += 1;
             return Err(StoreError(format!("chaos after {}", request.route)));
+        }
+        if on
+            && self.knobs.plan_lost > 0.0
+            && request.route == "plan"
+            && self.rng.chance(self.knobs.plan_lost)
+        {
+            self.trace.borrow_mut().faults += 1;
+            return Err(StoreError("chaos after plan (the delivery dies)".into()));
         }
         Ok(StoreHttpResponse {
             status: reply.status,
@@ -716,6 +893,7 @@ impl Sim {
                 enabled: enabled.clone(),
                 trace: trace.clone(),
                 flight: None,
+                verbose: std::env::var("CHAOS_TRACE").is_ok(),
             },
             queues: ChaosQueues {
                 inner: FakeQueues::new(clock.clone()),
@@ -791,7 +969,7 @@ impl Sim {
     }
 
     fn retry_or_dlq(&self, q: Queued, delay_s: u32) {
-        let max = if q.dlq { 2 } else { 4 };
+        let max = if q.dlq { self.knobs.dlq_max } else { 4 };
         let mut again = q;
         if again.attempts > max {
             if !again.dlq {
@@ -802,6 +980,12 @@ impl Sim {
                     again.id = format!("{}-dlq", again.id);
                 }
                 self.queues.inner.pending.borrow_mut().push_back(again);
+            } else if let Some(rid) = Message::decode(&again.body)
+                .ok()
+                .and_then(|m| m.rid().map(str::to_string))
+            {
+                // Queues drops a dead letter whose DLQ deliveries ran out.
+                self.trace.borrow_mut().dlq_dropped.insert(rid);
             }
         } else {
             again.due_ms = self.clock.now() + u64::from(delay_s) * 1000;
@@ -869,6 +1053,16 @@ impl Sim {
             };
             let flight = self.next_flight.get();
             self.next_flight.set(flight + 1);
+            if self.store.verbose {
+                println!(
+                    "    start t={} flight={flight} {} dlq={} attempt={} {}",
+                    self.clock.now() - START_MS,
+                    q.id,
+                    q.dlq,
+                    q.attempts,
+                    q.body.chars().take(120).collect::<String>()
+                );
+            }
             let ctx = self.ctx(Some(flight), who);
             let body = q.body.clone();
             let invocation =
@@ -879,6 +1073,66 @@ impl Sim {
 
     /// Runs `tasks` (admissions and their continuations) and every message to completion, with
     /// up to `parallel` invocations in flight.
+    /// Phantom leases: a minted continuation lease that holds a request (live, its chunk not
+    /// started) while no queued or running message carries it, so nothing can dispatch until
+    /// it expires (a bounded stall).
+    fn check_phantoms(&self, flights: &[Flight]) {
+        let now = self.clock.now();
+        let rows = self
+            .store
+            .store
+            .sql()
+            .exec(
+                "SELECT id, lease_id, lease_until FROM requests WHERE state IN ('ready', 'dispatching') AND lease_id LIKE 'cont-%' AND plan_open = 0 AND lease_until > ?",
+                &[(now as i64).into()],
+            )
+            .unwrap()
+            .rows;
+        let mut current: BTreeMap<(String, String), u64> = BTreeMap::new();
+        if !rows.is_empty() {
+            let pending = self.queues.inner.pending.borrow();
+            for r in rows {
+                let rid = r[0].as_str().unwrap_or("").to_string();
+                let lease = r[1].as_str().unwrap_or("").to_string();
+                let until = r[2].as_i64().unwrap_or(0) as u64;
+                let needle = format!("\"lease\":\"{lease}\"");
+                let carried = pending.iter().any(|q| q.body.contains(&needle))
+                    || flights.iter().any(|(q, _, _)| q.body.contains(&needle));
+                if !carried {
+                    current.insert((rid, lease), until);
+                }
+            }
+        }
+        let mut trace = self.trace.borrow_mut();
+        let ended: Vec<(String, String)> = trace
+            .phantom_open
+            .keys()
+            .filter(|k| !current.contains_key(*k))
+            .cloned()
+            .collect();
+        for k in ended {
+            if let Some((from, until)) = trace.phantom_open.remove(&k) {
+                trace.phantoms.push(now.min(until).saturating_sub(from));
+            }
+        }
+        for (k, until) in current {
+            trace
+                .phantom_open
+                .entry(k)
+                .and_modify(|e| e.1 = until)
+                .or_insert((now, until));
+        }
+    }
+
+    fn close_phantoms(&self) {
+        let now = self.clock.now();
+        let mut trace = self.trace.borrow_mut();
+        let open = std::mem::take(&mut trace.phantom_open);
+        for (from, until) in open.into_values() {
+            trace.phantoms.push(now.min(until).saturating_sub(from));
+        }
+    }
+
     fn run_all<'a>(&'a self, mut tasks: Vec<Task<'a>>) -> u64 {
         let mut flights: Vec<Flight> = Vec::new();
         let mut cx = Context::from_waker(std::task::Waker::noop());
@@ -919,6 +1173,7 @@ impl Sim {
             if progressed {
                 continue;
             }
+            self.check_phantoms(&flights);
             let sleeper = self.clock.earliest();
             let due = if flights.len() < self.knobs.parallel {
                 self.queues
@@ -937,6 +1192,7 @@ impl Sim {
                 (None, None) => {
                     assert!(flights.is_empty(), "invocations stuck without a sleep");
                     assert!(tasks.is_empty(), "tasks stuck without a sleep");
+                    self.close_phantoms();
                     return deliveries;
                 }
             }
@@ -949,6 +1205,10 @@ struct Run {
     anomalies: Vec<String>,
     /// Jobs posted again under the accepted residual.
     residuals: usize,
+    /// Requests left open after one of their dead letters was dropped (its DLQ deliveries ran
+    /// out), and give-ups under a live lease after the spare bound: both documented.
+    exhausted: usize,
+    bounded: u32,
     stats: String,
     log: Vec<String>,
 }
@@ -958,6 +1218,10 @@ fn count(sim: &Sim, sql: &str, params: &[SqlValue]) -> i64 {
         .as_i64()
         .unwrap_or(-1)
 }
+
+/// The longest a minted lease may hold a request with no message carrying it, when dead
+/// letters keep their message ids.
+const PHANTOM_LIMIT_MS: u64 = 150_000;
 
 /// A request's summary: the titles it lists and its notes.
 fn summary_of(patch: &Value) -> (BTreeSet<String>, String) {
@@ -1118,9 +1382,15 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
     let (id_b, reply_b) = slot_b.borrow().clone().expect("B admitted");
 
     let trace = sim.trace.borrow();
+    // Requests the DLQ gave up, or may have left open (a dropped dead letter): their posted
+    // jobs may never have been committed.
     let gave_up: BTreeSet<String> = [&id_a, &id_b]
         .into_iter()
-        .filter(|id| sim.logs.contains(&format!("🪦 Gave up on request {id}")))
+        .filter(|id| {
+            sim.logs.contains(&format!("🪦 Gave up on request {id}"))
+                || trace.store_gave_up.contains(id.as_str())
+                || trace.dlq_dropped.contains(id.as_str())
+        })
         .map(|id| nonce_rid(&snowflake::nonce(id, 0)).to_string())
         .collect();
     // Jobs skipped as poison: (request part of the nonce, seq).
@@ -1170,6 +1440,7 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
     };
     let mut total_sources = 0i64;
     let mut undone = 0;
+    let mut exhausted = 0;
     for (id, reply, token, user) in [
         (&id_a, &reply_a, "tokA", "42"),
         (&id_b, &reply_b, "tokB", "43"),
@@ -1230,11 +1501,20 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
                 "request {id} ({state}): user {user} has {stamps} rate stamp(s), expected 1"
             ));
         }
+        // A dead letter that Queues dropped after its DLQ deliveries ran out: its retry was
+        // never sent, or no consumer saw its give-up (documented residual).
+        let dropped = trace.dlq_dropped.contains(id.as_str());
         if state != "closed" {
-            anomalies.push(format!(
-                "request {id} ended in state '{state}' (reply type {})",
-                reply["type"]
-            ));
+            // The queues are empty: nothing is left to finish the request.
+            if dropped {
+                exhausted += 1;
+            } else {
+                anomalies.push(format!(
+                    "request {id} is left '{state}' with no message to finish it (reply type {})",
+                    reply["type"]
+                ));
+            }
+            continue;
         }
         // Every closed request sends a summary, unless it says why it could not: the token
         // expired, or the DLQ gave the request up (F10).
@@ -1246,11 +1526,15 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
             continue;
         }
         let Some(last) = patches.last() else {
-            anomalies.push(format!(
-                "request {id} (reply type {}) closed with {} posted job(s), no summary and no reason logged",
-                reply["type"],
-                posted_titles.len()
-            ));
+            if dropped && trace.store_gave_up.contains(id.as_str()) {
+                exhausted += 1;
+            } else {
+                anomalies.push(format!(
+                    "request {id} (reply type {}) closed with {} posted job(s), no summary and no reason logged",
+                    reply["type"],
+                    posted_titles.len()
+                ));
+            }
             continue;
         };
         if last["embeds"][0]["title"] == "⏳ Job posting in progress" {
@@ -1287,8 +1571,9 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
         }
     }
     // Cross-request dedupe: a job is posted by one request at most, except the accepted
-    // residual: posted by a delivery that could not commit it, skipped as poison, and posted
-    // again by the other request once its reservation was stale (15 min).
+    // residual: posted by a delivery that could not commit it, skipped as poison (or its
+    // request given up by the DLQ before it was committed), and posted again by the other
+    // request once its reservation was stale (15 min).
     let mut residuals = 0;
     for (title, rids) in &by_title {
         if rids.len() < 2 {
@@ -1310,7 +1595,8 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
                 nonce_rid(&early.nonce).to_string(),
                 seq_of(&early.nonce).unwrap_or(u32::MAX),
             );
-            poisoned.contains(&early_key) && late.at_ms >= early.at_ms + 13 * 60_000
+            (poisoned.contains(&early_key) || gave_up.contains(&early_key.0))
+                && late.at_ms >= early.at_ms + 13 * 60_000
         };
         if stale_repost {
             residuals += 1;
@@ -1343,6 +1629,17 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
     if orphans != 0 {
         anomalies.push(format!("{orphans} orphan source/page row(s)"));
     }
+    // A bounded stall: a minted lease that no message carries holds the request until it
+    // expires (180 s). When dead letters keep their ids, the sender's redelivery takes it back
+    // at its `/plan` and the DLQ releases it for a dead sender; with new ids, the DLQ cannot
+    // tell the dead sender, and its retry waits for the lease.
+    let max_phantom = trace.phantoms.iter().copied().max().unwrap_or(0);
+    if !knobs.dlq_new_id && max_phantom > PHANTOM_LIMIT_MS {
+        anomalies.push(format!(
+            "a continuation's lease held a request {} s with no message carrying it",
+            max_phantom / 1000
+        ));
+    }
     anomalies.extend(trace.notes.iter().cloned());
     let handovers = sim
         .queues
@@ -1352,14 +1649,17 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
         .filter(|m| matches!(m, Message::Finalize { lease: Some(l), .. } if l.starts_with("cont-")))
         .count();
     let nonces: BTreeSet<&String> = trace.posts.iter().map(|p| &p.nonce).collect();
+    let bounded = trace.bounded_give_ups;
+    let bounded_running = trace.bounded_running;
     let stats = format!(
-        "seed={seed} titles={} posts={} nonces={} posted={} uncertain={} keys={posted_keys} reposts={} residuals={residuals} undone={undone} handovers={handovers} faults={} mid={} dropped={} timer_fails={} poison={} deliveries={deliveries} t={}s",
+        "seed={seed} titles={} posts={} nonces={} posted={} uncertain={} keys={posted_keys} reposts={} residuals={residuals} exhausted={exhausted} bounded={bounded} bounded_running={bounded_running} max_phantom={}s undone={undone} handovers={handovers} faults={} mid={} dropped={} timer_fails={} poison={} deliveries={deliveries} t={}s",
         titles.len(),
         trace.posts.len(),
         nonces.len(),
         by_title.len(),
         uncertain.len(),
         trace.reposts,
+        max_phantom / 1000,
         trace.faults,
         trace.mid_hits,
         trace.dropped,
@@ -1371,6 +1671,8 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
     Run {
         anomalies,
         residuals,
+        exhausted,
+        bounded,
         stats,
         log: sim.logs.lines(),
     }
@@ -1380,21 +1682,41 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
 /// stats, anomalies).
 fn sweep(seeds: impl Fn(u64) -> u64) -> Vec<String> {
     let mut failures = Vec::new();
+    let only: Option<Vec<String>> = std::env::var("CHAOS_ONLY")
+        .ok()
+        .map(|v| v.split(',').map(str::to_string).collect());
+    let every_run = std::env::var("CHAOS_STATS").is_ok();
     for (name, knobs, base, default) in PROFILES {
+        if only.as_ref().is_some_and(|o| !o.iter().any(|x| x == name)) {
+            continue;
+        }
         let n = seeds(default);
         let mut bad = 0;
         let mut residuals = 0;
+        let mut exhausted = 0;
+        let mut bounded = 0;
         for seed in base..base + n {
             let run = scenario(seed, knobs);
+            if every_run {
+                println!("[{name}] {}", run.stats);
+            }
             if run.residuals > 0 {
                 residuals += 1;
+            }
+            if run.exhausted > 0 {
+                exhausted += 1;
+            }
+            if run.bounded > 0 {
+                bounded += 1;
             }
             if !run.anomalies.is_empty() {
                 bad += 1;
                 failures.push(format!("[{name}] {} :: {:?}", run.stats, run.anomalies));
             }
         }
-        println!("[{name}] {bad}/{n} seeds with anomalies, {residuals} with the accepted residual");
+        println!(
+            "[{name}] {bad}/{n} seeds with anomalies, {residuals} with the accepted residual, {exhausted} with a dead letter dropped, {bounded} with a bounded give-up"
+        );
     }
     failures
 }
@@ -1417,6 +1739,31 @@ fn chaos_sweep() {
 fn chaos_long_sweep() {
     let n = seeds_from_env().unwrap_or(300);
     let failures = sweep(|_| n);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Seeds that found a defect, replayed on every run: a give-up deleting the reservation of a
+/// job a crashed delivery may have posted (`handover+deaths` 20043, `everything+` 21703); a
+/// dead letter that handed over closing the request under its queued continuation
+/// (`handover+heavy` 40456); spares used up by one letter delivered again (42299).
+#[test]
+fn chaos_pinned_seeds() {
+    let mut failures = Vec::new();
+    for (name, seed) in [
+        ("handover+deaths", 20_043),
+        ("everything+", 21_703),
+        ("handover+heavy", 40_456),
+        ("handover+heavy", 42_299),
+    ] {
+        let (_, knobs, _, _) = PROFILES
+            .iter()
+            .find(|(n, _, _, _)| *n == name)
+            .expect("a profile name");
+        let run = scenario(seed, *knobs);
+        if !run.anomalies.is_empty() {
+            failures.push(format!("[{name}] {} :: {:?}", run.stats, run.anomalies));
+        }
+    }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

@@ -31,7 +31,8 @@ pub const DISPATCH_BUDGET: u32 = 48;
 pub const MIN_BUDGET_PER_JOB: u32 = 20;
 /// Continue in a new message after this much wall time.
 pub const MAX_CHUNK_MS: u64 = 10 * 60_000;
-/// Give up after this many continuations without a post (STR-N13).
+/// Give up after this many continuations without a post (STR-N13), counted by the Store for
+/// every finalize of the request (`Plan::stalls`).
 pub const MAX_STALLS: u8 = 5;
 /// A cached channel is re-verified after this long.
 pub const CHANNEL_TTL_MS: i64 = 24 * 3_600_000;
@@ -43,6 +44,9 @@ pub const MAX_BUSY_RETRY_S: u32 = 60;
 pub struct FinalizeArgs<'a> {
     /// The lease of a continuation (`None`: the message id is the lease).
     pub lease: Option<&'a str>,
+    /// The stall count a continuation carried. This version's continuations carry 0 when the
+    /// Store counts the stalls, and a count only for an older Store; one sent by an older
+    /// version still counts.
     pub stalls: u8,
 }
 
@@ -84,9 +88,10 @@ async fn run_inner<R: Runtime>(
             // two copies never dispatch side by side under one id), and the copy's dead letter
             // names the lease it dispatched under even when Queues gives it a new message id.
             // An older Store mints none: the copy's own message id is then its lease. The copy
-            // starts its own stall count, as a dead letter's retry does: the finalize that holds
-            // the lease meanwhile counts its own stalls and may post jobs, so the count this
-            // message carried would make the copy give up at once once it takes over.
+            // carries no stall count, as a dead letter's retry does: the Store counts the stalls
+            // of every finalize of the request, and the finalize that holds the lease meanwhile
+            // may post jobs, so the count this message carried could be stale once the copy
+            // takes over.
             let delay_s = retry_in_s.clamp(1, MAX_BUSY_RETRY_S);
             ctx.log.debug(&format!(
                 "⏳ Request {rid} is being finalized elsewhere; checking again in {delay_s}s"
@@ -102,7 +107,14 @@ async fn run_inner<R: Runtime>(
         }
         PlanResponse::Ok(plan) => plan,
     };
-    let stalls = args.stalls;
+    // The stalls of the dispatch: the Store's count, which every finalize of the request adds
+    // to and reads (a busy copy, a dead letter's retry or a timer's finalize takes over from a
+    // continuation without starting the count again), or the count a continuation of an older
+    // version carried. An older Store sends none: the count travels in the messages then.
+    let stalls = Stalls {
+        count: args.stalls.max(plan.stalls.unwrap_or(0)),
+        in_store: plan.stalls.is_some(),
+    };
     match plan.request.kind {
         RequestKind::Preview => super::finalize_preview::run(ctx, rid, &lease_id, &plan).await,
         RequestKind::Probe => {
@@ -194,6 +206,15 @@ fn target<'a>(rid: &'a str, plan: &'a Plan) -> Target<'a> {
         token: &plan.request.token,
         created_ms: u64::try_from(plan.request.created_ms).unwrap_or(0),
     }
+}
+
+/// The stalls of a dispatch (F6 step 4).
+#[derive(Debug, Clone, Copy)]
+struct Stalls {
+    /// Continuations without a post so far: give up at [`MAX_STALLS`].
+    count: u8,
+    /// The Store counts them (`/step {stall}`), so a continuation carries none.
+    in_store: bool,
 }
 
 /// How a job ended inside this invocation.
@@ -532,16 +553,21 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
     /// the Store recorded it as the previous holder and lets it resume at once while the
     /// continuation has not started. A continuation that did go out then waits behind it; one
     /// that started first keeps the lease, and the redelivery waits for it.
+    ///
+    /// `stall` (the chunk posted nothing) counts one more stall in the Store, and `stalls` is
+    /// the count the continuation carries (0 when the Store counts).
     async fn continue_later(
         &mut self,
         pending: Option<StepDone>,
         stalls: u8,
+        stall: bool,
         delay_s: u32,
     ) -> Result<Disposition, FlowError> {
         let mut request = self.step_request();
         request.done = pending;
         request.flush = true;
         request.handover = true;
+        request.stall = stall;
         let lease = match self.step(request).await? {
             StepResponse::LeaseLost => return Ok(Disposition::Ack),
             // A Store from before handovers keeps the lease, which the continuation then shares.
@@ -562,7 +588,7 @@ async fn dispatch<R: Runtime>(
     ctx: &Ctx<R>,
     rid: &str,
     lease_id: &str,
-    stalls: u8,
+    stalls: Stalls,
     plan: &Plan,
     started: u64,
 ) -> Result<Disposition, FlowError> {
@@ -604,7 +630,7 @@ async fn dispatch<R: Runtime>(
         posted_any: false,
     };
     let jobs = chunk_jobs(plan);
-    if stalls >= MAX_STALLS {
+    if stalls.count >= MAX_STALLS {
         let mut left = plan.jobs_total.saturating_sub(plan.cursor) as usize;
         let mut request = d.step_request();
         // A delivery died at the job at the cursor, maybe after posting it: that job is named
@@ -645,7 +671,7 @@ async fn dispatch<R: Runtime>(
                 || handled >= MAX_JOBS_PER_CHUNK
                 || elapsed >= MAX_CHUNK_MS
             {
-                return d.continue_later(pending.take(), 0, 0).await;
+                return d.continue_later(pending.take(), 0, false, 0).await;
             }
         }
         if plan.poison_seq == Some(seq) {
@@ -700,14 +726,17 @@ async fn dispatch<R: Runtime>(
             JobEnd::Skip => {}
             JobEnd::LeaseLost => return Ok(Disposition::Ack),
             JobEnd::Continue { delay_s } => {
-                let stalls = if d.posted_any {
-                    0
+                // A chunk that posted nothing is a stall. The Store counts it; for an older
+                // Store, the continuation carries the count.
+                let stall = !d.posted_any;
+                let carried = if stall && !stalls.in_store {
+                    stalls.count.saturating_add(1)
                 } else {
-                    stalls.saturating_add(1)
+                    0
                 };
                 // The previous outcome went with this job's reservation; this job keeps its
                 // reservation, which the continuation reuses.
-                return d.continue_later(None, stalls, delay_s).await;
+                return d.continue_later(None, carried, stall, delay_s).await;
             }
         }
     }

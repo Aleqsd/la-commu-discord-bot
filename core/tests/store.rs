@@ -2968,8 +2968,7 @@ fn a_dead_finalize_releases_the_lease_held_under_its_own_id() {
 fn a_lease_less_dead_letter_leaves_a_live_holder_alone() {
     // F10: a dead finalize that carried no lease and does not hold it, while another finalize
     // holds a live lease and dispatches: closing the request would refuse that finalize's
-    // commits and lose its summary. The dead letter gets one more try instead, not counted,
-    // DLQ_SPARED_MAX times per cursor position.
+    // commits and lose its summary. The dead letter gets one more try instead, not counted.
     let store = new_store();
     ready_request(&store, "385", json!([{}, {}, {}]), T);
     let dlq = |own: &str, now: i64| -> DlqResponse {
@@ -4042,4 +4041,118 @@ fn close_leaves_a_request_to_the_finalize_holding_its_lease() {
     ready_request(&store, "411", json!([{}]), T);
     plan(&store, "411", "B", T);
     assert!(close("A", T + 4 * MIN).ok);
+}
+
+/// The stalls `/v1/plan` answers to `lease`.
+fn plan_stalls(store: &Store<Sqlite>, rid: &str, lease: &str, now: i64) -> Option<u8> {
+    match plan(store, rid, lease, now) {
+        PlanResponse::Ok(p) => p.stalls,
+        other => panic!("{lease} must plan: {other:?}"),
+    }
+}
+
+/// `/step {flush, handover, stall}` by `lease`: the minted lease of the continuation.
+fn stall_over(store: &Store<Sqlite>, rid: &str, lease: &str, stall: bool, now: i64) -> String {
+    match step(
+        store,
+        &StepRequest {
+            rid: rid.into(),
+            lease_id: lease.into(),
+            flush: true,
+            handover: true,
+            stall,
+            ..StepRequest::default()
+        },
+        now,
+    ) {
+        StepResponse::Ok { lease: Some(l), .. } => l,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn stalls_are_counted_at_the_cursor_for_every_finalize_of_a_request() {
+    // F6 step 4: the Store counts the rate-limited handovers (`stall`) at the cursor, and every
+    // finalize of the request reads the count at `/plan`: a continuation, a timer's finalize or
+    // a busy copy taking over, a dead letter's retry. A handover that is not a stall (the call
+    // budget or the chunk's size ran out after progress) adds nothing; a step that moves the
+    // cursor ends the stall (the count kept with the old cursor reads 0).
+    let store = new_store();
+    ready_request(&store, "420", json!([{}, {}, {}]), T);
+    assert_eq!(plan_stalls(&store, "420", "m0", T), Some(0));
+    let c1 = stall_over(&store, "420", "m0", true, T + 1_000);
+    assert_eq!(plan_stalls(&store, "420", &c1, T + 31_000), Some(1));
+    let c2 = stall_over(&store, "420", &c1, true, T + 32_000);
+    assert_eq!(
+        text(&store, "SELECT lease_id FROM requests WHERE id = '420'"),
+        c2
+    );
+    // c2's message is lost; once its lease expires, a timer's finalize takes over with the
+    // count, not a fresh one.
+    let later = T + 32_000 + LEASE_MS + 1;
+    assert_eq!(plan_stalls(&store, "420", "timer-fin", later), Some(2));
+    let c3 = stall_over(&store, "420", "timer-fin", false, later + 1_000);
+    assert_eq!(plan_stalls(&store, "420", &c3, later + 2_000), Some(2));
+    let c4 = stall_over(&store, "420", &c3, true, later + 3_000);
+    assert_eq!(plan_stalls(&store, "420", &c4, later + 4_000), Some(3));
+    assert_eq!(
+        (
+            int(&store, "SELECT stalls FROM requests WHERE id = '420'"),
+            int(&store, "SELECT stall_cursor FROM requests WHERE id = '420'")
+        ),
+        (3, 0)
+    );
+    // c4 posts job 0: its commit moves the cursor, and the stall is over.
+    reserve(
+        &store,
+        "420",
+        &c4,
+        0,
+        vec!["k0".into()],
+        None,
+        later + 5_000,
+    );
+    reserve(
+        &store,
+        "420",
+        &c4,
+        1,
+        vec!["k1".into()],
+        Some(posted("k0", 0, "• zero")),
+        later + 6_000,
+    );
+    let c5 = stall_over(&store, "420", &c4, false, later + 7_000);
+    assert_eq!(plan_stalls(&store, "420", &c5, later + 8_000), Some(0));
+    // A stall at job 1 counts from 1, whatever the count at job 0 was.
+    let c6 = stall_over(&store, "420", &c5, true, later + 9_000);
+    assert_eq!(plan_stalls(&store, "420", &c6, later + 10_000), Some(1));
+    // A job reported without a post (a missing channel, a duplicate) moves the cursor too.
+    step(
+        &store,
+        &StepRequest {
+            rid: "420".into(),
+            lease_id: c6.clone(),
+            done: Some(StepDone {
+                seq: 1,
+                kind: DoneKind::Issue,
+                key: None,
+                line: "no channel".into(),
+            }),
+            ..StepRequest::default()
+        },
+        later + 11_000,
+    );
+    let c7 = stall_over(&store, "420", &c6, true, later + 12_000);
+    assert_eq!(plan_stalls(&store, "420", &c7, later + 13_000), Some(1));
+    // An older Worker's step has no `stall`: its handover counts nothing (its continuation
+    // carries the count instead).
+    let old = json!({"rid": "420", "lease_id": c7, "flush": true, "handover": true});
+    let answer: StepResponse = call(&store, "step", &old, later + 14_000);
+    let StepResponse::Ok {
+        lease: Some(c8), ..
+    } = answer
+    else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(plan_stalls(&store, "420", &c8, later + 15_000), Some(1));
 }

@@ -360,6 +360,11 @@ pub struct Plan {
     /// before its commit. An older Store does not send it (false).
     #[serde(default)]
     pub died_at_cursor: bool,
+    /// The rate-limited handovers since the cursor last moved, counted by the Store for every
+    /// finalize of the request (F6 step 4). An older Store does not send it (`None`): the
+    /// count then travels in the messages, as it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stalls: Option<u8>,
 }
 
 /// The `/v1/plan` answer. Serialized with the `status` tag at the top level; deserialized
@@ -407,6 +412,8 @@ struct PlanWire {
     poison_seq: Option<u32>,
     #[serde(default)]
     died_at_cursor: bool,
+    #[serde(default)]
+    stalls: Option<u8>,
 }
 
 impl<'de> Deserialize<'de> for PlanResponse {
@@ -434,6 +441,7 @@ impl<'de> Deserialize<'de> for PlanResponse {
                     channels: wire.channels,
                     poison_seq: wire.poison_seq,
                     died_at_cursor: wire.died_at_cursor,
+                    stalls: wire.stalls,
                 })))
             }
             other => Err(serde::de::Error::unknown_variant(
@@ -519,6 +527,10 @@ pub struct StepRequest {
     /// from them).
     #[serde(default, skip_serializing_if = "is_false")]
     pub outcomes: bool,
+    /// This handover ends a chunk that posted nothing (a long 429, the call budget): the Store
+    /// counts one more stall at the cursor. An older Store ignores it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stall: bool,
 }
 
 /// The reservation result.

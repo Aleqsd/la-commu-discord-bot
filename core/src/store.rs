@@ -110,7 +110,7 @@ const SCHEMA: [&str; 10] = [
     "CREATE TABLE IF NOT EXISTS history (key TEXT PRIMARY KEY, state INTEGER NOT NULL, owner TEXT, created_ms INTEGER NOT NULL) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS rate_stamps (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, stamp_ms INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS rate_stamps_user ON rate_stamps(user_id, stamp_ms)",
-    "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('post','preview','probe')), guild_id TEXT NOT NULL, user_id TEXT NOT NULL, app_id TEXT NOT NULL, token TEXT NOT NULL, created_ms INTEGER NOT NULL, stamp_id INTEGER, pre_issues TEXT NOT NULL, sources_total INTEGER NOT NULL, sources_ended INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, jobs_found INTEGER NOT NULL DEFAULT 0, jobs_total INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0, outcomes TEXT NOT NULL DEFAULT '', lease_id TEXT, lease_until INTEGER NOT NULL DEFAULT 0, plan_open INTEGER NOT NULL DEFAULT 0, plan_cursor INTEGER NOT NULL DEFAULT -1, cursor_crashes INTEGER NOT NULL DEFAULT 0, interim_sent INTEGER NOT NULL DEFAULT 0, dlq_finalizes INTEGER NOT NULL DEFAULT 0, closed_ms INTEGER, lease_prev TEXT, dlq_last TEXT, died_cursor INTEGER NOT NULL DEFAULT -1) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('post','preview','probe')), guild_id TEXT NOT NULL, user_id TEXT NOT NULL, app_id TEXT NOT NULL, token TEXT NOT NULL, created_ms INTEGER NOT NULL, stamp_id INTEGER, pre_issues TEXT NOT NULL, sources_total INTEGER NOT NULL, sources_ended INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, jobs_found INTEGER NOT NULL DEFAULT 0, jobs_total INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0, outcomes TEXT NOT NULL DEFAULT '', lease_id TEXT, lease_until INTEGER NOT NULL DEFAULT 0, plan_open INTEGER NOT NULL DEFAULT 0, plan_cursor INTEGER NOT NULL DEFAULT -1, cursor_crashes INTEGER NOT NULL DEFAULT 0, interim_sent INTEGER NOT NULL DEFAULT 0, dlq_finalizes INTEGER NOT NULL DEFAULT 0, closed_ms INTEGER, lease_prev TEXT, dlq_last TEXT, died_cursor INTEGER NOT NULL DEFAULT -1, stalls INTEGER NOT NULL DEFAULT 0, stall_cursor INTEGER NOT NULL DEFAULT -1) WITHOUT ROWID",
     "CREATE INDEX IF NOT EXISTS requests_created ON requests(created_ms)",
     "CREATE TABLE IF NOT EXISTS sources (request_id TEXT NOT NULL, idx INTEGER NOT NULL, url TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('page','image')), host_key TEXT NOT NULL, status TEXT NOT NULL, claimed_by INTEGER, fetch_starts INTEGER NOT NULL DEFAULT 0, parse_starts INTEGER NOT NULL DEFAULT 0, issues TEXT NOT NULL DEFAULT '[]', retryable INTEGER NOT NULL DEFAULT 0, job_count INTEGER NOT NULL DEFAULT 0, jobs TEXT, PRIMARY KEY (request_id, idx)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS pages (request_id TEXT NOT NULL, idx INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY (request_id, idx)) WITHOUT ROWID",
@@ -131,10 +131,17 @@ const SCHEMA: [&str; 10] = [
 ///   (-1: none), whatever cursor it planned at: that delivery may have posted the job there
 ///   before its commit. The cursor only moves forward, so a value left at an earlier position
 ///   (or by code that does not know the column) never matches the cursor again.
-pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 3] = [
+/// - `stalls`, `stall_cursor`: the rate-limited handovers of the dispatch (F6 step 4, STR-N13)
+///   while the cursor stood at `stall_cursor`, shared by every finalize of the request (its
+///   continuations, busy copies, dead-letter retries and timers' finalizes). A count kept with
+///   another cursor reads 0: a commit that moved the cursor ended the stall, whichever code made
+///   it, and nothing has to reset the count.
+pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 5] = [
     ("lease_prev", "TEXT"),
     ("dlq_last", "TEXT"),
     ("died_cursor", "INTEGER NOT NULL DEFAULT -1"),
+    ("stalls", "INTEGER NOT NULL DEFAULT 0"),
+    ("stall_cursor", "INTEGER NOT NULL DEFAULT -1"),
 ];
 
 /// The DO's answer to one route.
@@ -265,6 +272,9 @@ struct RequestRow {
     dlq_last: Option<String>,
     /// The cursor at which the last delivery that died with its chunk open stood (-1: none).
     died_cursor: i64,
+    /// The rate-limited handovers counted while the cursor stood at `stall_cursor`.
+    stalls: i64,
+    stall_cursor: i64,
 }
 
 impl RequestRow {
@@ -309,6 +319,15 @@ impl RequestRow {
     /// counts the deaths that the first deployed version recorded.
     fn died_at_cursor(&self) -> bool {
         self.cursor_crashes > 0 || self.died_cursor == self.cursor
+    }
+
+    /// The rate-limited handovers since the cursor last moved (STR-N13 after 5).
+    fn stalls_at_cursor(&self) -> i64 {
+        if self.stall_cursor == self.cursor {
+            self.stalls.max(0)
+        } else {
+            0
+        }
     }
 }
 
@@ -544,7 +563,7 @@ impl<S: Sql> Store<S> {
 
     fn request(&self, rid: &str) -> R<Option<RequestRow>> {
         let row = self.one(
-            "SELECT kind, guild_id, app_id, token, created_ms, sources_total, sources_ended, state, jobs_found, jobs_total, cursor, lease_id, lease_until, plan_open, plan_cursor, cursor_crashes, interim_sent, dlq_finalizes, lease_prev, dlq_last, died_cursor FROM requests WHERE id = ?",
+            "SELECT kind, guild_id, app_id, token, created_ms, sources_total, sources_ended, state, jobs_found, jobs_total, cursor, lease_id, lease_until, plan_open, plan_cursor, cursor_crashes, interim_sent, dlq_finalizes, lease_prev, dlq_last, died_cursor, stalls, stall_cursor FROM requests WHERE id = ?",
             &[rid.into()],
         )?;
         Ok(row.map(|r| RequestRow {
@@ -569,6 +588,8 @@ impl<S: Sql> Store<S> {
             lease_prev: opt_text(r.get(18)),
             dlq_last: opt_text(r.get(19)),
             died_cursor: r.get(20).and_then(SqlValue::as_i64).unwrap_or(-1),
+            stalls: int(r.get(21)),
+            stall_cursor: r.get(22).and_then(SqlValue::as_i64).unwrap_or(-1),
         }))
     }
 
@@ -1318,6 +1339,7 @@ impl<S: Sql> Store<S> {
         }
         let poison_seq = (crashes >= 2 && r.kind != RequestKind::Preview).then_some(cursor);
         let died_at_cursor = r.died_at_cursor();
+        let stalls = u8::try_from(r.stalls_at_cursor().min(i64::from(u8::MAX))).unwrap_or(u8::MAX);
         Ok(PlanResponse::Ok(Box::new(Plan {
             request: PlanInfo {
                 kind: r.kind,
@@ -1337,6 +1359,7 @@ impl<S: Sql> Store<S> {
             channels: self.channels(&r.guild_id)?,
             poison_seq,
             died_at_cursor,
+            stalls: Some(stalls),
         })))
     }
 
@@ -1389,6 +1412,11 @@ impl<S: Sql> Store<S> {
     /// from the holder that handed over, while that continuation has not started
     /// (`may_take_back`): once started it may be posting, or sending the summary after its
     /// final flush, and a second dispatcher would post its jobs again.
+    ///
+    /// `stall` (a handover after a chunk that posted nothing: a long 429, the call budget) adds
+    /// one to the stalls counted at the cursor; every finalize of the request reads that count
+    /// at `/plan`. A step that moves the cursor ends the stall (the count kept with the old
+    /// cursor reads 0).
     fn step(&self, req: &StepRequest, now: i64) -> R<StepResponse> {
         let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
             return Ok(StepResponse::LeaseLost);
@@ -1554,6 +1582,13 @@ impl<S: Sql> Store<S> {
         }
         if cursor_moved {
             sets.push("cursor = ?, cursor_crashes = 0");
+            params.push(cursor.into());
+        }
+        if req.stall {
+            sets.push(
+                "stalls = CASE WHEN stall_cursor = ? THEN MAX(stalls, 0) + 1 ELSE 1 END, stall_cursor = ?",
+            );
+            params.push(cursor.into());
             params.push(cursor.into());
         }
         if req.flush {

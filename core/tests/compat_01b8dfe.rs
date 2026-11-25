@@ -144,7 +144,7 @@ fn a_database_written_by_01b8dfe_is_upgraded_in_place() {
     assert_eq!(
         rows(
             sql,
-            "SELECT COUNT(*) FROM requests WHERE lease_prev IS NULL AND dlq_last IS NULL AND died_cursor = -1"
+            "SELECT COUNT(*) FROM requests WHERE lease_prev IS NULL AND dlq_last IS NULL AND died_cursor = -1 AND stalls = 0 AND stall_cursor = -1"
         ),
         rows(sql, "SELECT COUNT(*) FROM requests")
     );

@@ -100,6 +100,9 @@ pub enum Message {
     /// A CPU probe (design 5.7.4a).
     CpuProbe { v: u8, iterations: u64 },
     /// Finalize a request (F6, F7). A `cursor_at_send` field from an older sender is ignored.
+    /// `stalls` is the stall count a continuation carries when the Store does not count the
+    /// stalls (an older Store, or a continuation sent by an older version); this version's
+    /// continuations carry 0 when the Store counts them.
     Finalize {
         v: u8,
         rid: String,

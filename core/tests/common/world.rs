@@ -330,6 +330,9 @@ pub struct FakeStore {
     pub lose_answer_of: Rc<RefCell<Vec<String>>>,
     /// The next call whose body contains the text fails before it applies (once).
     pub fail_body: Rc<RefCell<Vec<String>>>,
+    /// `(route, field)`: the route's answers lose that field, as a Store of an older version
+    /// answers without it.
+    pub strip: Rc<RefCell<Vec<(String, String)>>>,
 }
 
 impl FakeStore {
@@ -350,6 +353,7 @@ impl FakeStore {
             slow_body: Rc::default(),
             lose_answer_of: Rc::default(),
             fail_body: Rc::default(),
+            strip: Rc::default(),
         }
     }
 
@@ -445,9 +449,18 @@ impl StoreApi for FakeStore {
                 request.route
             )));
         }
+        let mut body = reply.body;
+        for (route, field) in self.strip.borrow().iter() {
+            if *route == request.route {
+                if let Ok(Value::Object(mut answer)) = serde_json::from_slice::<Value>(&body) {
+                    answer.remove(field);
+                    body = serde_json::to_vec(&answer).unwrap();
+                }
+            }
+        }
         Ok(StoreHttpResponse {
             status: reply.status,
-            body: reply.body,
+            body,
         })
     }
 }

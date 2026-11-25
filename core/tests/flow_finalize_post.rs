@@ -5,13 +5,15 @@
 mod common;
 
 use common::world::*;
+use la_commu_core::flow::finalize_post::MAX_STALLS;
 use la_commu_core::flow::{self, ConsumerQueue, Disposition, MessageMeta};
 use la_commu_core::history::lookup_keys;
-use la_commu_core::io::{HttpMethod, Level, Sql, TransportError};
+use la_commu_core::io::{HttpMethod, Level, QueueName, Sql, TransportError};
 use la_commu_core::jobs::JobPosting;
 use la_commu_core::queue_msg::Message;
 use la_commu_core::store_api::{
-    DoneKind, PlanRequest, PlanResponse, StepDone, StepRequest, StepReserve, StoreClient,
+    DoneKind, PlanRequest, PlanResponse, StepDone, StepRequest, StepReserve, StepResponse,
+    StoreClient,
 };
 use serde_json::{json, Value};
 
@@ -411,7 +413,8 @@ fn transient_5xx_is_retried_with_one_nonce() {
 #[test]
 fn long_rate_limit_continues_later() {
     // F6: a JSON 429 with Via and retry_after > 10 s → a delayed continuation that resumes the
-    // job with its own reservation.
+    // job with its own reservation. The Store counts the stall (every finalize of the request
+    // reads the count at `/plan`), so the continuation carries none.
     let w = World::new();
     w.discord.script(
         HttpMethod::Post,
@@ -434,10 +437,15 @@ fn long_rate_limit_continues_later() {
     assert_eq!(continuation.len(), 1);
     match &continuation[0] {
         (Message::Finalize { stalls, .. }, delay) => {
-            assert_eq!((*stalls, *delay), (1, 30));
+            assert_eq!((*stalls, *delay), (0, 30));
         }
         _ => unreachable!(),
     }
+    let stall = |column: &str| {
+        w.store
+            .int(&format!("SELECT {column} FROM requests WHERE id = '{id}'"))
+    };
+    assert_eq!((stall("stalls"), stall("stall_cursor")), (1, 0));
     w.drain();
     // The 429'd attempt, then A again (same nonce) and B.
     let calls = w.discord.calls(HttpMethod::Post, "/channels/1/messages");
@@ -496,12 +504,14 @@ fn stalls_give_up_with_str_n13() {
 }
 
 #[test]
-fn a_busy_copy_starts_its_own_stall_count() {
-    // F6 step 4: the fifth continuation of a stall chain (stalls 5) finds the request held by
-    // another finalize (its sender took the lease back, or a retry took over), which may post
-    // jobs meanwhile. The copy it sends of itself starts its own count: it used to carry the 5,
-    // and once it took the lease over it gave up at once ("Discord kept rate-limiting the
-    // bot") although Discord was taking posts again.
+fn a_busy_copy_shares_the_stall_count_of_its_request() {
+    // F6 step 4: the fifth continuation of a stall chain (stalls 5, as a continuation of the
+    // previous version carries them) finds the request held by another finalize (its sender
+    // took the lease back, or a retry took over), which may post jobs meanwhile. The copy it
+    // sends of itself carries no count: the Store counts the stalls of every finalize of the
+    // request, at the cursor. The copy used to carry the 5, and once it took the lease over it
+    // gave up at once ("Discord kept rate-limiting the bot") although Discord was taking posts
+    // again; here the Store counted no stall at the cursor, so the copy dispatches.
     let w = World::new();
     w.openai
         .push(openai_jobs(json!([job("A", "art"), job("B", "art")])));
@@ -565,6 +575,347 @@ fn a_busy_copy_starts_its_own_stall_count() {
         "{}",
         notes(&embed)
     );
+    assert_eq!(w.state(&id), "closed");
+}
+
+#[test]
+fn a_busy_copy_takes_the_stall_count_over() {
+    // The other side of the shared count: the Store counted 4 stalls at the cursor, and the
+    // finalize that holds the request (a timer's) posts nothing before it dies. The busy
+    // finalize's copy takes the count over instead of starting one: its 429 is the fifth stall,
+    // and the finalize that plans next gives up (STR-N13), as one chain would have.
+    let w = World::new();
+    w.openai
+        .push(openai_jobs(json!([job("A", "art"), job("B", "art")])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"parse\""))
+    {
+        w.step();
+    }
+    w.queues
+        .pending
+        .borrow_mut()
+        .retain(|q| !q.body.contains("\"finalize\""));
+    let ctx = w.ctx();
+    let client = StoreClient::new(&ctx.store);
+    // Four rate-limited chunks at job 0, each handed over to a continuation.
+    let mut lease = "m-first".to_string();
+    for _ in 0..4 {
+        let PlanResponse::Ok(_) = run(
+            &w.clock,
+            client.plan(&PlanRequest {
+                rid: id.clone(),
+                lease_id: lease.clone(),
+                max_jobs: 36,
+            }),
+        )
+        .unwrap() else {
+            panic!("{lease} plans")
+        };
+        let answer = run(
+            &w.clock,
+            client.step(&StepRequest {
+                rid: id.clone(),
+                lease_id: lease.clone(),
+                flush: true,
+                handover: true,
+                stall: true,
+                ..StepRequest::default()
+            }),
+        )
+        .unwrap();
+        let StepResponse::Ok {
+            lease: Some(next), ..
+        } = answer
+        else {
+            panic!("{answer:?}")
+        };
+        lease = next;
+        w.clock.advance(1_000);
+    }
+    // The last continuation's lease expires (its message was lost); a timer's finalize takes
+    // the request over and holds it.
+    w.clock.advance(200_000);
+    let PlanResponse::Ok(holder) = run(
+        &w.clock,
+        client.plan(&PlanRequest {
+            rid: id.clone(),
+            lease_id: "timer-finalize".into(),
+            max_jobs: 36,
+        }),
+    )
+    .unwrap() else {
+        panic!("the timer's finalize plans")
+    };
+    assert_eq!(holder.stalls, Some(4));
+    // A finalize finds it busy and sends a copy of itself, which carries no count.
+    w.queues.pending.borrow_mut().push_back(Queued {
+        queue: QueueName::Dispatch,
+        body: Message::finalize(&id).outgoing(0).body,
+        due_ms: w.clock.now(),
+        id: "msg-late".into(),
+        attempts: 0,
+        dlq: false,
+    });
+    w.step();
+    let copy = w.queues.sent_messages().pop();
+    assert!(
+        matches!(&copy, Some(Message::Finalize { lease: Some(l), stalls: 0, .. }) if l.starts_with("copy-")),
+        "{copy:?}"
+    );
+    // The holder died at its first job: once its lease expires, the copy dispatches, meets one
+    // more long 429, and the finalize after it gives up.
+    w.discord.script(
+        HttpMethod::Post,
+        "/channels/1/messages",
+        vec![long_429(30.0)],
+    );
+    w.clock.advance(200_000);
+    w.drain();
+    // The timer's finalize died with its chunk open, so the give-up names job A (it may have
+    // been posted) and counts job B.
+    assert_eq!(w.discord.posts("1").len(), 1);
+    let notes = notes(&summary(&w));
+    assert!(
+        notes.contains("Failed to post `A` to #art-jobs: Discord kept rate-limiting the bot")
+            && notes.contains("Discord kept rate-limiting the bot; 1 job(s) were not posted."),
+        "{notes}"
+    );
+    assert_eq!(w.state(&id), "closed");
+}
+
+fn long_429(retry_after: f64) -> DiscordReply {
+    discord_json(
+        429,
+        json!({"message": "You are being rate limited.", "retry_after": retry_after, "global": false}),
+    )
+}
+
+/// A post of 2 art jobs whose channel posts all get a 429 with `retry_after` seconds, run for
+/// at most 6 hours after its first handover. `second`: one more finalize, sent without a
+/// lease (as a timer, a duplicate or the DLQ sends one), arrives 30 s after that handover;
+/// without it, the 13-minute summary timer's finalize is the other one. Returns the world,
+/// the request id and the deliveries after the first handover.
+fn persistent_429s(retry_after: f64, second: bool) -> (World, String, usize) {
+    let w = World::new();
+    w.discord.script(
+        HttpMethod::Post,
+        "/channels/1/messages",
+        (0..400).map(|_| long_429(retry_after)).collect(),
+    );
+    w.openai
+        .push(openai_jobs(json!([job("A", "art"), job("B", "art")])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while !w
+        .queues
+        .sent_messages()
+        .iter()
+        .any(|m| matches!(m, Message::Finalize { lease: Some(l), .. } if l.starts_with("cont-")))
+    {
+        w.step().expect("a message before the first handover");
+    }
+    if second {
+        w.queues.pending.borrow_mut().push_back(Queued {
+            queue: QueueName::Dispatch,
+            body: Message::finalize(&id).outgoing(0).body,
+            due_ms: w.clock.now() + 30_000,
+            id: "msg-second".into(),
+            attempts: 0,
+            dlq: false,
+        });
+    }
+    let horizon = w.clock.now() + 6 * 3_600_000;
+    let mut deliveries = 0;
+    while w.state(&id) != "closed" && w.clock.now() < horizon {
+        if w.step().is_none() {
+            break;
+        }
+        deliveries += 1;
+    }
+    (w, id, deliveries)
+}
+
+#[test]
+fn persistent_long_429s_end_in_a_give_up_whatever_finalize_takes_over() {
+    // F6 step 4 (STR-N13): Discord keeps answering the channel posts with a 429 whose
+    // retry_after outlasts the 180 s lease, and a second finalize of the request exists (a
+    // duplicate, or only the 13-minute timer's). With retry_after under twice the lease, each
+    // continuation lands while the other finalize's fresh lease holds the request: it is busy,
+    // and its copy takes over once that lease expires. When each finalize kept its own count,
+    // the copies started theirs at 0 and the two chains reset each other: the request kept
+    // posting into the 429s for hours (about 120 posts in 6 h) without giving up. The Store
+    // counts the stalls of every finalize of the request: five, whichever finalize hit them,
+    // then the next one gives up. Retry-afters outside that range are checked too.
+    for (retry_after, second) in [
+        (181.0, true),
+        (200.0, true),
+        (240.0, true),
+        (300.0, true),
+        (359.0, true),
+        (200.0, false),
+        (300.0, false),
+        (30.0, true),
+        (150.0, true),
+        (179.0, false),
+        (361.0, true),
+        (600.0, false),
+    ] {
+        let (w, id, deliveries) = persistent_429s(retry_after, second);
+        let case = format!("retry_after {retry_after} s, second finalize {second}");
+        let posts = w.discord.posts("1").len();
+        assert_eq!(
+            w.state(&id),
+            "closed",
+            "{case}: still dispatching after 6 h, {posts} posts, {deliveries} deliveries"
+        );
+        assert_eq!(posts, usize::from(MAX_STALLS), "{case}");
+        let outcomes = w
+            .store
+            .text(&format!("SELECT outcomes FROM requests WHERE id = '{id}'"));
+        assert!(
+            outcomes.contains("Discord kept rate-limiting the bot; 2 job(s) were not posted."),
+            "{case}: {outcomes}"
+        );
+        assert!(deliveries < 60, "{case}: {deliveries} deliveries");
+    }
+}
+
+#[test]
+fn an_older_store_leaves_the_stall_count_in_the_messages() {
+    // A Store of the previous version answers `/v1/plan` without `stalls` (and ignores the
+    // step's `stall`): the count travels in the continuations, as it did. Each continuation of
+    // a chunk that posted nothing carries one more, and the sixth finalize gives up.
+    let w = World::new();
+    w.store
+        .strip
+        .borrow_mut()
+        .push(("plan".into(), "stalls".into()));
+    w.discord.script(
+        HttpMethod::Post,
+        "/channels/1/messages",
+        (0..10).map(|_| long_429(30.0)).collect(),
+    );
+    w.openai
+        .push(openai_jobs(json!([job("A", "art"), job("B", "art")])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    w.drain();
+    let carried: Vec<u8> = w
+        .queues
+        .sent_messages()
+        .iter()
+        .filter_map(|m| match m {
+            Message::Finalize {
+                lease: Some(l),
+                stalls,
+                ..
+            } if l.starts_with("cont-") => Some(*stalls),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(carried, [1, 2, 3, 4, 5]);
+    assert_eq!(w.discord.posts("1").len(), usize::from(MAX_STALLS));
+    assert!(notes(&summary(&w))
+        .contains("Discord kept rate-limiting the bot; 2 job(s) were not posted."));
+    assert_eq!(w.state(&id), "closed");
+}
+
+#[test]
+fn a_stall_continuation_does_not_give_up_after_its_sender_took_the_lease_back_and_posted() {
+    // F6 step 4 with a take-back: a finalize at its fourth stall (a continuation of the
+    // previous version carried the count) meets a long 429 and hands over; the continuation
+    // carried that stall count + 1 = 5. The sender's ack is lost, its redelivery takes the
+    // lease back (its continuation has not started), Discord takes posts again (A, then B),
+    // and the commit of B fails, so the redelivery dies holding the lease; the DLQ releases it.
+    // The continuation, delivered before the DLQ's retry, used to give up at once with its
+    // stale 5: "Failed to post `B`…: Discord kept rate-limiting the bot" and C never posted,
+    // although every post since the 429 went out. The count is the Store's, at the cursor:
+    // the posts moved the cursor, so the continuation dispatches B (its own reservation, the
+    // same nonce) and C, and the summary lists all three.
+    let w = World::new();
+    let job_at = |title: &str| json!({"job_title": title, "company_name": "Pixel Forge", "team": "art", "job_url": format!("https://jobs.example.com/{title}")});
+    w.openai
+        .push(openai_jobs(json!([job_at("A"), job_at("B"), job_at("C")])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"parse\""))
+    {
+        w.step();
+    }
+    w.queues
+        .pending
+        .borrow_mut()
+        .retain(|q| !q.body.contains("\"finalize\""));
+    let ctx = w.ctx();
+    let deliver = |queue: ConsumerQueue, body: &str, mid: &str, attempts: u32| -> Disposition {
+        run(
+            &w.clock,
+            flow::consume(
+                &ctx,
+                queue,
+                body,
+                &MessageMeta {
+                    id: mid.into(),
+                    attempts,
+                },
+            ),
+        )
+    };
+    let sender = serde_json::to_string(&Message::Finalize {
+        v: 1,
+        rid: id.clone(),
+        lease: Some("retry-9".into()),
+        stalls: 4,
+    })
+    .unwrap();
+    // 1. Job A gets a long 429: the sender hands over.
+    w.discord
+        .script(HttpMethod::Post, "/channels/", vec![long_429(12.5)]);
+    assert_eq!(
+        deliver(ConsumerQueue::Dispatch, &sender, "m-s", 1),
+        Disposition::Ack
+    );
+    let cont = w
+        .queues
+        .sent_messages()
+        .into_iter()
+        .rev()
+        .find(|m| matches!(m, Message::Finalize { lease: Some(l), .. } if l.starts_with("cont-")))
+        .expect("a continuation");
+    let cont_body = serde_json::to_string(&cont).unwrap();
+    w.queues.pending.borrow_mut().clear();
+    // 2. The sender's redelivery takes the lease back, posts A and B, and dies at B's commit.
+    w.store
+        .fail_body
+        .borrow_mut()
+        .push("\"seq\":1,\"kind\":\"posted\"".into());
+    let second = deliver(ConsumerQueue::Dispatch, &sender, "m-s", 2);
+    assert!(matches!(second, Disposition::Retry { .. }), "{second:?}");
+    assert_eq!(w.discord.posts("1").len(), 3, "the 429, then A and B");
+    // 3. Its dead letter holds the lease: released, with one retry.
+    w.clock.advance(60_000);
+    assert_eq!(
+        deliver(ConsumerQueue::Dlq, &sender, "m-s", 1),
+        Disposition::Ack
+    );
+    // 4. The continuation comes before the retry.
+    w.clock.advance(1_000);
+    deliver(ConsumerQueue::Dispatch, &cont_body, "m-c", 1);
+    let embed = summary(&w);
+    let text = format!("{} {}", embed["description"], notes(&embed));
+    assert!(
+        !text.contains("Discord kept rate-limiting"),
+        "a stale stall count gave the request up: {text}"
+    );
+    assert_eq!(embed["fields"][0]["value"], "3", "{text}");
     assert_eq!(w.state(&id), "closed");
 }
 

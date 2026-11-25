@@ -1763,16 +1763,25 @@ impl<S: Sql> Store<S> {
             sets.push("cursor = ?, cursor_crashes = 0, dlq_finalizes = 0");
             params.push(cursor.into());
         }
+        // The stalls counted since the last post once this step applied, for the answer.
+        let mut stalls_after = None;
         if req.stall {
             // The posted outcomes once this step applies; the count kept with another number
             // (a post since) starts again.
             let posted = self.posted_count(&req.rid)? + i64::from(posted_now);
             let same = r.stall_posts == posted;
+            let at_cursor = if r.stall_cursor == cursor {
+                r.stalls.max(0)
+            } else {
+                0
+            };
             // Inside the window of the last stall counted, this is the 429 that stall met, met
             // again: the sender's redelivery took the lease back (its step's answer was lost, or
             // its continuation could not be sent) or another finalize took over before
             // `retry_after` passed. Counting it would spend the give-up's budget in one window.
-            if !(same && now < r.stall_until) {
+            if same && now < r.stall_until {
+                stalls_after = Some(r.req_stalls.max(0).max(at_cursor));
+            } else {
                 let since = if same { r.req_stalls.max(0) + 1 } else { 1 };
                 let wait_ms = i64::from(req.wait_s).saturating_mul(1000);
                 sets.push(
@@ -1783,6 +1792,7 @@ impl<S: Sql> Store<S> {
                 params.push(since.into());
                 params.push(posted.into());
                 params.push(now.saturating_add(wait_ms).into());
+                stalls_after = Some(since.max(at_cursor + 1));
             }
         }
         if req.flush {
@@ -1808,6 +1818,8 @@ impl<S: Sql> Store<S> {
             reserve: reserve_result,
             lease: new_lease,
             outcomes,
+            stalls: stalls_after
+                .map(|n| u8::try_from(n.min(i64::from(u8::MAX))).unwrap_or(u8::MAX)),
         })
     }
 

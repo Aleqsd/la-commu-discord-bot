@@ -581,17 +581,23 @@ pub enum StepResponse {
         /// The request's outcome lines when `outcomes` was asked.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         outcomes: Option<String>,
+        /// After a `stall` handover: the rate-limited handovers counted since the request's
+        /// last post (F6 step 4), which the next finalize reads at `/v1/plan`. An older Store
+        /// does not send it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stalls: Option<u8>,
     },
     LeaseLost,
 }
 
 impl StepResponse {
-    /// A plain `ok` (no reservation, lease or outcomes in the answer).
+    /// A plain `ok` (no reservation, lease, outcomes or stalls in the answer).
     pub fn ok() -> StepResponse {
         StepResponse::Ok {
             reserve: None,
             lease: None,
             outcomes: None,
+            stalls: None,
         }
     }
 }

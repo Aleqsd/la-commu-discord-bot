@@ -2219,7 +2219,8 @@ fn a_handover_gives_the_continuation_a_lease_of_its_own() {
         StepResponse::Ok {
             reserve: None,
             lease: Some(first.clone()),
-            outcomes: None
+            outcomes: None,
+            stalls: None
         }
     );
     assert!(matches!(
@@ -4367,6 +4368,31 @@ fn one_stall_is_counted_per_rate_limit_window() {
         int(&store, "SELECT stall_until FROM requests WHERE id = '423'"),
         window
     );
+    // The step answers the count, counted or not (the INFO line of the rate-limited
+    // continuation shows it).
+    let answer = step(
+        &store,
+        &StepRequest {
+            rid: "423".into(),
+            lease_id: c2.clone(),
+            flush: true,
+            handover: true,
+            stall: true,
+            wait_s: 60,
+            ..StepRequest::default()
+        },
+        window - 2,
+    );
+    let StepResponse::Ok {
+        lease: Some(c2b),
+        stalls: Some(1),
+        ..
+    } = answer
+    else {
+        panic!("{answer:?}")
+    };
+    assert_eq!(plan_stalls(&store, "423", &c2b, window - 2), Some(1));
+    let c2 = c2b;
     // c2 meets it again just before the window ends: not counted; just after: counted.
     let c3 = stall_wait(&store, "423", &c2, 60, window - 1);
     assert_eq!(plan_stalls(&store, "423", &c3, window), Some(1));

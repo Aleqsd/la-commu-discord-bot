@@ -446,6 +446,19 @@ fn long_rate_limit_continues_later() {
             .int(&format!("SELECT {column} FROM requests WHERE id = '{id}'"))
     };
     assert_eq!((stall("stalls"), stall("stall_cursor")), (1, 0));
+    // A dispatch waiting out a rate limit says so at INFO: the request, the wait, the stalls
+    // counted toward the give-up (no token).
+    assert_eq!(
+        w.logs
+            .at(Level::Info)
+            .iter()
+            .filter(|l| l.starts_with("⏳"))
+            .collect::<Vec<_>>(),
+        [&format!(
+            "⏳ Request {id} waits 30s for Discord's rate limit (1/{MAX_STALLS})"
+        )]
+    );
+    assert!(!w.logs.contains("itok"));
     w.drain();
     // The 429'd attempt, then A again (same nonce) and B.
     let calls = w.discord.calls(HttpMethod::Post, "/channels/1/messages");
@@ -453,6 +466,64 @@ fn long_rate_limit_continues_later() {
     assert_eq!(calls[0].body, calls[1].body);
     assert_eq!(summary(&w)["fields"][0]["value"], "2");
     assert_eq!(w.state(&id), "closed");
+}
+
+#[test]
+fn a_rate_limited_continuation_is_logged_at_info() {
+    // A long 429 sends a continuation that waits Discord's `retry_after`; at the default
+    // LOG_LEVEL (INFO) that wait was silent (the busy copies' line is DEBUG), so the runbook's
+    // check for a live dispatching request could not see it. Each rate-limited continuation is
+    // logged with the request, its wait and the stalls counted since the last post: one per
+    // rate-limit window (the sender's redelivery meeting the same 429 again after its
+    // continuation could not be sent shows the same count), 0 after a chunk that posted.
+    let w = World::new();
+    w.discord.script(
+        HttpMethod::Post,
+        "/channels/1/messages",
+        vec![
+            discord_json(200, json!({"id": "1", "channel_id": "1"})),
+            long_429(45.0),
+            long_429(45.0),
+            long_429(45.0),
+            long_429(45.0),
+        ],
+    );
+    w.openai.push(openai_jobs(json!([
+        job("A", "art"),
+        job("B", "art"),
+        job("C", "art")
+    ])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    // The first finalize posts A, meets a 429 at B: a continuation after a post (0 stalls).
+    // That continuation meets one, but its own continuation's send fails; its redelivery meets
+    // the same 429 again inside the window (1), and the next continuation one more after it
+    // (2). Then B and C go out.
+    let mut armed = false;
+    let mut deliveries = 0;
+    while w.state(&id) != "closed" {
+        if !armed && w.logs.count("for Discord's rate limit") == 1 {
+            w.queues.fail_next.set(1);
+            armed = true;
+        }
+        w.step().expect("a message while the request is open");
+        deliveries += 1;
+        assert!(deliveries < 100, "message loop");
+    }
+    let lines: Vec<String> = w
+        .logs
+        .at(Level::Info)
+        .into_iter()
+        .filter(|l| l.starts_with("⏳"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            format!("⏳ Request {id} waits 45s for Discord's rate limit (0/{MAX_STALLS})"),
+            format!("⏳ Request {id} waits 45s for Discord's rate limit (1/{MAX_STALLS})"),
+            format!("⏳ Request {id} waits 45s for Discord's rate limit (2/{MAX_STALLS})"),
+        ]
+    );
+    assert_eq!(summary(&w)["fields"][0]["value"], "3");
 }
 
 #[test]
@@ -1099,6 +1170,8 @@ fn many_jobs_continue_in_chunks() {
         .count();
     assert_eq!(continuations, 1);
     assert_eq!(w.state(&id), "closed");
+    // A continuation for the call budget is not a rate limit: no INFO line about one.
+    assert!(!w.logs.contains("for Discord's rate limit"));
 }
 
 #[test]

@@ -237,8 +237,9 @@ enum JobEnd {
     Skip,
     /// Another finalize owns the request.
     LeaseLost,
-    /// Stop here and continue later (long 429, budget): the job keeps its reservation.
-    Continue { delay_s: u32 },
+    /// Stop here and continue later (a long 429, or the call budget): the job keeps its
+    /// reservation.
+    Continue { delay_s: u32, rate_limited: bool },
 }
 
 /// A resolved team channel.
@@ -464,9 +465,15 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
             Err(DiscordError::RateLimited { retry_after_s, .. }) => {
                 return Ok(JobEnd::Continue {
                     delay_s: delay_from_ms((retry_after_s.max(0.0) * 1000.0).ceil() as u64),
+                    rate_limited: true,
                 })
             }
-            Err(_) => return Ok(JobEnd::Continue { delay_s: 0 }),
+            Err(_) => {
+                return Ok(JobEnd::Continue {
+                    delay_s: 0,
+                    rate_limited: false,
+                })
+            }
         };
         let Some(channel) = channel else {
             log.warn(&format!(
@@ -498,8 +505,12 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
             }
             Err(DiscordError::RateLimited { retry_after_s, .. }) => Ok(JobEnd::Continue {
                 delay_s: delay_from_ms((retry_after_s.max(0.0) * 1000.0).ceil() as u64),
+                rate_limited: true,
             }),
-            Err(DiscordError::Budget) => Ok(JobEnd::Continue { delay_s: 0 }),
+            Err(DiscordError::Budget) => Ok(JobEnd::Continue {
+                delay_s: 0,
+                rate_limited: false,
+            }),
             Err(e) => {
                 log.error(&format!(
                     "🚫 Failed to post '{}' to #{} in guild {gid}: {e}",
@@ -568,13 +579,17 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
     ///
     /// `stall` (the chunk posted nothing) counts one more stall in the Store, one per rate-limit
     /// window (the continuation's wait, `delay_s`), and `stalls` is the count the continuation
-    /// carries (0 when the Store counts).
+    /// carries (0 when the Store counts). A continuation that waits for Discord's rate limit
+    /// (`rate_limited`) is logged at INFO with its wait and the stalls counted so far, so that a
+    /// dispatch waiting out a long `retry_after` is not silent; `rate_limited` is the count to
+    /// show when the Store does not answer one (an older Store).
     async fn continue_later(
         &mut self,
         pending: Option<StepDone>,
         stalls: u8,
         stall: bool,
         delay_s: u32,
+        rate_limited: Option<u8>,
     ) -> Result<Disposition, FlowError> {
         let mut request = self.step_request();
         request.done = pending;
@@ -584,10 +599,14 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
         if stall {
             request.wait_s = delay_s;
         }
-        let lease = match self.step(request).await? {
+        let (lease, counted) = match self.step(request).await? {
             StepResponse::LeaseLost => return Ok(Disposition::Ack),
             // A Store from before handovers keeps the lease, which the continuation then shares.
-            StepResponse::Ok { lease, .. } => lease.unwrap_or_else(|| self.lease_id.to_string()),
+            StepResponse::Ok {
+                lease,
+                stalls: counted,
+                ..
+            } => (lease.unwrap_or_else(|| self.lease_id.to_string()), counted),
         };
         let message = Message::Finalize {
             v: VERSION,
@@ -596,6 +615,17 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
             stalls,
         };
         send_messages(&self.ctx.queues, &[(message, delay_s)]).await?;
+        if let Some(estimate) = rate_limited {
+            let n = if stall {
+                counted.unwrap_or(estimate)
+            } else {
+                0
+            };
+            self.ctx.log.info(&format!(
+                "⏳ Request {} waits {delay_s}s for Discord's rate limit ({n}/{MAX_STALLS})",
+                self.rid
+            ));
+        }
         Ok(Disposition::Ack)
     }
 }
@@ -687,7 +717,7 @@ async fn dispatch<R: Runtime>(
                 || handled >= MAX_JOBS_PER_CHUNK
                 || elapsed >= MAX_CHUNK_MS
             {
-                return d.continue_later(pending.take(), 0, false, 0).await;
+                return d.continue_later(pending.take(), 0, false, 0, None).await;
             }
         }
         if plan.poison_seq == Some(seq) {
@@ -741,7 +771,10 @@ async fn dispatch<R: Runtime>(
             JobEnd::Outcome(done) => pending = Some(done),
             JobEnd::Skip => {}
             JobEnd::LeaseLost => return Ok(Disposition::Ack),
-            JobEnd::Continue { delay_s } => {
+            JobEnd::Continue {
+                delay_s,
+                rate_limited,
+            } => {
                 // A chunk that posted nothing is a stall. The Store counts it; for an older
                 // Store, the continuation carries the count.
                 let stall = !d.posted_any;
@@ -750,9 +783,10 @@ async fn dispatch<R: Runtime>(
                 } else {
                     0
                 };
+                let shown = rate_limited.then(|| stalls.count.saturating_add(1));
                 // The previous outcome went with this job's reservation; this job keeps its
                 // reservation, which the continuation reuses.
-                return d.continue_later(None, carried, stall, delay_s).await;
+                return d.continue_later(None, carried, stall, delay_s, shown).await;
             }
         }
     }

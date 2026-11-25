@@ -959,8 +959,31 @@ impl<S: Sql> Store<S> {
         let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
             return Ok(TimerResponse::None);
         };
+        self.timer_stage(&req.rid, r, req.stage, Some(&req.holder), now, req.jobs_max)
+    }
+
+    /// The timer action table of design 2.6 for a request that is not closed. `holder` is the
+    /// timer's lease holder (`timer:{message id}`); a dead timer has none (`None`), so the
+    /// summary stage of a post only schedules the hard stop, without the interim message.
+    fn timer_stage(
+        &self,
+        rid: &str,
+        r: RequestRow,
+        stage: TimerStage,
+        holder: Option<&str>,
+        now: i64,
+        jobs_max: u32,
+    ) -> R<TimerResponse> {
         match r.state.as_str() {
-            "ready" => return Ok(TimerResponse::Finalize { abandoned: 0 }),
+            "ready" => {
+                // A summary timer delivered again after an earlier delivery took the interim
+                // lease and died before `/interim_done`: the lease is its own, so it gives it
+                // up, or the finalize would wait up to 330 s, past the interaction token.
+                if holder.is_some() && r.lease_id.as_deref() == holder {
+                    self.release_lease(rid)?;
+                }
+                return Ok(TimerResponse::Finalize { abandoned: 0 });
+            }
             "dispatching" => {
                 return Ok(if r.lease_until > now {
                     TimerResponse::None
@@ -971,25 +994,26 @@ impl<S: Sql> Store<S> {
             _ => {}
         }
         // collecting
-        match (req.stage, r.kind) {
+        match (stage, r.kind) {
             (TimerStage::Summary, RequestKind::Preview) | (TimerStage::Hard, _) => {
-                let abandoned = self.abandon_all(&req.rid, r.kind, req.jobs_max)?;
+                let abandoned = self.abandon_all(rid, r.kind, jobs_max)?;
                 Ok(TimerResponse::Finalize { abandoned })
             }
             (TimerStage::Summary, _) if r.interim_sent => Ok(TimerResponse::ScheduleHard {
                 hard_at: r.hard_at(),
             }),
             (TimerStage::Summary, _) => {
-                if r.live_lease_by_other(&req.holder, now) {
+                let Some(holder) = holder else {
+                    return Ok(TimerResponse::ScheduleHard {
+                        hard_at: r.hard_at(),
+                    });
+                };
+                if r.live_lease_by_other(holder, now) {
                     return Ok(TimerResponse::None);
                 }
                 self.exec(
                     "UPDATE requests SET lease_id = ?, lease_until = ? WHERE id = ?",
-                    &[
-                        req.holder.as_str().into(),
-                        (now + INTERIM_LEASE_MS).into(),
-                        req.rid.as_str().into(),
-                    ],
+                    &[holder.into(), (now + INTERIM_LEASE_MS).into(), rid.into()],
                 )?;
                 let hard_at = r.hard_at();
                 Ok(TimerResponse::Interim {
@@ -1395,8 +1419,11 @@ impl<S: Sql> Store<S> {
     fn dlq(&self, req: &DlqRequest, now: i64) -> R<DlqResponse> {
         let none = DlqResponse {
             action: "none".to_string(),
-            gave_up: false,
+            ..DlqResponse::default()
         };
+        if req.t == "timer" {
+            return self.dlq_timer(req, now);
+        }
         if req.t != "finalize" {
             return Ok(none);
         }
@@ -1429,14 +1456,56 @@ impl<S: Sql> Store<S> {
             )?;
             return Ok(DlqResponse {
                 action: "finalize".to_string(),
-                gave_up: false,
+                ..DlqResponse::default()
             });
         }
         self.close(&req.rid, now)?;
         Ok(DlqResponse {
             action: "none".to_string(),
             gave_up: true,
+            ..DlqResponse::default()
         })
+    }
+
+    /// A dead timer (F10). Its stage still has to happen: a dead summary timer schedules no
+    /// hard stop, and a dead hard stop abandons nothing, so a request whose source message got
+    /// lost would collect until the 48 h GC. The timer's interim lease (`timer:{own_id}`, when
+    /// the dead letter kept its message id) is released, then the stage runs without the
+    /// interim message: `schedule_hard` for a post still collecting at the summary stage, else
+    /// the timer's own action (abandon at the hard stop, finalize).
+    fn dlq_timer(&self, req: &DlqRequest, now: i64) -> R<DlqResponse> {
+        let none = DlqResponse {
+            action: "none".to_string(),
+            ..DlqResponse::default()
+        };
+        let Some(stage) = req.stage else {
+            return Ok(none);
+        };
+        let Some(mut r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
+            return Ok(none);
+        };
+        if let Some(own) = &req.own_id {
+            if r.lease_id.as_deref() == Some(format!("timer:{own}").as_str()) {
+                self.release_lease(&req.rid)?;
+                r.lease_id = None;
+                r.lease_until = 0;
+            }
+        }
+        Ok(
+            match self.timer_stage(&req.rid, r, stage, None, now, req.jobs_max)? {
+                TimerResponse::Finalize { abandoned } => DlqResponse {
+                    action: "finalize".to_string(),
+                    abandoned,
+                    ..DlqResponse::default()
+                },
+                TimerResponse::ScheduleHard { hard_at } => DlqResponse {
+                    action: "schedule_hard".to_string(),
+                    hard_at: Some(hard_at),
+                    ..DlqResponse::default()
+                },
+                TimerResponse::None | TimerResponse::Interim { .. } => none,
+            },
+        )
     }
 
     fn channel_put(&self, req: &ChannelPut, now: i64) -> R<()> {

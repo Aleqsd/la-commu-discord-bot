@@ -1,6 +1,7 @@
 //! Recovery paths through the queue simulator: a hand-off lost after `/source_done` is re-sent by
-//! the redelivery (design 2.4, m5, P10), and a duplicate finalize that finds the request busy
-//! waits in new messages instead of spending its retries (2.6, F6, F10).
+//! the redelivery (design 2.4, m5, P10), a duplicate finalize that finds the request busy waits
+//! in new messages instead of spending its retries (2.6, F6, F10), a continuation owns its lease
+//! (F6), and dead or crashed timers still end collection and free the summary (F9, F10).
 
 mod common;
 
@@ -10,7 +11,8 @@ use common::world::*;
 use futures_util::future::join;
 use la_commu_core::flow::{self, ConsumerQueue, Disposition, MessageMeta};
 use la_commu_core::io::{HttpMethod, QueueApi, QueueName, Timer};
-use la_commu_core::queue_msg::Message;
+use la_commu_core::queue_msg::{Message, TimerStage};
+use la_commu_core::store_api::{StoreClient, TimerRequest, TimerResponse};
 use serde_json::{json, Value};
 
 const POSTER: &str = "https://cdn.example.com/p.png";
@@ -328,4 +330,159 @@ fn a_dead_finalize_hands_its_lease_to_the_retry_at_once() {
     );
     // The crashed chunks made job 0 a poison job; the summary still went out at once.
     assert_eq!(w.discord.patches().len(), 1);
+}
+
+/// A post of two posters: `first.png` gives one job, `second.png` another.
+fn two_posters(w: &World) -> String {
+    w.openai.on(
+        "first.png",
+        vec![openai_jobs(json!([job(
+            "Early",
+            "art",
+            "https://jobs.example.com/early"
+        )]))],
+    );
+    w.openai.on(
+        "second.png",
+        vec![openai_jobs(json!([job(
+            "Late",
+            "dev",
+            "https://jobs.example.com/late"
+        )]))],
+    );
+    w.post("image: https://cdn.example.com/first.png image: https://cdn.example.com/second.png")
+        .0
+}
+
+/// Moves the queued message whose body contains `needle` to `due_ms`.
+fn hold(w: &World, needle: &str, due_ms: u64) {
+    for q in w.queues.pending.borrow_mut().iter_mut() {
+        if q.body.contains(needle) {
+            q.due_ms = due_ms;
+        }
+    }
+}
+
+#[test]
+fn a_crashed_interim_does_not_hold_back_the_summary() {
+    // F9: the summary timer took the interim lease, then its invocation died before
+    // `/interim_done`. The last source ends 10 s later. Queues delivers the timer again (same
+    // message id, same holder): it finds the request ready and gives the lease up, so the
+    // summary goes out at once instead of after the lease (330 s, past the 15-minute token).
+    let w = World::new();
+    let id = two_posters(&w);
+    let at = START_MS + 13 * 60_000;
+    hold(&w, "second.png", at + 10_000);
+    w.drain_until(at - 1);
+    let timer = {
+        let mut pending = w.queues.pending.borrow_mut();
+        let i = pending
+            .iter()
+            .position(|q| q.body.contains("\"t\":\"timer\""))
+            .expect("the summary timer");
+        pending.remove(i).unwrap()
+    };
+    w.clock.set(timer.due_ms);
+    let ctx = w.ctx();
+    let answer = run(
+        &w.clock,
+        StoreClient::new(&ctx.store).timer(&TimerRequest {
+            rid: id.clone(),
+            stage: TimerStage::Summary,
+            holder: format!("timer:{}", timer.id),
+            jobs_max: 100,
+        }),
+    )
+    .unwrap();
+    assert!(matches!(answer, TimerResponse::Interim { .. }));
+    let mut again = timer.clone();
+    again.due_ms = timer.due_ms + 15_000;
+    again.attempts = 1;
+    w.queues.pending.borrow_mut().push_back(again);
+    w.drain();
+    let summary = w.last_patch().expect("a summary")["embeds"][0].clone();
+    assert_eq!(summary["title"], "📬 Job posting summary");
+    assert_eq!(summary["fields"][0]["value"], "2");
+    assert!(!w.logs.contains("not delivered"));
+    assert_eq!(w.state(&id), "closed");
+}
+
+#[test]
+fn a_dead_summary_timer_still_brings_the_hard_stop() {
+    // F10: the second source's message is lost, and the summary timer is dead-lettered (the
+    // Store failed its five deliveries). The DLQ runs the summary stage without the interim
+    // message: it schedules the hard stop, which ends collection at T0 + 2 h and posts what was
+    // found.
+    let w = World::new();
+    let id = two_posters(&w);
+    w.queues
+        .pending
+        .borrow_mut()
+        .retain(|q| !q.body.contains("second.png"));
+    w.drain_until(START_MS + 12 * 60_000);
+    for _ in 0..5 {
+        w.store.fail.borrow_mut().push("timer".into());
+    }
+    w.drain();
+    assert!(w.logs.contains(&format!(
+        "🪦 Dead-lettered timer for request {id} after 5 deliveries"
+    )));
+    assert!(w.logs.contains(&format!(
+        "⏰ Request {id}: 1 source(s) did not finish by the hard deadline"
+    )));
+    assert!(!w.logs.contains("still collecting at 13 min"));
+    assert_eq!(w.discord.all_posts().len(), 1);
+    assert_eq!(w.state(&id), "closed");
+}
+
+#[test]
+fn a_dead_hard_timer_still_stops_collection() {
+    // F10: the summary stage ran (interim message, hard stop scheduled), then the hard-stage
+    // timer is dead-lettered. The DLQ abandons the unfinished source and finalizes.
+    let w = World::new();
+    let id = two_posters(&w);
+    w.queues
+        .pending
+        .borrow_mut()
+        .retain(|q| !q.body.contains("second.png"));
+    w.drain_until(START_MS + 60 * 60_000);
+    assert!(w.logs.contains(&format!(
+        "⏰ Request {id} still collecting at 13 min: 1/2 source(s) done"
+    )));
+    for _ in 0..5 {
+        w.store.fail.borrow_mut().push("timer".into());
+    }
+    w.drain();
+    assert!(w.logs.contains(&format!(
+        "🪦 Dead-lettered timer for request {id} after 5 deliveries"
+    )));
+    assert!(w.logs.contains(&format!(
+        "⏰ Request {id}: 1 source(s) did not finish by the hard deadline"
+    )));
+    assert_eq!(w.discord.all_posts().len(), 1);
+    assert_eq!(w.state(&id), "closed");
+}
+
+#[test]
+fn a_dead_interim_gives_its_lease_up_in_the_dlq() {
+    // F10: every delivery of the summary timer took the interim lease, then lost the Store's
+    // answer, so the timer was dead-lettered holding the lease (330 s). The dead letter keeps
+    // its message id, so the DLQ releases that lease: the last source, ending at 14:05, gets
+    // its summary at once, within the 15-minute token.
+    let w = World::new();
+    let id = two_posters(&w);
+    hold(&w, "second.png", START_MS + 14 * 60_000 + 5_000);
+    w.drain_until(START_MS + 12 * 60_000);
+    for _ in 0..5 {
+        w.store.fail_after.borrow_mut().push("timer".into());
+    }
+    w.drain();
+    assert!(w.logs.contains(&format!(
+        "🪦 Dead-lettered timer for request {id} after 5 deliveries"
+    )));
+    let summary = w.last_patch().expect("a summary")["embeds"][0].clone();
+    assert_eq!(summary["title"], "📬 Job posting summary");
+    assert_eq!(summary["fields"][0]["value"], "2");
+    assert!(!w.logs.contains("not delivered"));
+    assert_eq!(w.state(&id), "closed");
 }

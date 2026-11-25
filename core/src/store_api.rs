@@ -541,21 +541,32 @@ pub struct DlqRequest {
     #[serde(default)]
     pub lease: Option<String>,
     /// The dead letter's own message id. A finalize sent without a lease held the lease under
-    /// its message id; when Queues keeps the id across the dead-letter move (the local
-    /// simulator does; the documentation does not say), the Store recognises that lease and
-    /// releases it. A new id matches nothing.
+    /// its message id, and a summary timer held the interim lease as `timer:{id}`; when Queues
+    /// keeps the id across the dead-letter move (the local simulator does; the documentation
+    /// does not say), the Store recognises that lease and releases it. A new id matches
+    /// nothing.
     #[serde(default)]
     pub own_id: Option<String>,
+    /// The stage of a dead timer.
+    #[serde(default)]
+    pub stage: Option<TimerStage>,
+    #[serde(default = "default_jobs_max")]
+    pub jobs_max: u32,
 }
 
 /// The `/v1/dlq` answer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DlqResponse {
-    /// `none` or `finalize`.
+    /// `none`, `finalize`, or `schedule_hard` (send the hard-stage timer for `hard_at`).
     pub action: String,
     /// The request was closed without a summary.
     #[serde(default)]
     pub gave_up: bool,
+    #[serde(default)]
+    pub hard_at: Option<i64>,
+    /// Sources a dead timer's stage abandoned.
+    #[serde(default)]
+    pub abandoned: u32,
 }
 
 /// `POST /v1/channel_put`.

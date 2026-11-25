@@ -52,7 +52,7 @@ Discord ──POST /interactions (Ed25519)──▶ Worker fetch ──▶ Store
                                               ├──▶ lacommu-sources  page fetch + extraction, then OpenAI + post-processing
                                               └──▶ "thinking…" (deferred, ephemeral)
 lacommu-sources ──▶ Store (page records, results) ──▶ lacommu-dispatch: post the jobs, then the summary (PATCH @original)
-lacommu-dlq: dead letters end their source with a note, or retry a finalize once
+lacommu-dlq: dead letters end their source with a note, retry a finalize once, or run a timer's stage
 UptimeRobot ──▶ GET /health          Operator ──▶ /admin/* (Bearer ADMIN_TOKEN): history, probes
 ```
 

@@ -1245,6 +1245,8 @@ fn dlq_gives_one_more_try_then_closes() {
                 t: "finalize".into(),
                 lease: lease.map(str::to_string),
                 own_id: None,
+                stage: None,
+                jobs_max: 100,
             },
             T,
         )
@@ -1267,6 +1269,8 @@ fn dlq_gives_one_more_try_then_closes() {
             t: "timer".into(),
             lease: None,
             own_id: None,
+            stage: None,
+            jobs_max: 100,
         },
         T,
     );
@@ -1908,6 +1912,8 @@ fn dlq_leaves_a_request_to_the_finalize_that_took_it_over() {
                 t: "finalize".into(),
                 lease: lease.map(str::to_string),
                 own_id: None,
+                stage: None,
+                jobs_max: 100,
             },
             now,
         )
@@ -2476,6 +2482,8 @@ fn a_dead_finalize_releases_the_lease_held_under_its_own_id() {
                 t: "finalize".into(),
                 lease: None,
                 own_id: Some(own.into()),
+                stage: None,
+                jobs_max: 100,
             },
             T + 1_000,
         )
@@ -2504,6 +2512,8 @@ fn a_dead_finalize_releases_the_lease_held_under_its_own_id() {
             t: "finalize".into(),
             lease: None,
             own_id: Some("m1".into()),
+            stage: None,
+            jobs_max: 100,
         },
         T + 1_000,
     );
@@ -2512,4 +2522,179 @@ fn a_dead_finalize_releases_the_lease_held_under_its_own_id() {
         plan(&store, "381", "m2", T + 2_000),
         PlanResponse::Ok(_)
     ));
+}
+
+#[test]
+fn a_summary_timer_gives_up_its_own_interim_lease_once_the_request_is_ready() {
+    // F9: the summary timer took the interim lease and its invocation died before
+    // `/interim_done`; the last source ended meanwhile. Its redelivery (same holder) finds the
+    // request ready and releases the lease, so the finalize no longer waits up to 330 s.
+    let store = new_store();
+    admit(
+        &store,
+        &admit_req(
+            "390",
+            RequestKind::Post,
+            vec![page(0, "https://a.com/1"), page(1, "https://b.com/1")],
+        ),
+        T,
+    );
+    done(&store, "390", 0, json!([{"job_title": "A"}]), T);
+    let at = T + 13 * MIN;
+    let timer = |holder: &str, now: i64| -> TimerResponse {
+        call(
+            &store,
+            "timer",
+            &TimerRequest {
+                rid: "390".into(),
+                stage: TimerStage::Summary,
+                holder: holder.into(),
+                jobs_max: 100,
+            },
+            now,
+        )
+    };
+    assert!(matches!(
+        timer("timer:t1", at),
+        TimerResponse::Interim { .. }
+    ));
+    assert!(finalize_of(&done(
+        &store,
+        "390",
+        1,
+        json!([{"job_title": "B"}]),
+        at + 10_000
+    )));
+    assert!(matches!(
+        plan(&store, "390", "msg-9", at + 11_000),
+        PlanResponse::Busy { .. }
+    ));
+    // Another timer does not touch the lease.
+    assert_eq!(
+        timer("timer:t2", at + 12_000),
+        TimerResponse::Finalize { abandoned: 0 }
+    );
+    assert_eq!(
+        text(&store, "SELECT lease_id FROM requests WHERE id = '390'"),
+        "timer:t1"
+    );
+    // The holder's redelivery gives it up.
+    assert_eq!(
+        timer("timer:t1", at + 15_000),
+        TimerResponse::Finalize { abandoned: 0 }
+    );
+    assert!(matches!(
+        plan(&store, "390", "msg-9", at + 16_000),
+        PlanResponse::Ok(_)
+    ));
+}
+
+#[test]
+fn a_dead_timer_still_runs_its_stage() {
+    // F10: a dead timer's stage still happens, without the interim message.
+    let store = new_store();
+    let dlq = |rid: &str, stage: TimerStage, own: &str, now: i64| -> DlqResponse {
+        call(
+            &store,
+            "dlq",
+            &DlqRequest {
+                rid: rid.into(),
+                t: "timer".into(),
+                lease: None,
+                own_id: Some(own.into()),
+                stage: Some(stage),
+                jobs_max: 100,
+            },
+            now,
+        )
+    };
+    let two_pages = |rid: &str, kind: RequestKind| {
+        admit(
+            &store,
+            &admit_req(
+                rid,
+                kind,
+                vec![page(0, "https://a.com/1"), page(1, "https://b.com/1")],
+            ),
+            T,
+        );
+    };
+    // A post still collecting at the summary stage: the hard stop is scheduled, no interim.
+    two_pages("400", RequestKind::Post);
+    let answer = dlq("400", TimerStage::Summary, "t1", T + 14 * MIN);
+    assert_eq!(
+        (answer.action.as_str(), answer.hard_at),
+        ("schedule_hard", Some(T + 120 * MIN))
+    );
+    assert_eq!(
+        int(&store, "SELECT interim_sent FROM requests WHERE id = '400'"),
+        0
+    );
+    assert_eq!(
+        text(
+            &store,
+            "SELECT COALESCE(lease_id, '') FROM requests WHERE id = '400'"
+        ),
+        ""
+    );
+    // A dead hard stop abandons the unfinished sources and finalizes.
+    let answer = dlq("400", TimerStage::Hard, "t2", T + 121 * MIN);
+    assert_eq!((answer.action.as_str(), answer.abandoned), ("finalize", 2));
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '400'"),
+        "ready"
+    );
+    // A preview at the summary stage is abandoned, as by the timer itself.
+    two_pages("401", RequestKind::Preview);
+    let answer = dlq("401", TimerStage::Summary, "t3", T + 14 * MIN);
+    assert_eq!((answer.action.as_str(), answer.abandoned), ("finalize", 2));
+    // A summary timer that died holding the interim lease of a request that became ready:
+    // with its message id kept, the lease is released and the finalize plans at once.
+    two_pages("402", RequestKind::Post);
+    done(&store, "402", 0, json!([{"job_title": "A"}]), T);
+    let interim: TimerResponse = call(
+        &store,
+        "timer",
+        &TimerRequest {
+            rid: "402".into(),
+            stage: TimerStage::Summary,
+            holder: "timer:t4".into(),
+            jobs_max: 100,
+        },
+        T + 13 * MIN,
+    );
+    assert!(matches!(interim, TimerResponse::Interim { .. }));
+    done(&store, "402", 1, json!([{"job_title": "B"}]), T + 14 * MIN);
+    // A new id matches nothing: the lease stays.
+    assert_eq!(
+        dlq("402", TimerStage::Summary, "other", T + 14 * MIN).action,
+        "finalize"
+    );
+    assert!(matches!(
+        plan(&store, "402", "msg-1", T + 14 * MIN),
+        PlanResponse::Busy { .. }
+    ));
+    assert_eq!(
+        dlq("402", TimerStage::Summary, "t4", T + 14 * MIN).action,
+        "finalize"
+    );
+    assert!(matches!(
+        plan(&store, "402", "msg-1", T + 14 * MIN),
+        PlanResponse::Ok(_)
+    ));
+    // A closed request: nothing.
+    call::<_, OkResponse>(
+        &store,
+        "close",
+        &CloseRequest {
+            rid: "402".into(),
+            lease_id: "msg-1".into(),
+            delivered: true,
+        },
+        T + 15 * MIN,
+    );
+    assert_eq!(
+        dlq("402", TimerStage::Hard, "t5", T + 121 * MIN).action,
+        "none"
+    );
 }

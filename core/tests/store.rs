@@ -2761,19 +2761,35 @@ fn a_dead_finalize_releases_the_lease_held_under_its_own_id() {
             T + 1_000,
         )
     };
-    // A dead letter with a new id: the lease stays until it expires.
+    // A dead letter with a new id: the lease stays until it expires. While it lives, the dead
+    // letter may be m1 itself (its id changed) or another finalize: it gets one more try,
+    // which is not counted.
     assert_eq!(dlq("dlq-9").action, "finalize");
     assert_eq!(
         text(&store, "SELECT lease_id FROM requests WHERE id = '380'"),
         "m1"
     );
+    assert_eq!(
+        int(
+            &store,
+            "SELECT dlq_finalizes FROM requests WHERE id = '380'"
+        ),
+        0
+    );
     assert!(matches!(
         plan(&store, "380", "m2", T + 2_000),
         PlanResponse::Busy { .. }
     ));
-    // The same id: released at once.
+    // The same id: released at once, and counted.
     let second = dlq("m1");
-    assert_eq!((second.action.as_str(), second.gave_up), ("none", true));
+    assert_eq!(
+        (second.action.as_str(), second.gave_up),
+        ("finalize", false)
+    );
+    assert!(matches!(
+        plan(&store, "380", "m2", T + 2_000),
+        PlanResponse::Ok(_)
+    ));
     let store = new_store();
     ready_request(&store, "381", json!([{}]), T);
     plan(&store, "381", "m1", T);
@@ -2795,6 +2811,85 @@ fn a_dead_finalize_releases_the_lease_held_under_its_own_id() {
         plan(&store, "381", "m2", T + 2_000),
         PlanResponse::Ok(_)
     ));
+}
+
+#[test]
+fn a_lease_less_dead_letter_leaves_a_live_holder_alone() {
+    // F10: a dead finalize that carried no lease and does not hold it, while another finalize
+    // holds a live lease and dispatches: closing the request would refuse that finalize's
+    // commits and lose its summary. The dead letter gets one more try instead, not counted,
+    // and after DLQ_SPARED_MAX such letters nothing more.
+    let store = new_store();
+    ready_request(&store, "385", json!([{}, {}, {}]), T);
+    let dlq = |own: &str, now: i64| -> DlqResponse {
+        call(
+            &store,
+            "dlq",
+            &DlqRequest {
+                rid: "385".into(),
+                t: "finalize".into(),
+                lease: None,
+                own_id: Some(own.into()),
+                stage: None,
+                jobs_max: 100,
+            },
+            now,
+        )
+    };
+    // The original finalize died: its letter (same id) releases its lease and gets the counted
+    // retry, which plans and reserves job 0.
+    plan(&store, "385", "msg-1", T);
+    assert_eq!(dlq("msg-1", T + 60_000).action, "finalize");
+    plan(&store, "385", "msg-9", T + 61_000);
+    reserve(
+        &store,
+        "385",
+        "msg-9",
+        0,
+        vec!["k0".into()],
+        None,
+        T + 62_000,
+    );
+    // Lease-less letters of other finalizes (busy copies) while msg-9 is live: spared.
+    for (n, own) in ["copy-a", "copy-b", "copy-c"].iter().enumerate() {
+        let answer = dlq(own, T + 63_000 + n as i64);
+        assert_eq!(
+            (answer.action.as_str(), answer.gave_up),
+            ("finalize", false)
+        );
+    }
+    let capped = dlq("copy-d", T + 64_000);
+    assert_eq!((capped.action.as_str(), capped.gave_up), ("none", false));
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '385'"),
+        "dispatching"
+    );
+    assert_eq!(
+        int(
+            &store,
+            "SELECT dlq_finalizes FROM requests WHERE id = '385'"
+        ),
+        1
+    );
+    // msg-9 posted job 0: its commit goes through.
+    reserve(
+        &store,
+        "385",
+        "msg-9",
+        1,
+        vec!["k1".into()],
+        Some(posted("k0", 0, "• zero")),
+        T + 65_000,
+    );
+    assert_eq!(int(&store, "SELECT state FROM history WHERE key = 'k0'"), 1);
+    // Once no live lease remains (msg-9 died too), a dead letter counts again: the request
+    // already had its retry, so it is given up.
+    let late = dlq("copy-e", T + 65_000 + LEASE_MS + 1);
+    assert_eq!((late.action.as_str(), late.gave_up), ("none", true));
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '385'"),
+        "closed"
+    );
 }
 
 #[test]

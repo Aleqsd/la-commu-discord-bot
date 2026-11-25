@@ -167,6 +167,77 @@ fn a_busy_finalize_waits_without_spending_its_retries() {
         .all(|(_, attempts)| *attempts == 1));
 }
 
+#[test]
+fn dead_letters_of_other_finalizes_leave_a_live_dispatch_alone() {
+    // F10: while a long dispatch holds the lease (Discord asks for 70 s after every post),
+    // two finalize messages that carried no lease die. Each used to count toward the give-up,
+    // so the second closed the request under the dispatcher: its last commit was refused and no
+    // summary was sent. Now each gets one more try, and the dispatcher finishes.
+    let w = World::new();
+    let jobs: Vec<Value> = (0..10)
+        .map(|i| {
+            job(
+                &format!("Job {i}"),
+                "art",
+                &format!("https://jobs.example.com/{i}"),
+            )
+        })
+        .collect();
+    let mut replies = Vec::new();
+    for _ in 0..10 {
+        replies.push(discord_json(
+            429,
+            json!({"message": "You are being rate limited.", "retry_after": 70.0, "global": false}),
+        ));
+        replies.push(discord_json(200, json!({"id": "1", "channel_id": "1"})));
+    }
+    w.discord
+        .script(HttpMethod::Post, "/channels/1/messages", replies);
+    w.openai.push(openai_jobs(Value::Array(jobs)));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"t\":\"parse\""))
+    {
+        w.step();
+    }
+    deliver_matching(&w, &["\"t\":\"finalize\""]);
+    assert_eq!(w.state(&id), "dispatching");
+    w.drain_for(200_000);
+    for n in 0..2 {
+        w.queues.pending.borrow_mut().push_back(Queued {
+            queue: QueueName::Dispatch,
+            body: Message::finalize(&id).outgoing(0).body,
+            due_ms: w.clock.now() + n * 1_000,
+            id: format!("dead-{n}"),
+            attempts: 0,
+            dlq: true,
+        });
+    }
+    w.drain();
+    assert_eq!(
+        w.logs
+            .count(&format!("🪦 Dead-lettered finalize for request {id}")),
+        2
+    );
+    assert!(!w.logs.contains("🪦 Gave up"));
+    assert_eq!(w.state(&id), "closed");
+    let nonces: BTreeSet<String> = w
+        .discord
+        .all_posts()
+        .iter()
+        .filter(|p| p.get("nonce").is_some())
+        .map(|p| p["nonce"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(nonces.len(), 10);
+    assert_eq!(w.posted_keys().len(), 10);
+    let summary = w.last_patch().expect("a summary")["embeds"][0].clone();
+    assert_eq!(summary["fields"][0]["value"], "10");
+}
+
 /// 40 jobs from one poster, with `MAX_JOBS_PER_SOURCE` 80 (the first chunk posts 28).
 fn forty_jobs() -> World {
     let w = World::with_config(test_config(&[("MAX_JOBS_PER_SOURCE", "80")]));

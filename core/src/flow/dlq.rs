@@ -1,5 +1,6 @@
 //! F10: dead letters (`lacommu-dlq`). A dead source ends with STR-N3; a dead finalize gets one
-//! more try, then the request is closed without a summary; a dead timer's stage still runs,
+//! more try, then the request is closed without a summary (the Store spares, uncounted, a
+//! lease-less one while another finalize holds a live lease); a dead timer's stage still runs,
 //! without the interim message. Every message is acked (transient DO errors get the queue's 2
 //! retries).
 

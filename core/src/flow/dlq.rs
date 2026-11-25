@@ -31,11 +31,15 @@ pub async fn run<R: Runtime>(ctx: &Ctx<R>, body: &str, meta: &MessageMeta) -> Di
         "🪦 Dead-lettered {} for request {rid} after {ORIGIN_DELIVERIES} deliveries",
         message.kind()
     ));
-    let result = run_inner(ctx, message).await;
+    let result = run_inner(ctx, message, meta).await;
     settle(&ctx.log, "dead letter", &rid, result)
 }
 
-async fn run_inner<R: Runtime>(ctx: &Ctx<R>, message: Message) -> Result<Disposition, FlowError> {
+async fn run_inner<R: Runtime>(
+    ctx: &Ctx<R>,
+    message: Message,
+    meta: &MessageMeta,
+) -> Result<Disposition, FlowError> {
     match message {
         Message::Fetch {
             rid,
@@ -68,6 +72,7 @@ async fn run_inner<R: Runtime>(ctx: &Ctx<R>, message: Message) -> Result<Disposi
                     rid: rid.clone(),
                     t: "finalize".to_string(),
                     lease,
+                    own_id: Some(meta.id.clone()),
                 })
                 .await?;
             if answer.action == "finalize" {

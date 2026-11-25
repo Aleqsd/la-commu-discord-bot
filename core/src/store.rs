@@ -1384,6 +1384,14 @@ impl<S: Sql> Store<S> {
         Ok(())
     }
 
+    fn release_lease(&self, rid: &str) -> R<()> {
+        self.exec(
+            "UPDATE requests SET lease_id = NULL, lease_until = 0 WHERE id = ?",
+            &[rid.into()],
+        )?;
+        Ok(())
+    }
+
     fn dlq(&self, req: &DlqRequest, now: i64) -> R<DlqResponse> {
         let none = DlqResponse {
             action: "none".to_string(),
@@ -1395,18 +1403,24 @@ impl<S: Sql> Store<S> {
         let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
             return Ok(none);
         };
-        if let Some(lease) = &req.lease {
-            if r.live_lease_by_other(lease, now) {
-                // A continuation whose lease another finalize took over: that one owns the
-                // request and finishes it, so this dead letter neither counts nor closes.
-                return Ok(none);
+        match (&req.lease, &req.own_id) {
+            (Some(lease), _) => {
+                if r.live_lease_by_other(lease, now) {
+                    // A continuation whose lease another finalize took over: that one owns the
+                    // request and finishes it, so this dead letter neither counts nor closes.
+                    return Ok(none);
+                }
+                if r.lease_id.as_deref() == Some(lease.as_str()) {
+                    self.release_lease(&req.rid)?;
+                }
             }
-            if r.lease_id.as_deref() == Some(lease.as_str()) {
-                self.exec(
-                    "UPDATE requests SET lease_id = NULL, lease_until = 0 WHERE id = ?",
-                    &[req.rid.as_str().into()],
-                )?;
+            // A finalize sent without a lease held it under its message id. Only an exact
+            // match is released: a dead letter whose id changed matches nothing, and the lease
+            // then expires by itself (180 s), as it would without this check.
+            (None, Some(own)) if r.lease_id.as_deref() == Some(own.as_str()) => {
+                self.release_lease(&req.rid)?;
             }
+            (None, _) => {}
         }
         if r.dlq_finalizes == 0 {
             self.exec(

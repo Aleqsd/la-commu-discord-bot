@@ -537,8 +537,15 @@ pub struct CloseRequest {
 pub struct DlqRequest {
     pub rid: String,
     pub t: String,
+    /// The lease a dead continuation carried.
     #[serde(default)]
     pub lease: Option<String>,
+    /// The dead letter's own message id. A finalize sent without a lease held the lease under
+    /// its message id; when Queues keeps the id across the dead-letter move (the local
+    /// simulator does; the documentation does not say), the Store recognises that lease and
+    /// releases it. A new id matches nothing.
+    #[serde(default)]
+    pub own_id: Option<String>,
 }
 
 /// The `/v1/dlq` answer.

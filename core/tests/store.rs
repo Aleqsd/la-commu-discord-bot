@@ -1244,6 +1244,7 @@ fn dlq_gives_one_more_try_then_closes() {
                 rid: "95".into(),
                 t: "finalize".into(),
                 lease: lease.map(str::to_string),
+                own_id: None,
             },
             T,
         )
@@ -1265,6 +1266,7 @@ fn dlq_gives_one_more_try_then_closes() {
             rid: "95".into(),
             t: "timer".into(),
             lease: None,
+            own_id: None,
         },
         T,
     );
@@ -1905,6 +1907,7 @@ fn dlq_leaves_a_request_to_the_finalize_that_took_it_over() {
                 rid: "310".into(),
                 t: "finalize".into(),
                 lease: lease.map(str::to_string),
+                own_id: None,
             },
             now,
         )
@@ -2454,4 +2457,59 @@ fn an_undone_admission_releases_the_stamp_recorded_with_it() {
         "ready"
     );
     assert_eq!(int(&store, "SELECT COUNT(*) FROM rate_stamps"), 1);
+}
+
+#[test]
+fn a_dead_finalize_releases_the_lease_held_under_its_own_id() {
+    // F10: a finalize sent without a lease held the lease under its message id. When the dead
+    // letter keeps that id, `/v1/dlq` recognises the lease and releases it, so the retried
+    // finalize plans at once instead of waiting up to 180 s. Another id releases nothing.
+    let store = new_store();
+    ready_request(&store, "380", json!([{}]), T);
+    assert!(matches!(plan(&store, "380", "m1", T), PlanResponse::Ok(_)));
+    let dlq = |own: &str| -> DlqResponse {
+        call(
+            &store,
+            "dlq",
+            &DlqRequest {
+                rid: "380".into(),
+                t: "finalize".into(),
+                lease: None,
+                own_id: Some(own.into()),
+            },
+            T + 1_000,
+        )
+    };
+    // A dead letter with a new id: the lease stays until it expires.
+    assert_eq!(dlq("dlq-9").action, "finalize");
+    assert_eq!(
+        text(&store, "SELECT lease_id FROM requests WHERE id = '380'"),
+        "m1"
+    );
+    assert!(matches!(
+        plan(&store, "380", "m2", T + 2_000),
+        PlanResponse::Busy { .. }
+    ));
+    // The same id: released at once.
+    let second = dlq("m1");
+    assert_eq!((second.action.as_str(), second.gave_up), ("none", true));
+    let store = new_store();
+    ready_request(&store, "381", json!([{}]), T);
+    plan(&store, "381", "m1", T);
+    let answer: DlqResponse = call(
+        &store,
+        "dlq",
+        &DlqRequest {
+            rid: "381".into(),
+            t: "finalize".into(),
+            lease: None,
+            own_id: Some("m1".into()),
+        },
+        T + 1_000,
+    );
+    assert_eq!(answer.action, "finalize");
+    assert!(matches!(
+        plan(&store, "381", "m2", T + 2_000),
+        PlanResponse::Ok(_)
+    ));
 }

@@ -289,3 +289,43 @@ fn a_continuation_that_could_not_be_sent_gives_the_lease_back() {
         closed - sent_at as i64
     );
 }
+
+#[test]
+fn a_dead_finalize_hands_its_lease_to_the_retry_at_once() {
+    // F10: every delivery of a finalize planned (taking the lease under its message id), then
+    // failed. The dead letter keeps the message id (as the local Queues simulator does), so the
+    // DLQ releases that lease and the retried finalize posts at once, instead of waiting for
+    // the lease to expire (180 s).
+    let w = World::new();
+    w.openai.push(openai_jobs(json!([job(
+        "Artist",
+        "art",
+        "https://jobs.example.com/1"
+    )])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    for _ in 0..5 {
+        w.store.fail_after.borrow_mut().push("plan".into());
+    }
+    let mut dead_at = None;
+    while let Some((q, _)) = w.step() {
+        if q.dlq && dead_at.is_none() {
+            dead_at = Some(w.clock.now());
+        }
+    }
+    let dead_at = dead_at.expect("a dead letter");
+    assert!(w.logs.contains(&format!(
+        "🪦 Dead-lettered finalize for request {id} after 5 deliveries"
+    )));
+    assert!(!w.logs.contains("is being finalized elsewhere"));
+    assert_eq!(w.state(&id), "closed");
+    let closed = w
+        .store
+        .int(&format!("SELECT closed_ms FROM requests WHERE id = '{id}'"));
+    assert!(
+        closed - (dead_at as i64) < 10_000,
+        "closed {} ms after the dead letter",
+        closed - dead_at as i64
+    );
+    // The crashed chunks made job 0 a poison job; the summary still went out at once.
+    assert_eq!(w.discord.patches().len(), 1);
+}

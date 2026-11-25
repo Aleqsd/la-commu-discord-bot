@@ -1,0 +1,58 @@
+{
+  "commit": "b85eb3d1ae14a9699681221dde19d10fc45c5ce8",
+  "named": {
+    "ba": "1574756469964800001",
+    "ba_continuation": {
+      "body": "{\"t\":\"finalize\",\"v\":1,\"rid\":\"1574756469964800001\",\"lease\":\"cont-1\",\"stalls\":0}",
+      "id": "msg-4",
+      "queue": "dispatch"
+    },
+    "ba_sender": {
+      "body": "{\"t\":\"finalize\",\"v\":1,\"rid\":\"1574756469964800001\",\"stalls\":0}",
+      "id": "msg-3",
+      "queue": "dispatch"
+    },
+    "bc": "1574756721623040003",
+    "bc_copies": [
+      {
+        "body": "{\"t\":\"finalize\",\"v\":1,\"rid\":\"1574756721623040003\",\"lease\":\"copy-5\",\"stalls\":0}",
+        "id": "msg-11",
+        "queue": "dispatch"
+      },
+      {
+        "body": "{\"t\":\"finalize\",\"v\":1,\"rid\":\"1574756721623040003\",\"lease\":\"copy-6\",\"stalls\":0}",
+        "id": "msg-12",
+        "queue": "dispatch"
+      },
+      {
+        "body": "{\"t\":\"finalize\",\"v\":1,\"rid\":\"1574756721623040003\",\"lease\":\"copy-7\",\"stalls\":0}",
+        "id": "msg-13",
+        "queue": "dispatch"
+      }
+    ],
+    "bd": "1574756721623040004",
+    "bd_first_letter": {
+      "id": "dead-0",
+      "lease": "msg-bd0"
+    },
+    "bd_retry": {
+      "body": "{\"t\":\"finalize\",\"v\":1,\"rid\":\"1574756721623040004\",\"lease\":\"retry-16\",\"stalls\":0}",
+      "id": "msg-bd-retry",
+      "queue": "dispatch"
+    },
+    "bk": "1574759401783296006",
+    "br": "1574759401783296005",
+    "br_finalize": {
+      "body": "{\"t\":\"finalize\",\"v\":1,\"rid\":\"1574759401783296005\",\"stalls\":0}",
+      "id": "msg-br",
+      "queue": "dispatch"
+    },
+    "bs": "1574756469964800002",
+    "bs_continuation": {
+      "body": "{\"t\":\"finalize\",\"v\":1,\"rid\":\"1574756469964800002\",\"lease\":\"cont-4\",\"stalls\":0}",
+      "id": "msg-10",
+      "queue": "dispatch"
+    }
+  },
+  "note": "Written by b85eb3d's own flows and routes (core/tests/zz_record_b85eb3d.rs, a throwaway recorder in a git archive of b85eb3d): the messages in flight beside store-b85eb3d.sql."
+}

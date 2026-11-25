@@ -83,7 +83,10 @@ async fn run_inner<R: Runtime>(
             // lease id stays with one message (this message's redelivery gets another one, so
             // two copies never dispatch side by side under one id), and the copy's dead letter
             // names the lease it dispatched under even when Queues gives it a new message id.
-            // An older Store mints none: the copy's own message id is then its lease.
+            // An older Store mints none: the copy's own message id is then its lease. The copy
+            // starts its own stall count, as a dead letter's retry does: the finalize that holds
+            // the lease meanwhile counts its own stalls and may post jobs, so the count this
+            // message carried would make the copy give up at once once it takes over.
             let delay_s = retry_in_s.clamp(1, MAX_BUSY_RETRY_S);
             ctx.log.debug(&format!(
                 "⏳ Request {rid} is being finalized elsewhere; checking again in {delay_s}s"
@@ -92,7 +95,7 @@ async fn run_inner<R: Runtime>(
                 v: VERSION,
                 rid: rid.to_string(),
                 lease,
-                stalls: args.stalls,
+                stalls: 0,
             };
             send_messages(&ctx.queues, &[(again, delay_s)]).await?;
             return Ok(Disposition::Ack);

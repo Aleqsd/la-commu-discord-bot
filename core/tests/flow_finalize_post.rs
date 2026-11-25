@@ -496,6 +496,79 @@ fn stalls_give_up_with_str_n13() {
 }
 
 #[test]
+fn a_busy_copy_starts_its_own_stall_count() {
+    // F6 step 4: the fifth continuation of a stall chain (stalls 5) finds the request held by
+    // another finalize (its sender took the lease back, or a retry took over), which may post
+    // jobs meanwhile. The copy it sends of itself starts its own count: it used to carry the 5,
+    // and once it took the lease over it gave up at once ("Discord kept rate-limiting the
+    // bot") although Discord was taking posts again.
+    let w = World::new();
+    w.openai
+        .push(openai_jobs(json!([job("A", "art"), job("B", "art")])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"parse\""))
+    {
+        w.step();
+    }
+    w.queues
+        .pending
+        .borrow_mut()
+        .retain(|q| !q.body.contains("\"finalize\""));
+    // Another finalize holds the lease.
+    let ctx = w.ctx();
+    run(
+        &w.clock,
+        StoreClient::new(&ctx.store).plan(&PlanRequest {
+            rid: id.clone(),
+            lease_id: "holder".into(),
+            max_jobs: 36,
+        }),
+    )
+    .unwrap();
+    let body = serde_json::to_string(&Message::Finalize {
+        v: 1,
+        rid: id.clone(),
+        lease: Some("cont-5".into()),
+        stalls: 5,
+    })
+    .unwrap();
+    run(
+        &w.clock,
+        flow::consume(
+            &ctx,
+            ConsumerQueue::Dispatch,
+            &body,
+            &MessageMeta {
+                id: "m5".into(),
+                attempts: 1,
+            },
+        ),
+    );
+    let copy = w.queues.sent_messages().pop();
+    let Some(Message::Finalize { stalls, .. }) = copy else {
+        panic!("{copy:?}")
+    };
+    assert_eq!(stalls, 0);
+    // The holder dies; once its lease expires, the copy dispatches both jobs.
+    w.clock.advance(200_000);
+    w.drain();
+    assert_eq!(w.discord.posts("1").len(), 2);
+    let embed = summary(&w);
+    assert_eq!(embed["fields"][0]["value"], "2");
+    assert!(
+        !notes(&embed).contains("rate-limiting"),
+        "{}",
+        notes(&embed)
+    );
+    assert_eq!(w.state(&id), "closed");
+}
+
+#[test]
 fn many_jobs_continue_in_chunks() {
     // F6 step 5.7: 36 jobs per chunk, then a continuation with the same lease; one summary.
     let w = World::with_config(test_config(&[

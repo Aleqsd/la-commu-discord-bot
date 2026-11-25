@@ -192,6 +192,9 @@ pub struct Sqlite {
     pub conn: rusqlite::Connection,
     /// Fault injection: the next statement whose SQL contains one of these fails (once).
     fail_on: RefCell<Vec<String>>,
+    /// Fault injection: when set to n > 0, the n-th statement from now fails (the route then
+    /// rolls back, as `transactionSync` does in the Durable Object).
+    pub countdown: Cell<u32>,
 }
 
 impl Sqlite {
@@ -199,6 +202,7 @@ impl Sqlite {
         Sqlite {
             conn,
             fail_on: RefCell::default(),
+            countdown: Cell::new(0),
         }
     }
 
@@ -229,6 +233,13 @@ impl Sql for Sqlite {
             if let Some(i) = fail_on.iter().position(|n| sql.contains(n.as_str())) {
                 fail_on.remove(i);
                 return Err(SqlError(format!("injected failure: {sql}")));
+            }
+        }
+        let n = self.countdown.get();
+        if n > 0 {
+            self.countdown.set(n - 1);
+            if n == 1 {
+                return Err(SqlError(format!("injected mid-route failure: {sql}")));
             }
         }
         let e = |e: rusqlite::Error| SqlError(e.to_string());

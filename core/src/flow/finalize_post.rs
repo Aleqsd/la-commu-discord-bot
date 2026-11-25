@@ -554,8 +554,9 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
     /// continuation has not started. A continuation that did go out then waits behind it; one
     /// that started first keeps the lease, and the redelivery waits for it.
     ///
-    /// `stall` (the chunk posted nothing) counts one more stall in the Store, and `stalls` is
-    /// the count the continuation carries (0 when the Store counts).
+    /// `stall` (the chunk posted nothing) counts one more stall in the Store, one per rate-limit
+    /// window (the continuation's wait, `delay_s`), and `stalls` is the count the continuation
+    /// carries (0 when the Store counts).
     async fn continue_later(
         &mut self,
         pending: Option<StepDone>,
@@ -568,6 +569,9 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
         request.flush = true;
         request.handover = true;
         request.stall = stall;
+        if stall {
+            request.wait_s = delay_s;
+        }
         let lease = match self.step(request).await? {
             StepResponse::LeaseLost => return Ok(Disposition::Ack),
             // A Store from before handovers keeps the lease, which the continuation then shares.

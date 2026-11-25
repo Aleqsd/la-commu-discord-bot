@@ -749,8 +749,10 @@ fn persistent_long_429s_end_in_a_give_up_whatever_finalize_takes_over() {
     // and its copy takes over once that lease expires. When each finalize kept its own count,
     // the copies started theirs at 0 and the two chains reset each other: the request kept
     // posting into the 429s for hours (about 120 posts in 6 h) without giving up. The Store
-    // counts the stalls of every finalize of the request: five, whichever finalize hit them,
-    // then the next one gives up. Retry-afters outside that range are checked too.
+    // counts the stalls of every finalize of the request: five rate-limit windows, whichever
+    // finalize met them, then the next one gives up. The copy that takes over inside a window
+    // meets the same 429 again, which is not counted twice, so a window can cost two posts.
+    // Retry-afters outside that range are checked too.
     for (retry_after, second) in [
         (181.0, true),
         (200.0, true),
@@ -773,7 +775,17 @@ fn persistent_long_429s_end_in_a_give_up_whatever_finalize_takes_over() {
             "closed",
             "{case}: still dispatching after 6 h, {posts} posts, {deliveries} deliveries"
         );
-        assert_eq!(posts, usize::from(MAX_STALLS), "{case}");
+        assert_eq!(
+            w.store.int(&format!(
+                "SELECT req_stalls FROM requests WHERE id = '{id}'"
+            )),
+            i64::from(MAX_STALLS),
+            "{case}"
+        );
+        assert!(
+            (usize::from(MAX_STALLS)..=2 * usize::from(MAX_STALLS)).contains(&posts),
+            "{case}: {posts} posts"
+        );
         let outcomes = w
             .store
             .text(&format!("SELECT outcomes FROM requests WHERE id = '{id}'"));
@@ -782,6 +794,76 @@ fn persistent_long_429s_end_in_a_give_up_whatever_finalize_takes_over() {
             "{case}: {outcomes}"
         );
         assert!(deliveries < 60, "{case}: {deliveries} deliveries");
+    }
+}
+
+/// A post of 2 art jobs whose first two channel posts get a 120 s 429, run until both were
+/// tried; `fault` breaks the first rate-limited handover. Returns the world and the request.
+fn one_window(fault: impl Fn(&World)) -> (World, String) {
+    let w = World::new();
+    w.discord.script(
+        HttpMethod::Post,
+        "/channels/1/messages",
+        vec![long_429(120.0), long_429(120.0)],
+    );
+    w.openai
+        .push(openai_jobs(json!([job("A", "art"), job("B", "art")])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    let mut armed = false;
+    let mut deliveries = 0;
+    while w.discord.posts("1").len() < 2 {
+        if !armed
+            && w.queues
+                .pending
+                .borrow()
+                .iter()
+                .any(|q| q.body.contains("\"finalize\""))
+        {
+            fault(&w);
+            armed = true;
+        }
+        w.step().expect("a message before the second post");
+        deliveries += 1;
+        assert!(deliveries < 200, "message loop");
+    }
+    (w, id)
+}
+
+#[test]
+fn a_rate_limit_window_counts_one_stall_whoever_meets_its_429_again() {
+    // F6 step 4 (STR-N13): a long 429 is a stall, and the dispatch gives up after 5 of them
+    // without a post. The rate-limited handover was counted before its continuation went out,
+    // so when the continuation could not be sent, or the handover's answer was lost, the
+    // sender's redelivery took the lease back 15 s later, met the same 429 again inside its
+    // window and counted a second stall: under such faults the 5 stalls were spent in about a
+    // minute, without waiting out `retry_after`. The Store counts one stall per rate-limit
+    // window now (the continuation's wait), whichever finalize meets its 429.
+    let stalls = |w: &World, id: &str| {
+        let column = |name: &str| {
+            w.store
+                .int(&format!("SELECT {name} FROM requests WHERE id = '{id}'"))
+        };
+        (column("stalls"), column("req_stalls"))
+    };
+    // The continuation's send fails before it goes out.
+    let (w, id) = one_window(|w| w.queues.fail_next.set(1));
+    assert_eq!(w.logs.count("Transient error in finalize"), 1);
+    assert_eq!(stalls(&w, &id), (1, 1));
+    // The handover applied, but its answer was lost.
+    let (lost, lost_id) = one_window(|w| {
+        w.store
+            .lose_answer_of
+            .borrow_mut()
+            .push("\"stall\":true".into())
+    });
+    assert_eq!(lost.logs.count("Transient error in finalize"), 1);
+    assert_eq!(stalls(&lost, &lost_id), (1, 1));
+    // After the window, both dispatches post their two jobs.
+    for (w, id) in [(&w, &id), (&lost, &lost_id)] {
+        w.drain();
+        assert_eq!(summary(w)["fields"][0]["value"], "2");
+        assert_eq!(w.state(id), "closed");
+        assert_eq!(w.discord.posts("1").len(), 4);
     }
 }
 

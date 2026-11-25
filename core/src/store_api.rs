@@ -529,9 +529,18 @@ pub struct StepRequest {
     #[serde(default, skip_serializing_if = "is_false")]
     pub outcomes: bool,
     /// This handover ends a chunk that posted nothing (a long 429, the call budget): the Store
-    /// counts one more stall at the cursor. An older Store ignores it.
+    /// counts one more stall since the last post. An older Store ignores it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub stall: bool,
+    /// The wait of a `stall` handover's continuation (Discord's `retry_after`, in seconds; 0
+    /// for the call budget): the rate-limit window in which no other stall is counted. Older
+    /// Workers send none, and each of their stalls counts.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub wait_s: u32,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// The reservation result.

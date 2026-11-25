@@ -18,11 +18,12 @@
 //! lease, a finalize sent without a lease in reply to a finalize (busy copies and dead-letter
 //! retries carry minted leases), a rate-limited give-up although a post of that request went out
 //! after its last 429, a step (an abort, a rate-limited give-up) releasing the reservation of a
-//! job that a delivery posted. After the queues drain: each request closed (an open one has no
-//! message left to finish it), or undone at admission after a "not started" card (no post, no
-//! PATCH, its
-//! rate stamp and budget share released); exactly one rate stamp per admitted member; the daily
-//! budget equal to the sources of the requests that exist; no orphan rows; a summary (or a
+//! job that a delivery posted, a rate-limited give-up after fewer than `MAX_STALLS` rate-limit
+//! windows since the request's last post. After the queues drain: each request closed (an open
+//! one has no message left to finish it), or undone at admission after a "not started" card (no
+//! post, no PATCH, its rate stamp and budget share released); exactly one rate stamp per
+//! admitted member; the daily budget equal to the sources of the requests that exist; no orphan
+//! rows; a summary (or a
 //! logged reason not to send one: token expired, `🪦 Gave up`) for every closed request, listing
 //! only jobs it posted and accounting for each job it posted (listed, reported failed by name, or
 //! one per poison line); a job posted by one request at most; the history holding every job
@@ -30,9 +31,9 @@
 //! carrying it, when dead letters keep their ids; no request without progress (a plan, a step,
 //! a dead letter answered, a close) for more than 270 s outside Store outages (or 90 s past the
 //! longest scripted `retry_after`, which a continuation waits out); no more than
-//! `MAX_STALLS` rate-limited handovers of one request at one job (a rate-limit livelock: the
-//! stall count lost between finalizes); the simulation over within 8 hours and 40,000
-//! deliveries.
+//! `MAX_STALLS` rate-limit windows of one request without a post (a rate-limit livelock: the
+//! stall count lost between finalizes, or restarted without a post); the simulation over
+//! within 8 hours and 40,000 deliveries.
 //!
 //! Accepted and counted, not flagged (docs/operations.md, "Known residuals"): a job that a
 //! delivery posted and could not commit, then skipped as poison after two crashed deliveries (or
@@ -47,8 +48,10 @@
 //! `cargo test --release -p la-commu-core --test chaos -- --ignored` runs the long sweep (300 per
 //! profile). `chaos_pinned_seeds` replays the seeds that found defects. `CHAOS_STATS` lines also
 //! count the DLQ give-ups (`dlq_giveups`), those after the cursor moved since the dead letter that
-//! started the request's count (`after_progress`), the jobs they left unposted (`jobs_left`) and
-//! the most rate-limited handovers of one request at one job (`stall_run`).
+//! started the request's count (`after_progress`), the jobs they left unposted (`jobs_left`),
+//! the most rate-limited handovers of one request at one job (`stall_run`), the most rate-limit
+//! windows of one request without a post (`windows_max`) and the rate-limited give-ups
+//! (`rl_giveups`).
 //! `CHAOS_PROFILE=name CHAOS_SEED=n cargo test -p la-commu-core --test chaos chaos_one --
 //! --nocapture` replays one run with its log (`CHAOS_TRACE` adds every Store call). From the
 //! repository root `-p la-commu-core` is needed: the root manifest is a package, so only its own
@@ -736,6 +739,25 @@ const PROFILES: [(&str, Knobs, u64, u64); 35] = [
     ),
 ];
 
+/// A handover that applied (`/v1/step {handover}`).
+struct Handover {
+    rid: String,
+    /// The cursor before and after the step.
+    before: i64,
+    after: i64,
+    /// The step's `stall` flag, if it sent one.
+    stall: Option<bool>,
+    /// The delivery met a 429, and posted a job.
+    saw_429: bool,
+    posted: bool,
+    /// The request's posted outcomes after the step.
+    posts: usize,
+    /// When it applied, and the `retry_after` of its delivery's last 429 in whole seconds (0
+    /// without one).
+    at: u64,
+    wait_ms: u64,
+}
+
 /// A channel post that went out.
 #[derive(Clone)]
 struct Post {
@@ -794,9 +816,12 @@ struct Trace {
     /// Deliveries that posted a job, and deliveries a channel post answered 429.
     posted_ok: BTreeSet<u64>,
     saw_429: BTreeSet<u64>,
-    /// Handovers that applied, in order: (request, cursor before, cursor after, the step's
-    /// `stall` flag if it sent one, the delivery met a 429, the delivery posted).
-    handovers: Vec<(String, i64, i64, Option<bool>, bool, bool)>,
+    /// Handovers that applied, in order.
+    handovers: Vec<Handover>,
+    /// Rate-limited give-ups that applied: (request, handovers before it, posted outcomes).
+    rl_giveups: Vec<(String, usize, usize)>,
+    /// Per finalize delivery, the `retry_after` of its last 429 in whole seconds (ms).
+    retry_ms: BTreeMap<u64, u64>,
     /// Requests whose first handover was seen (for `second_finalize`).
     second_drawn: BTreeSet<String>,
     /// The simulation was stopped at its horizon.
@@ -843,6 +868,20 @@ fn dead_letter_row(store: &Store<Sqlite>, letter: DlqRequest) -> Option<DeadLett
         row[1].as_str().map(str::to_string),
         row[2].as_i64().unwrap_or(0),
     ))
+}
+
+/// The posted outcomes of a request (the `"p":1` lines of `outcomes`).
+fn posts_of(store: &Store<Sqlite>, rid: &str) -> usize {
+    store
+        .sql()
+        .exec("SELECT outcomes FROM requests WHERE id = ?", &[rid.into()])
+        .ok()
+        .and_then(|r| {
+            r.rows
+                .first()
+                .and_then(|row| row[0].as_str().map(str::to_string))
+        })
+        .map_or(0, |o| o.matches("\"p\":1").count())
 }
 
 /// The request row's (lease, cursor, state).
@@ -1038,12 +1077,31 @@ impl StoreApi for ChaosStore {
         }
         if let (Some((rid, before, flag)), true) = (handover, step_applied) {
             let after = request_row(&self.store, &rid).map_or(before, |r| r.1);
+            let posts = posts_of(&self.store, &rid);
             let mut trace = self.trace.borrow_mut();
             let saw_429 = self.flight.is_some_and(|f| trace.saw_429.contains(&f));
             let posted = self.flight.is_some_and(|f| trace.posted_ok.contains(&f));
-            trace
-                .handovers
-                .push((rid, before, after, flag, saw_429, posted));
+            let wait_ms = self
+                .flight
+                .and_then(|f| trace.retry_ms.get(&f).copied())
+                .unwrap_or(0);
+            trace.handovers.push(Handover {
+                rid,
+                before,
+                after,
+                stall: flag,
+                saw_429,
+                posted,
+                posts,
+                at: now as u64,
+                wait_ms,
+            });
+        }
+        if let (Some(rid), true) = (give_up.clone(), step_applied) {
+            let posts = posts_of(&self.store, &rid);
+            let mut trace = self.trace.borrow_mut();
+            let at = trace.handovers.len();
+            trace.rl_giveups.push((rid, at, posts));
         }
         if let (Some((rid, before, cursor, total, state)), false) = (counted, reply.rollback) {
             let after = self
@@ -1430,6 +1488,15 @@ impl DiscordTransport for ChaosDiscord {
                 if status == 429 {
                     trace.saw_429.insert(*flight);
                     trace.last_429.insert(rid.clone(), now);
+                    // The wait a continuation is sent with: `retry_after`, in whole seconds.
+                    let retry_after = reply
+                        .as_ref()
+                        .ok()
+                        .and_then(|r| serde_json::from_str::<Value>(&r.body).ok())
+                        .and_then(|b| b["retry_after"].as_f64())
+                        .unwrap_or(0.0);
+                    let ms = (retry_after.max(0.0) * 1000.0).ceil() as u64;
+                    trace.retry_ms.insert(*flight, ms.div_ceil(1000) * 1000);
                 } else if (200..300).contains(&status) {
                     trace.last_ok_post.insert(rid.clone(), now);
                 }
@@ -1897,8 +1964,42 @@ const STUCK_LIMIT_MS: u64 = 270_000;
 /// then is in a loop.
 const HORIZON_MS: u64 = 8 * 3_600_000;
 const MAX_DELIVERIES: u64 = 40_000;
-/// Rate-limited handovers of one request at one job before the give-up (F6 step 4, STR-N13).
+/// Rate-limit windows of one request without a post before the give-up (F6 step 4, STR-N13).
 const MAX_STALLS: u32 = la_commu_core::flow::finalize_post::MAX_STALLS as u32;
+
+/// STR-N13's count of a request after `handovers` (F6 step 4): the rate-limit windows since its
+/// last post. A handover after a chunk that posted nothing is a stall (its step says so, or,
+/// over code that sends no such flag, its delivery met a 429, posted nothing and did not move
+/// the cursor). A stall opens a window as long as the `retry_after` its delivery met (none for
+/// the call budget), and a stall inside the window of the last one counted is the same 429 met
+/// again (a take-back after a lost answer or a failed send, a finalize taking over), not a new
+/// one. A post starts the count afresh. Returns the posted outcomes the count was kept with,
+/// the count, and the largest count reached.
+fn stall_windows(handovers: &[Handover], rid: &str) -> (usize, u32, u32) {
+    let flagged = handovers.iter().any(|h| h.stall.is_some());
+    let mut posts = 0usize;
+    let mut count = 0u32;
+    let mut window_end = 0u64;
+    let mut max = 0u32;
+    for h in handovers.iter().filter(|h| h.rid == rid) {
+        if h.posts != posts {
+            posts = h.posts;
+            count = 0;
+            window_end = 0;
+        }
+        let stall = if flagged {
+            h.stall == Some(true)
+        } else {
+            h.saw_429 && !h.posted && h.before == h.after
+        };
+        if stall && h.at >= window_end {
+            count += 1;
+            window_end = h.at + h.wait_ms;
+            max = max.max(count);
+        }
+    }
+    (posts, count, max)
+}
 
 /// A request's summary: the titles it lists and its notes.
 fn summary_of(patch: &Value) -> (BTreeSet<String>, String) {
@@ -2430,36 +2531,44 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
             ));
         }
     }
-    // A rate-limit livelock: more rate-limited handovers of one request at one job than the
-    // give-up allows, so the stall count was lost between finalizes. A handover is rate-limited
-    // when its step says so (`stall`), or, over code that sends no such flag, when its delivery
-    // met a 429, posted nothing and did not move the cursor.
-    let flagged = trace.handovers.iter().any(|h| h.3.is_some());
-    let mut stall_runs: BTreeMap<&str, (i64, u32)> = BTreeMap::new();
+    // STR-N13 holds per request since its last post (F6 step 4): the dispatch gives up at the
+    // MAX_STALLS-th rate-limit window without a post, whichever finalizes met the 429s, and
+    // never before. More windows than that is a rate-limit livelock (the count was lost between
+    // finalizes, or restarted without a post: a poison skip, a duplicate); a give-up after fewer
+    // is a stall counted twice (a 429 met again in its window, after a take-back or a lost step
+    // answer). `stall_run` is the most rate-limited handovers of one request at one job.
     let mut stall_run = 0u32;
-    let mut worst: Option<(String, i64, u32)> = None;
-    for (rid, before, after, flag, saw_429, posted) in &trace.handovers {
-        let stall = if flagged {
-            *flag == Some(true)
-        } else {
-            *saw_429 && !*posted && before == after
-        };
-        let run = stall_runs.entry(rid.as_str()).or_insert((-1, 0));
-        if run.0 != *after {
-            *run = (*after, 0);
+    let mut runs: BTreeMap<&str, (i64, u32)> = BTreeMap::new();
+    for h in &trace.handovers {
+        let run = runs.entry(h.rid.as_str()).or_insert((-1, 0));
+        if run.0 != h.after {
+            *run = (h.after, 0);
         }
+        let stall = h.stall == Some(true)
+            || (h.stall.is_none() && h.saw_429 && !h.posted && h.before == h.after);
         if stall {
             run.1 += 1;
-            if run.1 > stall_run {
-                stall_run = run.1;
-                worst = Some((rid.clone(), *after, run.1));
-            }
+            stall_run = stall_run.max(run.1);
         }
     }
-    if let Some((rid, cursor, n)) = worst.filter(|w| w.2 > MAX_STALLS) {
-        anomalies.push(format!(
-            "request {rid} handed over {n} rate-limited chunks at job {cursor} without moving on (the give-up comes after {MAX_STALLS}): a livelock"
-        ));
+    let mut windows_max = 0u32;
+    for id in [&id_a, &id_b] {
+        let (_, _, max) = stall_windows(&trace.handovers, id);
+        windows_max = windows_max.max(max);
+        if max > MAX_STALLS {
+            anomalies.push(format!(
+                "request {id} met {max} rate-limit windows without a post (the give-up comes after {MAX_STALLS}): a livelock"
+            ));
+        }
+    }
+    for (rid, at, posts) in &trace.rl_giveups {
+        let (kept, count, _) = stall_windows(&trace.handovers[..*at], rid);
+        let count = if kept == *posts { count } else { 0 };
+        if count < MAX_STALLS {
+            anomalies.push(format!(
+                "rate-limited give-up of {rid} after {count} rate-limit window(s) since its last post"
+            ));
+        }
     }
     if let Some(stopped) = &trace.stopped {
         anomalies.push(stopped.clone());
@@ -2491,8 +2600,11 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
         (sim.clock.now() - START_MS) / 1000
     );
     let stats = format!(
-        "{stats} undo_failed={undo_failed} dlq_giveups={} after_progress={} jobs_left={} stall_run={stall_run}",
-        trace.dlq_giveups, trace.dlq_giveups_after_progress, trace.dlq_giveup_jobs_left
+        "{stats} undo_failed={undo_failed} dlq_giveups={} after_progress={} jobs_left={} stall_run={stall_run} windows_max={windows_max} rl_giveups={}",
+        trace.dlq_giveups,
+        trace.dlq_giveups_after_progress,
+        trace.dlq_giveup_jobs_left,
+        trace.rl_giveups.len()
     );
     drop(trace);
     Run {

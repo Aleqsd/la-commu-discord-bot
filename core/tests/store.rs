@@ -4192,6 +4192,79 @@ fn stalls_are_counted_since_the_last_post_for_every_finalize_of_a_request() {
     assert_eq!(plan_stalls(&store, "420", &c8, later + 16_000), Some(4));
 }
 
+/// `/step {flush, handover, stall, wait_s}` by `lease`: the minted lease of the continuation.
+fn stall_wait(store: &Store<Sqlite>, rid: &str, lease: &str, wait_s: u32, now: i64) -> String {
+    match step(
+        store,
+        &StepRequest {
+            rid: rid.into(),
+            lease_id: lease.into(),
+            flush: true,
+            handover: true,
+            stall: true,
+            wait_s,
+            ..StepRequest::default()
+        },
+        now,
+    ) {
+        StepResponse::Ok { lease: Some(l), .. } => l,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn one_stall_is_counted_per_rate_limit_window() {
+    // F6 step 4: a stall's continuation waits Discord's `retry_after` (`wait_s`), and the Store
+    // counts no other stall inside that window: the same 429 met again by the sender's
+    // redelivery after a take-back (a lost answer, a failed send) or by another finalize that
+    // took over. A stall after the window counts; a post ends the stall and its window; a stall
+    // of the call budget (no wait) opens none.
+    let store = new_store();
+    ready_request(&store, "423", json!([{}, {}, {}]), T);
+    assert_eq!(plan_stalls(&store, "423", "m0", T), Some(0));
+    let window = T + 1_000 + 120_000;
+    let c1 = stall_wait(&store, "423", "m0", 120, T + 1_000);
+    // The sender takes the lease back 15 s later and meets the 429 again.
+    assert_eq!(plan_stalls(&store, "423", "m0", T + 16_000), Some(1));
+    let c2 = stall_wait(&store, "423", "m0", 120, T + 17_000);
+    assert_ne!(c1, c2);
+    assert_eq!(plan_stalls(&store, "423", &c2, window - 1), Some(1));
+    assert_eq!(
+        int(&store, "SELECT stall_until FROM requests WHERE id = '423'"),
+        window
+    );
+    // c2 meets it again just before the window ends: not counted; just after: counted.
+    let c3 = stall_wait(&store, "423", &c2, 60, window - 1);
+    assert_eq!(plan_stalls(&store, "423", &c3, window), Some(1));
+    let c4 = stall_wait(&store, "423", &c3, 60, window);
+    assert_eq!(plan_stalls(&store, "423", &c4, window + 1_000), Some(2));
+    // A post inside c4's window ends the stall: the next one counts at once.
+    reserve(
+        &store,
+        "423",
+        &c4,
+        0,
+        vec!["k0".into()],
+        None,
+        window + 2_000,
+    );
+    reserve(
+        &store,
+        "423",
+        &c4,
+        1,
+        vec!["k1".into()],
+        Some(posted("k0", 0, "• zero")),
+        window + 3_000,
+    );
+    let c5 = stall_wait(&store, "423", &c4, 60, window + 4_000);
+    assert_eq!(plan_stalls(&store, "423", &c5, window + 5_000), Some(1));
+    // The call budget's stalls have no window: each counts.
+    let c6 = stall_wait(&store, "423", &c5, 0, window + 64_000);
+    let c7 = stall_wait(&store, "423", &c6, 0, window + 65_000);
+    assert_eq!(plan_stalls(&store, "423", &c7, window + 66_000), Some(3));
+}
+
 #[test]
 fn a_dead_letter_after_progress_gets_a_retry_of_its_own() {
     // F10: the DLQ gives a request one more try per dead finalize, and closes it at the next

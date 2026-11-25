@@ -749,8 +749,18 @@ pub struct FakePage {
     pub chunks: Vec<Vec<u8>>,
     /// After the chunks, repeat this chunk forever.
     pub endless: Option<Vec<u8>>,
-    /// Sleep before each chunk.
+    /// Sleep before each chunk, and before the end of the body.
     pub chunk_delay_ms: u64,
+    /// After the chunks, the read fails with this error instead of ending: a connection lost
+    /// mid-body, or the runtime's answer for a body cut short by an abort.
+    pub fail: Option<TransportError>,
+}
+
+/// One `PageBody::read` call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BodyRead {
+    pub limit: usize,
+    pub size_hint: usize,
 }
 
 pub fn html(body: &str) -> FakePage {
@@ -789,6 +799,10 @@ pub struct FakePages {
     pages: PageMap,
     pub requests: Rc<RefCell<Vec<PageRequest>>>,
     pub chunks_pulled: Rc<Cell<usize>>,
+    /// Every body read, in order.
+    pub body_reads: Rc<RefCell<Vec<BodyRead>>>,
+    /// Bodies whose stream was cancelled: dropped unread, or cut at the read limit.
+    pub cancelled: Rc<Cell<usize>>,
     pub aborted: Rc<Cell<bool>>,
 }
 
@@ -823,25 +837,40 @@ pub struct FakeBody {
     chunks: VecDeque<Vec<u8>>,
     endless: Option<Vec<u8>>,
     delay_ms: u64,
+    fail: Option<TransportError>,
     pulled: Rc<Cell<usize>>,
+    reads: Rc<RefCell<Vec<BodyRead>>>,
+    cancelled: Rc<Cell<usize>>,
 }
 
 impl PageBody for FakeBody {
-    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, TransportError> {
-        if self.delay_ms > 0 {
-            self.clock.sleep(self.delay_ms).await;
-        }
-        let chunk = match self.chunks.pop_front() {
-            Some(c) => Some(c),
-            None => self.endless.clone(),
-        };
-        if chunk.is_some() {
+    /// The port's contract over the scripted chunks: one read per chunk, the bytes cut at
+    /// `limit` with the rest of the stream cancelled, and `fail` in place of the end.
+    async fn read(mut self, limit: usize, size_hint: usize) -> Result<BodyBytes, TransportError> {
+        self.reads.borrow_mut().push(BodyRead { limit, size_hint });
+        let mut out = BodyBytes::default();
+        while out.bytes.len() < limit {
+            if self.delay_ms > 0 {
+                self.clock.sleep(self.delay_ms).await;
+            }
+            let Some(chunk) = self.chunks.pop_front().or_else(|| self.endless.clone()) else {
+                return match self.fail.take() {
+                    Some(error) => Err(error),
+                    None => Ok(out),
+                };
+            };
             self.pulled.set(self.pulled.get() + 1);
+            out.reads += 1;
+            let room = limit - out.bytes.len();
+            out.bytes.extend_from_slice(&chunk[..chunk.len().min(room)]);
         }
-        Ok(chunk)
+        self.cancelled.set(self.cancelled.get() + 1);
+        Ok(out)
     }
 
-    fn cancel(self) {}
+    fn cancel(self) {
+        self.cancelled.set(self.cancelled.get() + 1);
+    }
 }
 
 impl PageClient for FakePages {
@@ -870,7 +899,10 @@ impl PageClient for FakePages {
                 chunks: page.chunks.into(),
                 endless: page.endless,
                 delay_ms: page.chunk_delay_ms,
+                fail: page.fail,
                 pulled: self.chunks_pulled.clone(),
+                reads: self.body_reads.clone(),
+                cancelled: self.cancelled.clone(),
             },
         ))
     }

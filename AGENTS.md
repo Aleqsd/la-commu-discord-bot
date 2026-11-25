@@ -36,7 +36,9 @@
 - `npm test` (`cargo test --workspace`), `cargo fmt --all --check`,
   `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo clippy -p la-commu-discord-bot --target wasm32-unknown-unknown -- -D warnings`.
-- `npm run dry-run` builds the Worker with worker-build and checks the bundle without uploading.
+- `npm run dry-run` builds the Worker with worker-build, checks the bundle without uploading, then checks that no wasm
+  function body exceeds 120 KB (`bench/wasm-functions.mjs`: V8 compiles a function whole on its first call, so the
+  queue flows are boxed apart in `core::flow::consume`).
 - `npm run dev` runs `wrangler dev` locally (DO and queues local). Use `.dev.vars` (from `.dev.vars.example`), the key
   from `node scripts/dev-interaction.mjs keygen`, `node scripts/openai-stub.mjs`, `DEV_MODE=1` and
   `DISCORD_DRY_RUN=1`, then `node scripts/dev-interaction.mjs send status|preview|post …`.

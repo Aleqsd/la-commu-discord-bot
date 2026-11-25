@@ -135,7 +135,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p la-commu-discord-bot --target wasm32-unknown-unknown -- -D warnings
 npm run bench               # extraction benchmark gate (run on a quiet machine)
-npm run dry-run             # wrangler deploy --dry-run --outdir dist
+npm run dry-run             # wrangler deploy --dry-run --outdir dist, then no wasm function over 120 KB
 ```
 
 The tests cover every Python test of the old bot plus the new behaviour (Store state machine over real SQLite, the

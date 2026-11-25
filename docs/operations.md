@@ -48,7 +48,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p la-commu-discord-bot --target wasm32-unknown-unknown -- -D warnings
 cargo test --workspace
 npm run bench                            # gate 5.7.1 (quiet machine)
-npm run dry-run                          # wrangler deploy --dry-run --outdir dist
+npm run dry-run                          # wrangler deploy --dry-run --outdir dist, then no wasm function over 120 KB
 ```
 
 The real-page parity check (gate 5.7.3) runs `tools/compare_extract.py` from a worktree of the `python-final` tag.

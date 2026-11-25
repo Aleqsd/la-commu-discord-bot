@@ -268,6 +268,22 @@ pub fn new_store() -> Store<Sqlite> {
     Store::open(Sqlite::memory()).unwrap().0
 }
 
+/// A database loaded from an SQL dump (a fixture written by older code), not yet opened by the
+/// Store.
+pub fn sqlite_from_dump(dump: &str) -> Sqlite {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(dump).unwrap();
+    Sqlite::new(conn)
+}
+
+/// The `-- now_ms=` header of an SQL dump fixture: the clock when it was written.
+pub fn dump_now_ms(dump: &str) -> u64 {
+    dump.lines()
+        .find_map(|l| l.strip_prefix("-- now_ms="))
+        .and_then(|v| v.trim().parse().ok())
+        .expect("a -- now_ms= line")
+}
+
 /// Runs one Store route the way the Durable Object does (`src/glue/store_do.rs`, design 2.1):
 /// inside one transaction, rolled back when the route failed (`StoreReply::rollback`) and
 /// committed otherwise.
@@ -301,8 +317,13 @@ pub struct FakeStore {
 
 impl FakeStore {
     pub fn new(clock: Clock) -> FakeStore {
+        FakeStore::over(clock, new_store())
+    }
+
+    /// The port over an existing store (a database written by older code, for instance).
+    pub fn over(clock: Clock, store: Store<Sqlite>) -> FakeStore {
         FakeStore {
-            store: Rc::new(new_store()),
+            store: Rc::new(store),
             clock,
             calls: Rc::default(),
             fail: Rc::default(),
@@ -935,7 +956,13 @@ impl World {
     }
 
     pub fn with_config(config: Config) -> World {
-        let clock = Clock::new(START_MS);
+        World::with_store(config, new_store(), START_MS)
+    }
+
+    /// A world over an existing store (a database written by older code), its clock at
+    /// `now_ms`.
+    pub fn with_store(config: Config, store: Store<Sqlite>, now_ms: u64) -> World {
+        let clock = Clock::new(now_ms);
         let discord = FakeDiscord::default();
         discord.add_channel("1", GUILD, "art-jobs");
         discord.add_channel("2", GUILD, "dev-jobs");
@@ -943,7 +970,7 @@ impl World {
             pages: FakePages::new(clock.clone()),
             openai: FakeOpenAi::default(),
             discord,
-            store: FakeStore::new(clock.clone()),
+            store: FakeStore::over(clock.clone(), store),
             queues: FakeQueues::new(clock.clone()),
             logs: Logs::default(),
             isolate: Rc::default(),

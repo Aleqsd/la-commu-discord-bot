@@ -17,8 +17,9 @@ use crate::queue_msg::{SourceKind, TimerStage};
 use crate::store_api::*;
 use crate::{budget, history, limits, messages, snowflake};
 
-/// The schema version this code writes.
-pub const SCHEMA_VERSION: i64 = 1;
+/// The schema version this code writes. Version 2 added the `requests` columns of
+/// [`ADDED_REQUEST_COLUMNS`].
+pub const SCHEMA_VERSION: i64 = 2;
 /// Lease length taken by `/plan` and renewed by `/step`.
 pub const LEASE_MS: i64 = 180_000;
 /// Lease taken by the interim timer. Design F9 serializes the interim and final PATCHes with
@@ -56,12 +57,29 @@ const SCHEMA: [&str; 10] = [
     "CREATE TABLE IF NOT EXISTS history (key TEXT PRIMARY KEY, state INTEGER NOT NULL, owner TEXT, created_ms INTEGER NOT NULL) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS rate_stamps (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, stamp_ms INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS rate_stamps_user ON rate_stamps(user_id, stamp_ms)",
-    "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('post','preview','probe')), guild_id TEXT NOT NULL, user_id TEXT NOT NULL, app_id TEXT NOT NULL, token TEXT NOT NULL, created_ms INTEGER NOT NULL, stamp_id INTEGER, pre_issues TEXT NOT NULL, sources_total INTEGER NOT NULL, sources_ended INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, jobs_found INTEGER NOT NULL DEFAULT 0, jobs_total INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0, outcomes TEXT NOT NULL DEFAULT '', lease_id TEXT, lease_until INTEGER NOT NULL DEFAULT 0, plan_open INTEGER NOT NULL DEFAULT 0, plan_cursor INTEGER NOT NULL DEFAULT -1, cursor_crashes INTEGER NOT NULL DEFAULT 0, interim_sent INTEGER NOT NULL DEFAULT 0, dlq_finalizes INTEGER NOT NULL DEFAULT 0, closed_ms INTEGER) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('post','preview','probe')), guild_id TEXT NOT NULL, user_id TEXT NOT NULL, app_id TEXT NOT NULL, token TEXT NOT NULL, created_ms INTEGER NOT NULL, stamp_id INTEGER, pre_issues TEXT NOT NULL, sources_total INTEGER NOT NULL, sources_ended INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, jobs_found INTEGER NOT NULL DEFAULT 0, jobs_total INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0, outcomes TEXT NOT NULL DEFAULT '', lease_id TEXT, lease_until INTEGER NOT NULL DEFAULT 0, plan_open INTEGER NOT NULL DEFAULT 0, plan_cursor INTEGER NOT NULL DEFAULT -1, cursor_crashes INTEGER NOT NULL DEFAULT 0, interim_sent INTEGER NOT NULL DEFAULT 0, dlq_finalizes INTEGER NOT NULL DEFAULT 0, closed_ms INTEGER, lease_prev TEXT, dlq_spared INTEGER NOT NULL DEFAULT 0, dlq_last TEXT) WITHOUT ROWID",
     "CREATE INDEX IF NOT EXISTS requests_created ON requests(created_ms)",
     "CREATE TABLE IF NOT EXISTS sources (request_id TEXT NOT NULL, idx INTEGER NOT NULL, url TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('page','image')), host_key TEXT NOT NULL, status TEXT NOT NULL, claimed_by INTEGER, fetch_starts INTEGER NOT NULL DEFAULT 0, parse_starts INTEGER NOT NULL DEFAULT 0, issues TEXT NOT NULL DEFAULT '[]', retryable INTEGER NOT NULL DEFAULT 0, job_count INTEGER NOT NULL DEFAULT 0, jobs TEXT, PRIMARY KEY (request_id, idx)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS pages (request_id TEXT NOT NULL, idx INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY (request_id, idx)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS channels (guild_id TEXT NOT NULL, team TEXT NOT NULL, channel_id TEXT NOT NULL, name TEXT NOT NULL, verified_ms INTEGER NOT NULL, PRIMARY KEY (guild_id, team)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS budget (day TEXT PRIMARY KEY, sources INTEGER NOT NULL DEFAULT 0, rows_est INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID",
+];
+
+/// The `requests` columns added after version 1 (they end the `CREATE TABLE` above). A database
+/// created by an older version gets each missing one with `ALTER TABLE … ADD COLUMN`, so the
+/// upgrade is additive and idempotent: no row is rewritten, and older code, which names its
+/// columns, ignores them (design 2.1, a rollback keeps working).
+///
+/// - `lease_prev`: the holder that handed the request over to the current (minted) lease; it may
+///   take the lease back while that continuation has not started.
+/// - `dlq_spared`: dead finalize letters given one more try without being counted, because
+///   another id held a live lease.
+/// - `dlq_last`: `retry {id}` or `gave_up {id}`, the counted dead letter's answer, repeated when
+///   the same dead letter comes again.
+pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 3] = [
+    ("lease_prev", "TEXT"),
+    ("dlq_spared", "INTEGER NOT NULL DEFAULT 0"),
+    ("dlq_last", "TEXT"),
 ];
 
 /// The DO's answer to one route.
@@ -236,6 +254,10 @@ pub struct Store<S: Sql> {
 impl<S: Sql> Store<S> {
     /// Creates or migrates the schema (additive only). Returns the WARNING lines (a newer stored
     /// schema version, m16).
+    ///
+    /// The added columns are looked up on every start rather than trusted to the stored
+    /// version, so an upgrade that stopped half-way resumes, and a database that a newer version
+    /// already upgraded is left alone.
     pub fn open(sql: S) -> Result<(Store<S>, Vec<String>), SqlError> {
         let store = Store {
             sql,
@@ -244,6 +266,21 @@ impl<S: Sql> Store<S> {
         let mut warnings = Vec::new();
         for statement in SCHEMA {
             store.sql.exec(statement, &[])?;
+        }
+        let present: Vec<String> = store
+            .sql
+            .exec("PRAGMA table_info(requests)", &[])?
+            .rows
+            .iter()
+            .filter_map(|r| r.get(1).and_then(SqlValue::as_str).map(str::to_string))
+            .collect();
+        for (name, declaration) in ADDED_REQUEST_COLUMNS {
+            if !present.iter().any(|c| c == name) {
+                store.sql.exec(
+                    &format!("ALTER TABLE requests ADD COLUMN {name} {declaration}"),
+                    &[],
+                )?;
+            }
         }
         let rows = store
             .sql

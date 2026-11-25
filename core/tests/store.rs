@@ -1650,14 +1650,14 @@ fn reopening_with_a_newer_version_warns() {
             Store::open(Sqlite::new(rusqlite::Connection::open(&path).unwrap())).unwrap();
         store
             .sql()
-            .exec("UPDATE meta SET v = '2' WHERE k = 'schema_version'", &[])
+            .exec("UPDATE meta SET v = '3' WHERE k = 'schema_version'", &[])
             .unwrap();
     }
     let (store, warnings) =
         Store::open(Sqlite::new(rusqlite::Connection::open(&path).unwrap())).unwrap();
     assert_eq!(
         warnings,
-        ["⚠️ Store schema v2 is newer than this code (v1)"]
+        ["⚠️ Store schema v3 is newer than this code (v2)"]
     );
     // It still works.
     assert!(matches!(

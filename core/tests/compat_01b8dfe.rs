@@ -1,0 +1,401 @@
+//! The deployed code (01b8dfe) left data behind: its Store database (schema v1, the imported
+//! history, requests in every state, rate stamps, leases) and queue messages in flight during a
+//! redeploy. `fixtures/store-01b8dfe.sql` and `fixtures/wire-01b8dfe.json` were written by that
+//! code itself; this code must upgrade the database in place (additive, idempotent, no row
+//! rewritten) and carry every request and message on to its normal end.
+
+mod common;
+
+use std::collections::BTreeSet;
+
+use common::world::*;
+use la_commu_core::flow::Disposition;
+use la_commu_core::io::{QueueName, Sql, SqlValue};
+use la_commu_core::queue_msg::{Message, TimerStage};
+use la_commu_core::store::{Store, ADDED_REQUEST_COLUMNS, SCHEMA_VERSION};
+use la_commu_core::store_api::*;
+use serde_json::{json, Value};
+
+const DUMP: &str = include_str!("fixtures/store-01b8dfe.sql");
+const WIRE: &str = include_str!("fixtures/wire-01b8dfe.json");
+
+/// The `requests` columns of schema v1, as 01b8dfe wrote them.
+const V1_REQUEST_COLUMNS: &str = "id, kind, guild_id, user_id, app_id, token, created_ms, stamp_id, pre_issues, sources_total, sources_ended, state, jobs_found, jobs_total, cursor, outcomes, lease_id, lease_until, plan_open, plan_cursor, cursor_crashes, interim_sent, dlq_finalizes, closed_ms";
+
+fn wire() -> Value {
+    serde_json::from_str(WIRE).unwrap()
+}
+
+fn named(key: &str) -> String {
+    wire()["named"][key].as_str().unwrap().to_string()
+}
+
+fn rows(sql: &Sqlite, query: &str) -> Vec<String> {
+    let mut out: Vec<String> = sql
+        .exec(query, &[])
+        .unwrap()
+        .rows
+        .iter()
+        .map(|r| format!("{r:?}"))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Every row 01b8dfe wrote, through the columns it knew.
+fn v1_snapshot(sql: &Sqlite) -> Vec<Vec<String>> {
+    vec![
+        rows(sql, "SELECT * FROM history"),
+        rows(sql, "SELECT * FROM rate_stamps"),
+        rows(sql, &format!("SELECT {V1_REQUEST_COLUMNS} FROM requests")),
+        rows(sql, "SELECT * FROM sources"),
+        rows(sql, "SELECT * FROM pages"),
+        rows(sql, "SELECT * FROM channels"),
+        rows(sql, "SELECT * FROM budget"),
+        rows(sql, "SELECT * FROM meta WHERE k != 'schema_version'"),
+    ]
+}
+
+fn column_names(sql: &Sqlite) -> Vec<String> {
+    sql.exec("PRAGMA table_info(requests)", &[])
+        .unwrap()
+        .rows
+        .iter()
+        .map(|r| r[1].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// A world over the upgraded 01b8dfe database, its clock where the recording stopped.
+fn world() -> World {
+    let (store, warnings) = Store::open(sqlite_from_dump(DUMP)).unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    World::with_store(
+        test_config(&[("MAX_JOBS_PER_SOURCE", "80")]),
+        store,
+        dump_now_ms(DUMP),
+    )
+}
+
+/// Queues a recorded body under its recorded message id, due now.
+fn enqueue(w: &World, queue: QueueName, id: &str, body: &str) {
+    w.queues.pending.borrow_mut().push_back(Queued {
+        queue,
+        body: body.to_string(),
+        due_ms: w.clock.now(),
+        id: id.to_string(),
+        attempts: 0,
+        dlq: false,
+    });
+}
+
+fn state(w: &World, rid: &str) -> String {
+    w.state(rid)
+}
+
+fn nonces_of(w: &World, rid: &str) -> Vec<String> {
+    let prefix = la_commu_core::snowflake::nonce(rid, 0);
+    let prefix = prefix.split('-').next().unwrap().to_string();
+    w.discord
+        .all_posts()
+        .iter()
+        .filter_map(|p| p["nonce"].as_str().map(str::to_string))
+        .filter(|n| n.starts_with(&format!("{prefix}-")))
+        .collect()
+}
+
+#[test]
+fn a_database_written_by_01b8dfe_is_upgraded_in_place() {
+    // Design 2.1: the schema only grows. The upgrade adds the new columns with their defaults
+    // and the version, and leaves every row 01b8dfe wrote as it was: the imported history above
+    // all. The database is a file here, so that the object can be started again over it.
+    let path = std::env::temp_dir().join(format!("lacommu-compat-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(DUMP)
+        .unwrap();
+    let open = || Sqlite::new(rusqlite::Connection::open(&path).unwrap());
+    let raw = open();
+    let before = v1_snapshot(&raw);
+    let columns_before = column_names(&raw);
+    assert_eq!(columns_before.len(), 24);
+    assert!(before[0].len() > 30, "the history fixture is loaded");
+    let (store, warnings) = Store::open(raw).unwrap();
+    assert!(warnings.is_empty());
+    let sql = store.sql();
+    assert_eq!(v1_snapshot(sql), before);
+    let mut expected = columns_before.clone();
+    expected.extend(
+        ADDED_REQUEST_COLUMNS
+            .iter()
+            .map(|(name, _)| name.to_string()),
+    );
+    assert_eq!(column_names(sql), expected);
+    let version = |sql: &Sqlite| {
+        sql.exec("SELECT v FROM meta WHERE k = 'schema_version'", &[])
+            .unwrap()
+            .rows[0][0]
+            .clone()
+    };
+    assert_eq!(version(sql), SqlValue::Text(SCHEMA_VERSION.to_string()));
+    // The old rows read the defaults.
+    assert_eq!(
+        rows(
+            sql,
+            "SELECT COUNT(*) FROM requests WHERE lease_prev IS NULL AND dlq_spared = 0 AND dlq_last IS NULL"
+        ),
+        rows(sql, "SELECT COUNT(*) FROM requests")
+    );
+    drop(store);
+    // The next start of the object finds everything in place: nothing is added twice.
+    let (reopened, warnings) = Store::open(open()).unwrap();
+    assert!(warnings.is_empty());
+    assert_eq!(column_names(reopened.sql()), expected);
+    assert_eq!(v1_snapshot(reopened.sql()), before);
+    drop(reopened);
+    let _ = std::fs::remove_file(&path);
+    // A half-done upgrade (one column added, the version not yet bumped) is completed.
+    let partial = sqlite_from_dump(DUMP);
+    partial
+        .exec("ALTER TABLE requests ADD COLUMN lease_prev TEXT", &[])
+        .unwrap();
+    let (store, _) = Store::open(partial).unwrap();
+    assert_eq!(column_names(store.sql()), expected);
+    assert_eq!(
+        version(store.sql()),
+        SqlValue::Text(SCHEMA_VERSION.to_string())
+    );
+}
+
+#[test]
+fn requests_left_by_01b8dfe_run_to_their_end() {
+    let w = world();
+    let ra = named("ra");
+    let wire = wire();
+    let sender = &wire["named"]["sender"];
+    let continuation = &wire["named"]["continuation"];
+    // ra was handed over to cont-1 by 01b8dfe. Its sender, delivered again, waits: a handover
+    // recorded by the old code names no previous holder, so nothing can take the lease back.
+    enqueue(
+        &w,
+        QueueName::Dispatch,
+        sender["id"].as_str().unwrap(),
+        sender["body"].as_str().unwrap(),
+    );
+    let (_, d) = w.step().unwrap();
+    assert_eq!(d, Disposition::Ack);
+    assert!(w
+        .logs
+        .contains(&format!("⏳ Request {ra} is being finalized elsewhere")));
+    assert!(w.discord.all_posts().is_empty());
+    // Its continuation, sent by 01b8dfe, posts the last 12 jobs and the summary of all 40.
+    enqueue(
+        &w,
+        QueueName::Dispatch,
+        continuation["id"].as_str().unwrap(),
+        continuation["body"].as_str().unwrap(),
+    );
+    w.drain_for(1_000);
+    let nonces = nonces_of(&w, &ra);
+    let unique: BTreeSet<&String> = nonces.iter().collect();
+    assert_eq!((nonces.len(), unique.len()), (12, 12));
+    assert_eq!(state(&w, &ra), "closed");
+    let summary = w.last_patch().unwrap()["embeds"][0].clone();
+    assert_eq!(summary["fields"][0]["value"], "40");
+    assert_eq!(summary["description"].as_str().unwrap().lines().count(), 40);
+    let committed = (0..40)
+        .filter(|i| {
+            w.store.int(&format!(
+                "SELECT COUNT(*) FROM history WHERE key = 'https://jobs.example.com/{i}' AND state = 1"
+            )) == 1
+        })
+        .count();
+    assert_eq!(committed, 40);
+    w.drain();
+    assert_eq!(nonces_of(&w, &ra).len(), 12);
+
+    // re: dispatching under msg-777, job 0 reserved (maybe posted). Another finalize waits for
+    // the lease, then takes over and posts job 0 again under the same nonce (Discord dedupes it).
+    let re = named("re");
+    run(
+        &w.clock,
+        la_commu_core::io::QueueApi::send(
+            &w.queues,
+            QueueName::Dispatch,
+            vec![Message::finalize(&re).outgoing(0)],
+        ),
+    )
+    .unwrap();
+    w.drain();
+    assert_eq!(state(&w, &re), "closed");
+    let re_nonces = nonces_of(&w, &re);
+    assert_eq!(re_nonces.len(), 3);
+    assert!(re_nonces[0].ends_with("-0"));
+
+    // rd (ready), rf (dispatching, its lease released by the DLQ) and rh (a ready preview) are
+    // finalized; rg is closed and stays so.
+    for rid in ["rd", "rf", "rh", "rg"] {
+        let rid = named(rid);
+        run(
+            &w.clock,
+            la_commu_core::io::QueueApi::send(
+                &w.queues,
+                QueueName::Dispatch,
+                vec![Message::finalize(&rid).outgoing(0)],
+            ),
+        )
+        .unwrap();
+    }
+    w.drain();
+    for rid in ["rd", "rf", "rh", "rg"] {
+        assert_eq!(state(&w, &named(rid)), "closed", "{rid}");
+    }
+    assert_eq!(nonces_of(&w, &named("rd")).len(), 2);
+    assert_eq!(nonces_of(&w, &named("rf")).len(), 1);
+    assert!(nonces_of(&w, &named("rg")).is_empty());
+    assert!(w
+        .discord
+        .patches()
+        .iter()
+        .any(|p| p["embeds"][0]["title"] == "🧪 Job preview"));
+}
+
+#[test]
+fn timers_and_sources_left_by_01b8dfe_run_to_their_end() {
+    let w = world();
+    let wire = wire();
+    // rc2's summary timer took the interim lease, then its `/interim_done` failed. Its
+    // redelivery (same message id, so the same holder) sends the interim message, records it,
+    // and schedules the hard stop.
+    let rc2 = named("rc2");
+    let timer = &wire["named"]["timer_rc2"];
+    enqueue(
+        &w,
+        QueueName::Timers,
+        timer["id"].as_str().unwrap(),
+        timer["body"].as_str().unwrap(),
+    );
+    let (_, d) = w.step().unwrap();
+    assert_eq!(d, Disposition::Ack);
+    assert!(w
+        .discord
+        .patches()
+        .iter()
+        .any(|p| p["embeds"][0]["title"] == "⏳ Job posting in progress"));
+    assert_eq!(
+        w.store.int(&format!(
+            "SELECT interim_sent FROM requests WHERE id = '{rc2}'"
+        )),
+        1
+    );
+    // rc1's hard stop, as 01b8dfe queued it: at T0 + 2 h both pages are abandoned and the
+    // request ends with its error card.
+    let rc1 = named("rc1");
+    let hard = wire["queue_messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| {
+            m["body"]
+                .as_str()
+                .is_some_and(|b| b.contains(&rc1) && b.contains("\"hard\""))
+        })
+        .expect("rc1's hard timer")["body"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    w.clock.set(START_MS + 120 * 60_000);
+    enqueue(&w, QueueName::Timers, "msg-hard", &hard);
+    w.drain_for(60_000);
+    assert_eq!(state(&w, &rc1), "closed");
+    assert!(w.logs.contains(&format!(
+        "⏰ Request {rc1}: 2 source(s) did not finish by the hard deadline"
+    )));
+    // rb's page was stored by 01b8dfe's fetch phase: the recorded parse message reads it.
+    let rb = named("rb");
+    let parse = wire["queue_messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| {
+            m["body"]
+                .as_str()
+                .is_some_and(|b| b.contains(&rb) && b.contains("\"t\":\"parse\""))
+        })
+        .expect("rb's parse")["body"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    w.openai.push(openai_jobs(json!([{
+        "job_title": "Rb 0", "company_name": "Pixel Forge", "team": "art", "job_url": "https://jobs.example.com/rb0"
+    }])));
+    enqueue(&w, QueueName::Sources, "msg-parse", &parse);
+    let (_, d) = w.step().unwrap();
+    assert_eq!(d, Disposition::Ack);
+    assert_eq!(
+        w.store.text(&format!(
+            "SELECT status FROM sources WHERE request_id = '{rb}' AND idx = 0"
+        )),
+        "done"
+    );
+    assert!(w.openai.prompts()[0].contains("Jobs on a"));
+    let _ = TimerStage::Hard;
+}
+
+#[test]
+fn queue_messages_of_01b8dfe_decode_to_the_same_bodies() {
+    // A message in flight during the redeploy is read by this code. The format did not move:
+    // each body decodes, and encodes back to the same bytes.
+    let wire = wire();
+    let messages = wire["queue_messages"].as_array().unwrap();
+    assert!(messages.len() >= 20);
+    let mut kinds = BTreeSet::new();
+    for m in messages {
+        let body = m["body"].as_str().unwrap();
+        let decoded = Message::decode(body).unwrap_or_else(|e| panic!("{body}: {e}"));
+        assert_eq!(decoded.outgoing(0).body, body);
+        assert_eq!(
+            format!("{:?}", decoded.queue()),
+            m["queue"].as_str().unwrap()
+        );
+        kinds.insert(decoded.kind());
+    }
+    assert_eq!(
+        kinds.into_iter().collect::<Vec<_>>(),
+        ["cpu_probe", "fetch", "finalize", "parse", "timer"]
+    );
+    // The Store's side of the deploy: requests an 01b8dfe Worker sends, answers an 01b8dfe
+    // Store gives.
+    let requests = &wire["store_requests"];
+    let step: StepRequest = serde_json::from_value(requests["step_take_back"].clone()).unwrap();
+    assert!(step.lease_to.is_some());
+    let _: StepRequest = serde_json::from_value(requests["step_handover"].clone()).unwrap();
+    let abort: AbortAdmission =
+        serde_json::from_value(requests["abort_admission"].clone()).unwrap();
+    assert_eq!(abort.stamp_id, Some(4));
+    let _: AbortAdmission =
+        serde_json::from_value(requests["abort_admission_lost"].clone()).unwrap();
+    for key in ["dlq_finalize", "dlq_continuation", "dlq_timer"] {
+        let _: DlqRequest = serde_json::from_value(requests[key].clone()).unwrap();
+    }
+    let answers = &wire["store_answers"];
+    assert!(matches!(
+        serde_json::from_value::<AdmitResponse>(answers["admitted"].clone()).unwrap(),
+        AdmitResponse::Admitted {
+            stamp_id: Some(9),
+            ..
+        }
+    ));
+    assert!(matches!(
+        serde_json::from_value::<AdmitResponse>(answers["admitted_empty"].clone()).unwrap(),
+        AdmitResponse::AdmittedEmpty {
+            stamp_id: Some(10),
+            ..
+        }
+    ));
+    let _: AbortResponse = serde_json::from_value(answers["abort_kept"].clone()).unwrap();
+    let gave_up: DlqResponse = serde_json::from_value(answers["dlq_gave_up"].clone()).unwrap();
+    assert!(gave_up.gave_up);
+    let _: StepResponse = serde_json::from_value(answers["step_handover"].clone()).unwrap();
+    let _: PlanResponse = serde_json::from_value(answers["plan_busy"].clone()).unwrap();
+}

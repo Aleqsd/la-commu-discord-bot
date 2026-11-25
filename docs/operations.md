@@ -286,6 +286,12 @@ from …" in both bots; posters (`image:`) of those offers work.
 never changes after the first deploy; DO data is unaffected and the additive-schema rule keeps old code working (a
 newer stored schema only logs `⚠️ Store schema v{n} is newer than this code`).
 
+Schema v2 added three columns to `requests` (`lease_prev`, `dlq_spared`, `dlq_last`). The first start of the Store
+after the deploy adds any that are missing with `ALTER TABLE … ADD COLUMN` (checked on every start, so a half-done
+upgrade completes and nothing is added twice); no row is rewritten, and the history is untouched. Code of schema v1
+(the first deploy, `01b8dfe`) names its columns and ignores the new ones: after a rollback to it, each start of the
+Store logs `⚠️ Store schema v2 is newer than this code (v1)` and everything else works as before.
+
 **Queued messages** keep their format (`v: 1`) across versions.
 
 ## 10. Local development

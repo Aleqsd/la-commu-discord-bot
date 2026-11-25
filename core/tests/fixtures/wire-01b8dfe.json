@@ -1,0 +1,271 @@
+{
+  "note": "Bodies produced by the deployed code (01b8dfe): queue messages sent by its flows (source flow) or built by its constructors (source direct), the messages of store-01b8dfe.sql (named), Store request bodies its Worker sends and answers its Store gives.",
+  "commit": "01b8dfebe47f91c2dc02706691495bdb5b5d25dd",
+  "named": {
+    "busy_copy": {
+      "body": "{\"t\":\"finalize\",\"v\":1,\"rid\":\"1574759741521920003\",\"stalls\":0}",
+      "id": "msg-12"
+    },
+    "continuation": {
+      "body": "{\"t\":\"finalize\",\"v\":1,\"rid\":\"1574759741521920003\",\"lease\":\"cont-1\",\"stalls\":0}",
+      "id": "msg-11"
+    },
+    "ra": "1574759741521920003",
+    "rb": "1574759741521920004",
+    "rc1": "1574756469964800001",
+    "rc2": "1574756469964800002",
+    "rd": "1574759741521920005",
+    "re": "1574759741521920006",
+    "rf": "1574759741521920007",
+    "rg": "1574759741521920008",
+    "rh": "1574759741521920009",
+    "ri": "1574759741521920010",
+    "sender": {
+      "body": "{\"t\":\"finalize\",\"v\":1,\"rid\":\"1574759741521920003\",\"stalls\":0}",
+      "id": "msg-10"
+    },
+    "timer_rc2": {
+      "body": "{\"t\":\"timer\",\"v\":1,\"rid\":\"1574756469964800002\",\"stage\":\"summary\"}",
+      "id": "msg-4"
+    }
+  },
+  "queue_messages": [
+    {
+      "body": "{\"t\":\"timer\",\"v\":1,\"rid\":\"1574756469964800001\",\"stage\":\"summary\"}",
+      "delay_s": 780,
+      "queue": "Timers",
+      "source": "flow"
+    },
+    {
+      "body": "{\"t\":\"fetch\",\"v\":1,\"rid\":\"1574756469964800001\",\"idx\":0,\"url\":\"https://slow-a.example.com/jobs\"}",
+      "delay_s": 0,
+      "queue": "Sources",
+      "source": "flow"
+    },
+    {
+      "body": "{\"t\":\"fetch\",\"v\":1,\"rid\":\"1574756469964800001\",\"idx\":1,\"url\":\"https://slow-b.example.com/jobs\"}",
+      "delay_s": 0,
+      "queue": "Sources",
+      "source": "flow"
+    },
+    {
+      "body": "{\"t\":\"timer\",\"v\":1,\"rid\":\"1574756469964800002\",\"stage\":\"summary\"}",
+      "delay_s": 780,
+      "queue": "Timers",
+      "source": "flow"
+    },
+    {
+      "body": "{\"t\":\"fetch\",\"v\":1,\"rid\":\"1574756469964800002\",\"idx\":0,\"url\":\"https://slow-c.example.com/jobs\"}",
+      "delay_s": 0,
+      "queue": "Sources",
+      "source": "flow"
+    },
+    {
+      "body": "{\"t\":\"fetch\",\"v\":1,\"rid\":\"1574756469964800002\",\"idx\":1,\"url\":\"https://slow-d.example.com/jobs\"}",
+      "delay_s": 0,
+      "queue": "Sources",
+      "source": "flow"
+    },
+    {
+      "body": "{\"t\":\"timer\",\"v\":1,\"rid\":\"1574756469964800001\",\"stage\":\"hard\"}",
+      "delay_s": 6420,
+      "queue": "Timers",
+      "source": "flow"
+    },
+    {
+      "body": "{\"t\":\"timer\",\"v\":1,\"rid\":\"1574759741521920003\",\"stage\":\"summary\"}",
+      "delay_s": 780,
+      "queue": "Timers",
+      "source": "flow"
+    },
+    {
+      "body": "{\"t\":\"parse\",\"v\":1,\"rid\":\"1574759741521920003\",\"idx\":0,\"url\":\"https://cdn.example.com/bulk.png\",\"kind\":\"image\",\"try\":1}",
+      "delay_s": 0,
+      "queue": "Sources",
+      "source": "flow"
+    },
+    {
+      "body": "{\"t\":\"finalize\",\"v\":1,\"rid\":\"1574759741521920003\",\"stalls\":0}",
+      "delay_s": 0,
+      "queue": "Dispatch",
+      "source": "flow"
+    },
+    {
+      "body": "{\"t\":\"finalize\",\"v\":1,\"rid\":\"1574759741521920003\",\"lease\":\"cont-1\",\"stalls\":0}",
+      "delay_s": 0,
+      "queue": "Dispatch",
+      "source": "flow"
+    },
+    {
+      "body": "{\"t\":\"timer\",\"v\":1,\"rid\":\"1574759741521920004\",\"stage\":\"summary\"}",
+      "delay_s": 780,
+      "queue": "Timers",
+      "source": "flow"
+    },
+    {
+      "body": "{\"t\":\"fetch\",\"v\":1,\"rid\":\"1574759741521920004\",\"idx\":0,\"url\":\"https://a.example.com/jobs\"}",
+      "delay_s": 0,
+      "queue": "Sources",
+      "source": "flow"
+    },
+    {
+      "body": "{\"t\":\"fetch\",\"v\":1,\"rid\":\"1574759741521920004\",\"idx\":1,\"url\":\"https://b.example.com/jobs\"}",
+      "delay_s": 0,
+      "queue": "Sources",
+      "source": "flow"
+    },
+    {
+      "body": "{\"t\":\"parse\",\"v\":1,\"rid\":\"1574759741521920004\",\"idx\":0,\"url\":\"https://a.example.com/jobs\",\"kind\":\"page\",\"try\":1}",
+      "delay_s": 0,
+      "queue": "Sources",
+      "source": "flow"
+    },
+    {
+      "body": "{\"t\":\"fetch\",\"v\":1,\"rid\":\"1011\",\"idx\":0,\"url\":\"https://a.example.com/jobs\"}",
+      "delay_s": 0,
+      "queue": "Sources",
+      "source": "direct"
+    },
+    {
+      "body": "{\"t\":\"fetch\",\"v\":1,\"rid\":\"probe-0123456789abcdef\",\"idx\":0,\"url\":\"https://fr.wikipedia.org/wiki/France\",\"probe\":{\"canned_openai\":true,\"accept_encoding\":\"identity\"}}",
+      "delay_s": 0,
+      "queue": "Sources",
+      "source": "direct"
+    },
+    {
+      "body": "{\"t\":\"parse\",\"v\":1,\"rid\":\"1011\",\"idx\":0,\"url\":\"https://a.example.com/jobs\",\"kind\":\"page\",\"try\":2}",
+      "delay_s": 0,
+      "queue": "Sources",
+      "source": "direct"
+    },
+    {
+      "body": "{\"t\":\"parse\",\"v\":1,\"rid\":\"1011\",\"idx\":2,\"url\":\"https://cdn.example.com/p.png\",\"kind\":\"image\",\"try\":1}",
+      "delay_s": 0,
+      "queue": "Sources",
+      "source": "direct"
+    },
+    {
+      "body": "{\"t\":\"parse\",\"v\":1,\"rid\":\"probe-0123456789abcdef\",\"idx\":0,\"url\":\"https://fr.wikipedia.org/wiki/France\",\"kind\":\"page\",\"try\":1,\"probe\":{\"canned_openai\":true}}",
+      "delay_s": 0,
+      "queue": "Sources",
+      "source": "direct"
+    },
+    {
+      "body": "{\"t\":\"cpu_probe\",\"v\":1,\"iterations\":100000}",
+      "delay_s": 0,
+      "queue": "Sources",
+      "source": "direct"
+    },
+    {
+      "body": "{\"t\":\"finalize\",\"v\":1,\"rid\":\"1011\",\"stalls\":0}",
+      "delay_s": 0,
+      "queue": "Dispatch",
+      "source": "direct"
+    },
+    {
+      "body": "{\"t\":\"finalize\",\"v\":1,\"rid\":\"1011\",\"lease\":\"cont-7\",\"stalls\":3}",
+      "delay_s": 0,
+      "queue": "Dispatch",
+      "source": "direct"
+    },
+    {
+      "body": "{\"t\":\"finalize\",\"v\":1,\"rid\":\"1011\",\"stalls\":2}",
+      "delay_s": 0,
+      "queue": "Dispatch",
+      "source": "direct"
+    },
+    {
+      "body": "{\"t\":\"timer\",\"v\":1,\"rid\":\"1011\",\"stage\":\"summary\"}",
+      "delay_s": 0,
+      "queue": "Timers",
+      "source": "direct"
+    },
+    {
+      "body": "{\"t\":\"timer\",\"v\":1,\"rid\":\"1011\",\"stage\":\"hard\"}",
+      "delay_s": 0,
+      "queue": "Timers",
+      "source": "direct"
+    }
+  ],
+  "store_answers": {
+    "abort_kept": {
+      "kept": true,
+      "ok": true
+    },
+    "admitted": {
+      "claimed": [
+        {
+          "idx": 0,
+          "kind": "page",
+          "url": "https://a.example.com/jobs"
+        }
+      ],
+      "stamp_id": 9,
+      "status": "admitted"
+    },
+    "admitted_empty": {
+      "stamp_id": 10,
+      "status": "admitted_empty"
+    },
+    "dlq_gave_up": {
+      "abandoned": 0,
+      "action": "none",
+      "gave_up": true,
+      "hard_at": null
+    },
+    "plan_busy": {
+      "retry_in_s": 165,
+      "status": "busy"
+    },
+    "step_handover": {
+      "lease": "cont-2",
+      "status": "ok"
+    }
+  },
+  "store_requests": {
+    "abort_admission": {
+      "id": "1574759741521920005",
+      "stamp_id": 4
+    },
+    "abort_admission_lost": {
+      "id": "1574759741521920005",
+      "stamp_id": null
+    },
+    "dlq_continuation": {
+      "jobs_max": 100,
+      "lease": "cont-1",
+      "own_id": "msg-6",
+      "rid": "1574759741521920003",
+      "stage": null,
+      "t": "finalize"
+    },
+    "dlq_finalize": {
+      "jobs_max": 100,
+      "lease": null,
+      "own_id": "msg-5",
+      "rid": "1574759741521920007",
+      "stage": null,
+      "t": "finalize"
+    },
+    "dlq_timer": {
+      "jobs_max": 100,
+      "lease": null,
+      "own_id": "msg-7",
+      "rid": "1574756469964800001",
+      "stage": "summary",
+      "t": "timer"
+    },
+    "step_handover": {
+      "flush": true,
+      "handover": true,
+      "lease_id": "msg-10",
+      "rid": "1574759741521920003"
+    },
+    "step_take_back": {
+      "flush": false,
+      "lease_id": "cont-1",
+      "lease_to": "msg-10",
+      "rid": "1574759741521920003"
+    }
+  }
+}

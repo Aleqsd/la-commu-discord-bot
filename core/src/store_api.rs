@@ -493,6 +493,11 @@ pub struct StepRequest {
 pub struct ReserveResult {
     pub duplicate: bool,
     pub already: bool,
+    /// The job's own reservation was already there: an earlier delivery reserved the job and
+    /// died before its commit, maybe after posting it. A failed post then keeps the reservation
+    /// (an `issue` outcome) instead of deleting it.
+    #[serde(default)]
+    pub own: bool,
 }
 
 /// The `/v1/step` answer.

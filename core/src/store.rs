@@ -1281,8 +1281,8 @@ impl<S: Sql> Store<S> {
             let seq = i64::from(reserve.seq);
             if seq < cursor {
                 reserve_result = Some(ReserveResult {
-                    duplicate: false,
                     already: true,
+                    ..ReserveResult::default()
                 });
             } else {
                 let own = Self::owner(&req.rid, seq);
@@ -1293,6 +1293,7 @@ impl<S: Sql> Store<S> {
                     .filter(|k| !k.is_empty())
                     .collect();
                 let mut duplicate = false;
+                let mut own_found = false;
                 if !keys.is_empty() {
                     let params: Vec<SqlValue> = keys.iter().map(|k| (*k).into()).collect();
                     let rows = self.exec(
@@ -1306,12 +1307,11 @@ impl<S: Sql> Store<S> {
                         let state = int(row.first());
                         let owner = opt_text(row.get(1));
                         let created = int(row.get(2));
-                        if state == 1
-                            || (owner.as_deref() != Some(own.as_str())
-                                && created > now - RESERVATION_FRESH_MS)
-                        {
+                        let mine = owner.as_deref() == Some(own.as_str());
+                        if state == 1 || (!mine && created > now - RESERVATION_FRESH_MS) {
                             duplicate = true;
                         }
+                        own_found |= state == 0 && mine;
                     }
                 }
                 if !duplicate {
@@ -1325,6 +1325,7 @@ impl<S: Sql> Store<S> {
                 reserve_result = Some(ReserveResult {
                     duplicate,
                     already: false,
+                    own: own_found,
                 });
             }
         }

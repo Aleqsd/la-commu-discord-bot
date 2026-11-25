@@ -6,9 +6,11 @@ mod common;
 
 use common::world::*;
 use la_commu_core::flow::{self, ConsumerQueue, MessageMeta};
+use la_commu_core::history::lookup_keys;
 use la_commu_core::io::{HttpMethod, Level, Sql, TransportError};
+use la_commu_core::jobs::JobPosting;
 use la_commu_core::queue_msg::Message;
-use la_commu_core::store_api::{PlanRequest, PlanResponse, StoreClient};
+use la_commu_core::store_api::{PlanRequest, PlanResponse, StepRequest, StepReserve, StoreClient};
 use serde_json::{json, Value};
 
 const POSTER: &str = "https://cdn.example.com/p.png";
@@ -855,4 +857,94 @@ fn a_job_missing_from_its_chunk_is_reported() {
         "Couldn't post a job from {POSTER} because of an internal error."
     )));
     assert_eq!(w.state(&id), "closed");
+}
+
+#[test]
+fn a_failed_post_after_a_crash_keeps_the_reservation() {
+    // F6, 2.5: a delivery reserved job 0, posted it and died before the commit. Its
+    // redelivery posts again under the same nonce, and that post fails. The job may be in the
+    // channel, so its reservation stays: another request posting the same job right after
+    // reports a duplicate instead of posting it a second time.
+    let w = World::new();
+    let j = json!({"job_title": "Env", "company_name": "Pixel Forge", "team": "art", "job_url": "https://jobs.example.com/env"});
+    w.openai.push(openai_jobs(json!([j.clone()])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"parse\""))
+    {
+        w.step();
+    }
+    let stored: Value = serde_json::from_str(&w.store.text(&format!(
+        "SELECT jobs FROM sources WHERE request_id = '{id}'"
+    )))
+    .unwrap();
+    let keys = lookup_keys(&JobPosting::from_dict(&stored[0]));
+    let finalize = {
+        let mut pending = w.queues.pending.borrow_mut();
+        let i = pending
+            .iter()
+            .position(|q| q.body.contains("\"finalize\""))
+            .unwrap();
+        pending.remove(i).unwrap()
+    };
+    // The first delivery: plan and reserve (its post went out; it died before the commit).
+    let ctx = w.ctx();
+    let client = StoreClient::new(&ctx.store);
+    run(
+        &w.clock,
+        client.plan(&PlanRequest {
+            rid: id.clone(),
+            lease_id: finalize.id.clone(),
+            max_jobs: 36,
+        }),
+    )
+    .unwrap();
+    run(
+        &w.clock,
+        client.step(&StepRequest {
+            rid: id.clone(),
+            lease_id: finalize.id.clone(),
+            reserve: Some(StepReserve {
+                seq: 0,
+                keys: keys.clone(),
+            }),
+            ..StepRequest::default()
+        }),
+    )
+    .unwrap();
+    // The redelivery's post fails.
+    w.discord.script(
+        HttpMethod::Post,
+        "/channels/1/messages",
+        vec![discord_json(
+            400,
+            json!({"message": "Invalid Form Body", "code": 50035}),
+        )],
+    );
+    run(
+        &w.clock,
+        flow::consume(
+            &ctx,
+            ConsumerQueue::Dispatch,
+            &finalize.body,
+            &MessageMeta {
+                id: finalize.id.clone(),
+                attempts: 2,
+            },
+        ),
+    );
+    assert_eq!(w.state(&id), "closed");
+    assert!(notes(&summary(&w)).contains("Failed to post `Env` to #art-jobs"));
+    assert_eq!(
+        w.store.int("SELECT COUNT(*) FROM history WHERE state = 0"),
+        1
+    );
+    // Another request with the same job: a duplicate, not a second post.
+    post_poster(&w, "https://cdn.example.com/other.png", json!([j]));
+    assert!(w.logs.contains("🔁 Duplicate job ignored: 'Env'"));
+    assert_eq!(w.discord.posts("1").len(), 1);
 }

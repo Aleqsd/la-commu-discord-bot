@@ -875,7 +875,8 @@ fn reservations_own_fresh_and_stale() {
         reserve(&store, "40", "L", 0, keys.clone(), None, T),
         ReserveResult {
             duplicate: false,
-            already: false
+            already: false,
+            own: false
         }
     );
     assert_eq!(
@@ -885,8 +886,16 @@ fn reservations_own_fresh_and_stale() {
         ),
         "40:0"
     );
-    // The redelivery finds its own reservation: not a duplicate.
-    assert!(!reserve(&store, "40", "L", 0, keys.clone(), None, T + MIN).duplicate);
+    // The redelivery finds its own reservation: not a duplicate, and said to be its own (that
+    // delivery may have posted the job).
+    assert_eq!(
+        reserve(&store, "40", "L", 0, keys.clone(), None, T + MIN),
+        ReserveResult {
+            duplicate: false,
+            already: false,
+            own: true
+        }
+    );
     // Another request sees a fresh foreign reservation as a duplicate (Q13 fixed).
     ready_request(&store, "41", json!([{}]), T);
     assert!(matches!(plan(&store, "41", "M", T), PlanResponse::Ok(_)));

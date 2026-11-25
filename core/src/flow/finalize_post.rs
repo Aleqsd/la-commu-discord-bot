@@ -407,9 +407,13 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
             }));
         }
         let key = keys.first().cloned();
+        // A job not posted releases its reservation (an identical later job may post), unless
+        // the reservation came from an earlier delivery that died before its commit: that one
+        // may have posted the job, so the reservation stays and keeps other requests from
+        // posting it again while it is fresh.
         let not_posted = |line: String| StepDone {
             seq,
-            kind: if key.is_some() {
+            kind: if key.is_some() && !reserve.own {
                 DoneKind::Abort
             } else {
                 DoneKind::Issue

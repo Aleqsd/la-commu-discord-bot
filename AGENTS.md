@@ -64,10 +64,12 @@
 - Add a test for every behaviour change; golden-vector groups must all stay consumed (`golden_vectors.rs` checks it).
 - `core/tests/chaos.rs` sweeps seeded fault-injection runs (racing requests, handovers of 30-49 jobs, admissions
   beside the queue work, Store/Queue/Discord faults incl. SQL errors mid-route, Store outages, lost step and DLQ
-  answers, kills, lost acks, 429 storms, dead letters with new ids, lost sources, crashing timers, dying finalizes)
-  and must find no anomaly (it checks leases at each post, commits, nonces, the DLQ's give-ups, leases on the
-  finalizes sent in reply to a finalize, stale rate-limit give-ups, summaries, rate stamps, the budget, orphan rows,
-  continuation leases no message carries and requests without progress); run the long sweep (`cargo test --release
+  answers, kills (also right after a post), lost acks, 429 storms and persistent 429s longer than the lease with a
+  second finalize, dead letters with new ids, lost sources, crashing timers, dying finalizes) and must find no
+  anomaly (it checks leases at each post, commits, nonces, reservations released after a post, the DLQ's give-ups,
+  leases on the finalizes sent in reply to a finalize, stale rate-limit give-ups, rate-limit livelocks, summaries,
+  rate stamps, the budget, orphan rows, continuation leases no message carries, requests without progress and runs
+  that do not end); run the long sweep (`cargo test --release
   -p la-commu-core --test chaos -- --ignored`, more seeds with `CHAOS_SEEDS` and `CHAOS_FROM`, some profiles with
   `CHAOS_ONLY`) after any change to the flows or the Store. The root manifest is a package, so `--test chaos` needs
   `-p la-commu-core` from the repository root.

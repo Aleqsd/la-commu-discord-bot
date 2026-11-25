@@ -409,9 +409,10 @@ other version never recorded.
    its collection outlasted 13 minutes. Go ahead once it is 2 hours old.
 
 Schema v2 adds six columns to `requests`: `lease_prev`, `dlq_last`, `died_cursor`, then `stalls` and `stall_cursor`
-(the rate-limited handovers of a dispatch, counted at the cursor for every finalize of the request) and
-`admitted_ms` (when the admission charged the daily budget, so that an undone admission gives it back to that
-day). The first start of the Store after the deploy adds any that are missing with `ALTER TABLE … ADD COLUMN`
+(the rate-limited handovers of a dispatch, counted at the cursor for every finalize of the request: the handover
+step of a chunk that posted nothing says `stall: true`, and `/v1/plan` answers the count as `stalls`; a Worker of
+`8815634` sends no such step, so its stalls stay in its messages) and `admitted_ms` (when the admission charged the
+daily budget, so that an undone admission gives it back to that day). The first start of the Store after the deploy adds any that are missing with `ALTER TABLE … ADD COLUMN`
 (checked on every start, so a half-done upgrade completes and nothing is added twice, also on a database that an
 earlier build of schema v2 made); no row is rewritten, and the history is untouched. Code of schema v1 (`01b8dfe`,
 and `8815634`, which runs now) names its columns and ignores the new ones: after a rollback to it, each start of the

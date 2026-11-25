@@ -1005,6 +1005,8 @@ impl StoreApi for ChaosStore {
         }
         let now = self.clock.now() as i64;
         let reply = handle(&self.store, &request, now);
+        // A fault the route did not reach must not hit the reads below.
+        self.store.sql().countdown.set(0);
         let step_applied = !reply.rollback
             && request.route == "step"
             && matches!(
@@ -1068,7 +1070,6 @@ impl StoreApi for ChaosStore {
                 }
             }
         }
-        self.store.sql().countdown.set(0);
         if mid && reply.rollback {
             self.trace.borrow_mut().mid_hits += 1;
         }

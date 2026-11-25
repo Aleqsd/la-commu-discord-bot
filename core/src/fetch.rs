@@ -1,6 +1,6 @@
 //! Page fetching (design 5.1, spec §7.1-7.4 and §7.8): manual redirects with the SSRF checks on
 //! every hop, a per-fetch cookie jar, the status, media-type and Content-Length rules, a capped
-//! streamed body and a total deadline, over the `PageClient` and `Timer` ports.
+//! body read in one piece and a total deadline, over the `PageClient` and `Timer` ports.
 
 use futures_util::future::{select, Either};
 use futures_util::pin_mut;
@@ -17,7 +17,7 @@ pub const MAX_REDIRECTS: usize = 5;
 /// The media types a page may have.
 pub const ALLOWED_PAGE_CONTENT_TYPES: [&str; 3] =
     ["text/html", "application/xhtml+xml", "text/plain"];
-/// Initial body buffer when there is no usable `Content-Length`.
+/// The size hint of a body without a usable `Content-Length` (the reader's first buffer).
 pub const INITIAL_BODY_CAPACITY: usize = 256 * 1024;
 
 /// What one fetch may do.
@@ -43,8 +43,9 @@ pub struct FetchedPage {
     pub final_url: String,
     /// The body cap truncated the body.
     pub truncated: bool,
-    /// Body chunks read, each one a crossing from the runtime's stream into wasm (the edge gate
-    /// weighs the streaming cost per chunk, design 5.1 and M1).
+    /// Reads made on the response stream to collect the body ([`crate::io::BodyBytes::reads`]).
+    /// The body crosses into wasm in one copy whatever this count; the edge gate reads it beside
+    /// the page's CPU time (design 5.1, M1).
     pub chunks: usize,
 }
 
@@ -274,7 +275,7 @@ where
             cookie: jar.header_for(&current),
             identity_encoding: settings.accept_encoding == AcceptEncoding::Identity,
         };
-        let (head, mut body) = client
+        let (head, body) = client
             .get(&request)
             .await
             .map_err(|e| FetchError::Failed(e.message))?;
@@ -321,32 +322,22 @@ where
             }
         }
         let cap = settings.max_bytes;
-        let capacity = declared_len
+        let size_hint = declared_len
             .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
             .unwrap_or(INITIAL_BODY_CAPACITY)
             .min(cap);
-        let mut buf: Vec<u8> = Vec::with_capacity(capacity);
-        let mut truncated = false;
-        let mut chunks = 0usize;
-        loop {
-            let chunk = body
-                .next_chunk()
-                .await
-                .map_err(|e| FetchError::Failed(e.message))?;
-            let Some(chunk) = chunk else { break };
-            chunks += 1;
-            if buf.is_empty() && chunk.len() >= buf.capacity() {
-                buf = chunk;
-            } else {
-                buf.extend_from_slice(&chunk);
-            }
-            if buf.len() >= cap {
-                buf.truncate(cap);
-                truncated = true;
-                log.info(&format!("✂️ Stopped reading {url} at {cap} bytes"));
-                body.cancel();
-                break;
-            }
+        // Python stops reading as soon as the bytes read reach the cap (spec §7.4), so the read
+        // stops there too and the rest of the body is cancelled unread. Only a non-empty body is
+        // cut, which a cap of 0 tells apart by reading one byte.
+        let read = body
+            .read(cap.max(1), size_hint)
+            .await
+            .map_err(|e| FetchError::Failed(e.message))?;
+        let mut buf = read.bytes;
+        let truncated = !buf.is_empty() && buf.len() >= cap;
+        if truncated {
+            buf.truncate(cap);
+            log.info(&format!("✂️ Stopped reading {url} at {cap} bytes"));
         }
         let charset = head
             .content_type
@@ -358,7 +349,7 @@ where
             charset,
             final_url: current.to_string(),
             truncated,
-            chunks,
+            chunks: read.reads,
         });
     }
     Err(FetchError::Failed(format!(

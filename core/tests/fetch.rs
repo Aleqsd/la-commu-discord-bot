@@ -1,6 +1,7 @@
 //! Page fetching (design 5.1, spec §7) over the fake `PageClient` and the virtual clock:
-//! SCR-01..12, 14, 16, 20..23, the SSRF literal checks on every hop, cookies between hops and
-//! the Content-Length rule in both encodings (Q14).
+//! SCR-01..12, 14, 16, 20..23, the SSRF literal checks on every hop, cookies between hops, the
+//! Content-Length rule in both encodings (Q14), and the body read in one piece through
+//! `PageBody::read` (the cap, cancellation, errors and aborts mid-body).
 
 mod common;
 
@@ -8,7 +9,7 @@ use common::world::*;
 use la_commu_core::config::AcceptEncoding;
 use la_commu_core::extract::{self, Extracted, Limits, PageInput};
 use la_commu_core::fetch::{fetch_page, FetchSettings, FetchedPage};
-use la_commu_core::io::{Level, PageHead};
+use la_commu_core::io::{Level, PageHead, TransportError};
 
 fn settings(max: usize) -> FetchSettings {
     FetchSettings {
@@ -46,6 +47,14 @@ fn head(status: u16, content_type: Option<&str>) -> PageHead {
         status,
         content_type: content_type.map(str::to_string),
         ..PageHead::default()
+    }
+}
+
+/// An HTML page served in chunks of `size` bytes.
+fn chunked(body: &[u8], size: usize) -> FakePage {
+    FakePage {
+        chunks: body.chunks(size).map(<[u8]>::to_vec).collect(),
+        ..page("text/html", b"")
     }
 }
 
@@ -264,6 +273,9 @@ fn declared_content_length_over_limit_is_rejected_without_reading() {
     w.pages.serve("https://e.com/big", p);
     assert!(fetch_with(&w, "https://e.com/big", settings(10_000)).is_none());
     assert_eq!(w.pages.chunks_pulled.get(), 0);
+    // The body is never read: its stream is cancelled at once.
+    assert!(w.pages.body_reads.borrow().is_empty());
+    assert_eq!(w.pages.cancelled.get(), 1);
     assert!(w
         .logs
         .contains("⚠️ Failed to fetch https://e.com/big: page is 5000000 bytes (limit 10000)"));
@@ -272,6 +284,14 @@ fn declared_content_length_over_limit_is_rejected_without_reading() {
     let page = fetch_with(&w, "https://e.com/big", s).unwrap();
     assert_eq!(page.body, b"<p>big</p>");
     assert!(w.pages.requests.borrow().last().unwrap().identity_encoding);
+    // The declared length sizes the reader's first buffer, within the cap.
+    assert_eq!(
+        *w.pages.body_reads.borrow(),
+        [BodyRead {
+            limit: 10_000,
+            size_hint: 10_000
+        }]
+    );
     // A non-numeric Content-Length is ignored.
     let mut p = html("<p>ok</p>");
     p.head.content_length = Some("12, 12".into());
@@ -287,21 +307,223 @@ fn reading_stops_at_max_bytes() {
         "https://e.com/endless",
         FakePage {
             head: head(200, Some("text/html")),
-            chunks: vec![],
             endless: Some(b"<p>a</p>".repeat(125)),
-            chunk_delay_ms: 0,
+            ..FakePage::default()
         },
     );
     let page = fetch_with(&w, "https://e.com/endless", settings(5000)).unwrap();
     assert_eq!(page.body.len(), 5000);
     assert!(page.truncated);
     assert!(w.pages.chunks_pulled.get() <= 6);
-    // Every chunk read is counted (the edge gate's streaming check, design 5.1).
+    // Every read of the stream is counted (the edge gate's `chunks`, design 5.1).
     assert_eq!(page.chunks, 5);
     assert_eq!(page.chunks, w.pages.chunks_pulled.get());
+    // One read, limited to the cap; the rest of the endless body is cancelled unread.
+    assert_eq!(
+        *w.pages.body_reads.borrow(),
+        [BodyRead {
+            limit: 5000,
+            size_hint: 5000
+        }]
+    );
+    assert_eq!(w.pages.cancelled.get(), 1);
     assert!(w
         .logs
         .contains("✂️ Stopped reading https://e.com/endless at 5000 bytes"));
+}
+
+#[test]
+fn the_body_is_read_in_one_piece_up_to_the_cap() {
+    // SCR-10 at the boundary. The read stops at the cap, where Python stops (spec §7.4: once
+    // the bytes read reach the cap), so a body of exactly the cap is cut and logged too, and a
+    // longer one is never read past it.
+    let cap = 5_000;
+    for (len, truncated) in [(cap - 1, false), (cap, true), (cap + 1, true)] {
+        let w = World::new();
+        let body: Vec<u8> = b"<p>abcdefghijklm</p>"
+            .iter()
+            .copied()
+            .cycle()
+            .take(len)
+            .collect();
+        w.pages.serve("https://e.com/p", chunked(&body, 1_000));
+        let page = fetch_with(&w, "https://e.com/p", settings(cap)).unwrap();
+        assert_eq!(page.truncated, truncated, "{len}");
+        assert_eq!(page.body, body[..len.min(cap)], "{len}");
+        assert_eq!(
+            *w.pages.body_reads.borrow(),
+            [BodyRead {
+                limit: cap,
+                size_hint: cap
+            }],
+            "{len}"
+        );
+        // Five chunks of 1,000 bytes reach the cap; the read made one read per chunk.
+        assert_eq!((page.chunks, w.pages.chunks_pulled.get()), (5, 5), "{len}");
+        assert_eq!(
+            w.logs.contains(&format!(
+                "✂️ Stopped reading https://e.com/p at {cap} bytes"
+            )),
+            truncated,
+            "{len}"
+        );
+        // Reaching the cap cancels the rest of the stream; a shorter body just ends.
+        assert_eq!(w.pages.cancelled.get(), usize::from(truncated), "{len}");
+    }
+}
+
+#[test]
+fn a_cap_of_zero_cuts_only_a_non_empty_body() {
+    // MAX_SCRAPE_BYTES=0: Python cuts (and logs) once a chunk arrives, and an empty body is not
+    // cut. Reading one byte tells the two apart.
+    let w = World::new();
+    w.serve_html("https://e.com/x", "<p>x</p>");
+    let fetched = fetch_with(&w, "https://e.com/x", settings(0)).unwrap();
+    assert!(fetched.body.is_empty() && fetched.truncated);
+    assert!(w
+        .logs
+        .contains("✂️ Stopped reading https://e.com/x at 0 bytes"));
+    assert_eq!(
+        *w.pages.body_reads.borrow(),
+        [BodyRead {
+            limit: 1,
+            size_hint: 0
+        }]
+    );
+    let w = World::new();
+    w.pages.serve(
+        "https://e.com/empty",
+        FakePage {
+            head: head(200, Some("text/html")),
+            ..FakePage::default()
+        },
+    );
+    let fetched = fetch_with(&w, "https://e.com/empty", settings(0)).unwrap();
+    assert!(fetched.body.is_empty() && !fetched.truncated);
+    assert_eq!(fetched.chunks, 0);
+    assert!(!w.logs.contains("✂️"));
+}
+
+#[test]
+fn an_error_mid_body_fails_the_fetch() {
+    // The connection is lost after five chunks: the bytes read so far are not used (httpx
+    // raises as well), and the transport's message is logged.
+    let w = World::new();
+    w.pages.serve(
+        "https://e.com/cut",
+        FakePage {
+            fail: Some(TransportError::connection(
+                "Error: Network connection lost.",
+            )),
+            ..chunked(&b"<p>Level designer</p>".repeat(100), 500)
+        },
+    );
+    assert!(fetch(&w, "https://e.com/cut").is_none());
+    assert_eq!(w.pages.chunks_pulled.get(), 5);
+    assert_eq!(
+        w.logs.at(Level::Warning),
+        ["⚠️ Failed to fetch https://e.com/cut: Error: Network connection lost."]
+    );
+    assert!(!w.logs.contains("✂️"));
+}
+
+#[test]
+fn a_body_cut_short_by_an_abort_is_an_error() {
+    // The port trusts a short body only when the fetch was not aborted. When it was, the read
+    // fails and core fails the fetch with the port's message instead of using a partial page.
+    let w = World::new();
+    w.pages.serve(
+        "https://e.com/abort",
+        FakePage {
+            fail: Some(TransportError::aborted("the download was aborted")),
+            ..chunked(b"<p>Partial</p>", 4)
+        },
+    );
+    assert!(fetch(&w, "https://e.com/abort").is_none());
+    assert_eq!(
+        w.logs.at(Level::Warning),
+        ["⚠️ Failed to fetch https://e.com/abort: the download was aborted"]
+    );
+}
+
+#[test]
+fn the_deadline_aborts_a_read_in_progress() {
+    // The total deadline fires while the body is being read (two of four chunks arrived): the
+    // fetch is aborted, the read is dropped, and only the timeout is logged.
+    let w = World::new();
+    w.pages.serve(
+        "https://e.com/slow",
+        FakePage {
+            chunk_delay_ms: 400,
+            ..chunked(&b"<p>x</p>".repeat(4), 8)
+        },
+    );
+    let mut s = settings(3_000_000);
+    s.timeout_s = 1.0;
+    assert!(fetch_with(&w, "https://e.com/slow", s).is_none());
+    assert_eq!(w.pages.body_reads.borrow().len(), 1);
+    assert_eq!(w.pages.chunks_pulled.get(), 2);
+    assert!(w.pages.aborted.get());
+    assert_eq!(
+        w.logs.at(Level::Warning),
+        ["⚠️ Timed out fetching https://e.com/slow after 1.0s"]
+    );
+    assert!(!w.logs.contains("✂️"));
+}
+
+#[test]
+fn the_size_hint_is_the_declared_length() {
+    // The reader's first buffer: the Content-Length when declared, else 256 KB, within the cap.
+    let w = World::new();
+    let mut sized = html("<p>Sized</p>");
+    sized.head.content_length = Some("12".into());
+    w.pages.serve("https://e.com/sized", sized);
+    w.serve_html("https://e.com/plain", "<p>Plain</p>");
+    assert!(fetch(&w, "https://e.com/sized").is_some());
+    assert!(fetch(&w, "https://e.com/plain").is_some());
+    assert!(fetch_with(&w, "https://e.com/plain", settings(1_000)).is_some());
+    assert_eq!(
+        *w.pages.body_reads.borrow(),
+        [
+            BodyRead {
+                limit: 3_000_000,
+                size_hint: 12
+            },
+            BodyRead {
+                limit: 3_000_000,
+                size_hint: 256 * 1024
+            },
+            BodyRead {
+                limit: 1_000,
+                size_hint: 1_000
+            },
+        ]
+    );
+}
+
+#[test]
+fn bodies_left_unread_are_cancelled() {
+    // A redirect's body and a refused status or media type are never read: each stream is
+    // cancelled at once (a body over its declared limit too, above).
+    let w = World::new();
+    w.pages.serve("https://e.com/r", redirect(302, "/ok"));
+    w.serve_html("https://e.com/ok", "<p>ok</p>");
+    w.pages.serve(
+        "https://e.com/404",
+        FakePage {
+            head: head(404, Some("text/html")),
+            ..FakePage::default()
+        },
+    );
+    w.pages
+        .serve("https://e.com/pdf", page("application/pdf", b"%PDF-1.7"));
+    assert!(fetch(&w, "https://e.com/r").is_some());
+    assert!(fetch(&w, "https://e.com/404").is_none());
+    assert!(fetch(&w, "https://e.com/pdf").is_none());
+    assert_eq!(w.pages.cancelled.get(), 3);
+    // Only the page at the end of the redirect was read.
+    assert_eq!(w.pages.body_reads.borrow().len(), 1);
+    assert_eq!(w.pages.chunks_pulled.get(), 1);
 }
 
 #[test]
@@ -312,9 +534,9 @@ fn whole_fetch_is_bounded_by_timeout() {
         "https://e.com/slow",
         FakePage {
             head: head(200, Some("text/html")),
-            chunks: vec![],
             endless: Some(b"<p>x</p>".to_vec()),
             chunk_delay_ms: 50,
+            ..FakePage::default()
         },
     );
     let mut s = settings(3_000_000);

@@ -29,8 +29,8 @@ pub struct PageDebug {
     pub bytes: usize,
     pub offset: usize,
     pub codec: String,
-    /// Body chunks read from the response stream (0 for a synthetic page), for the edge gate's
-    /// streaming check (design 5.1, M1).
+    /// Reads made on the response stream (`FetchedPage::chunks`; 0 for a synthetic page). The
+    /// body crosses into wasm in one copy whatever this count (design 5.1, M1).
     #[serde(default)]
     pub chunks: usize,
 }

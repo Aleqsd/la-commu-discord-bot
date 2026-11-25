@@ -152,12 +152,27 @@ pub struct PageHead {
     pub set_cookie: Vec<String>,
 }
 
-/// A response body read as a stream of chunks.
-pub trait PageBody {
-    /// The next chunk, or `None` at the end of the body.
-    async fn next_chunk(&mut self) -> Result<Option<Vec<u8>>, TransportError>;
+/// A response body read in one piece by [`PageBody::read`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BodyBytes {
+    /// The whole body, or its first `limit` bytes when it is at least that long.
+    pub bytes: Vec<u8>,
+    /// Reads made on the response stream to collect the bytes. In the Worker these are the reads
+    /// of the reader on the runtime's side, after which the bytes cross into wasm in one copy,
+    /// whatever this count (design 5.1, M1); in the tests, the fake chunks consumed.
+    pub reads: usize,
+}
 
-    /// Stops reading (redirects, truncation): cancels the underlying stream.
+/// A response body.
+pub trait PageBody {
+    /// Reads the body to its end or to `limit` bytes, whichever comes first, and returns it in
+    /// one piece. At `limit` bytes the rest of the stream is cancelled: nothing past `limit` is
+    /// read or kept. `size_hint` (the declared length, or a default) only sizes the first buffer.
+    /// An error mid-body is an error, and so is a body that ends before `limit` once
+    /// [`PageClient::abort`] has fired: a short body is trusted only when it was not aborted.
+    async fn read(self, limit: usize, size_hint: usize) -> Result<BodyBytes, TransportError>;
+
+    /// Drops the body unread (redirects, refused responses): cancels the underlying stream.
     fn cancel(self);
 }
 

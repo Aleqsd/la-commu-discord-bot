@@ -99,7 +99,7 @@ pub enum Message {
     },
     /// A CPU probe (design 5.7.4a).
     CpuProbe { v: u8, iterations: u64 },
-    /// Finalize a request (F6, F7).
+    /// Finalize a request (F6, F7). A `cursor_at_send` field from an older sender is ignored.
     Finalize {
         v: u8,
         rid: String,
@@ -107,8 +107,6 @@ pub enum Message {
         lease: Option<String>,
         #[serde(default)]
         stalls: u8,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        cursor_at_send: Option<u32>,
     },
     /// A deadline (F9).
     Timer {
@@ -154,7 +152,6 @@ impl Message {
             rid: rid.to_string(),
             lease: None,
             stalls: 0,
-            cursor_at_send: None,
         }
     }
 
@@ -255,6 +252,17 @@ mod tests {
         );
         let f = Message::decode(r#"{"t":"finalize","v":1,"rid":"9","extra":true}"#).unwrap();
         assert_eq!(f, Message::finalize("9"));
+        // A continuation from an older sender (with `cursor_at_send`) still decodes.
+        let old = r#"{"t":"finalize","v":1,"rid":"9","lease":"L","stalls":2,"cursor_at_send":28}"#;
+        assert_eq!(
+            Message::decode(old).unwrap(),
+            Message::Finalize {
+                v: 1,
+                rid: "9".into(),
+                lease: Some("L".into()),
+                stalls: 2
+            }
+        );
         assert!(Message::decode(r#"{"t":"finalize","v":2,"rid":"9"}"#).is_err());
         assert!(Message::decode(r#"{"t":"nope","v":1}"#).is_err());
         assert!(Message::decode("not json").is_err());

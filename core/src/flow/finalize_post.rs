@@ -44,7 +44,6 @@ pub struct FinalizeArgs<'a> {
     /// The lease of a continuation (`None`: the message id is the lease).
     pub lease: Option<&'a str>,
     pub stalls: u8,
-    pub cursor_at_send: Option<u32>,
 }
 
 /// Handles a `finalize` message (F6 step 1, then F6, F7 or the probe finalize).
@@ -92,7 +91,6 @@ async fn run_inner<R: Runtime>(
                 rid: rid.to_string(),
                 lease: None,
                 stalls: args.stalls,
-                cursor_at_send: args.cursor_at_send,
             };
             send_messages(&ctx.queues, &[(again, delay_s)]).await?;
             return Ok(Disposition::Ack);
@@ -499,7 +497,6 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
     async fn continue_later(
         &mut self,
         pending: Option<StepDone>,
-        cursor_at_send: u32,
         stalls: u8,
         delay_s: u32,
     ) -> Result<Disposition, FlowError> {
@@ -517,7 +514,6 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
             rid: self.rid.to_string(),
             lease: Some(lease.clone()),
             stalls,
-            cursor_at_send: Some(cursor_at_send),
         };
         if let Err(e) = send_messages(&self.ctx.queues, &[(message, delay_s)]).await {
             if lease != self.lease_id {
@@ -614,7 +610,7 @@ async fn dispatch<R: Runtime>(
                 || handled >= MAX_JOBS_PER_CHUNK
                 || elapsed >= MAX_CHUNK_MS
             {
-                return d.continue_later(pending.take(), seq, 0, 0).await;
+                return d.continue_later(pending.take(), 0, 0).await;
             }
         }
         if plan.poison_seq == Some(seq) {
@@ -676,7 +672,7 @@ async fn dispatch<R: Runtime>(
                 };
                 // The previous outcome went with this job's reservation; this job keeps its
                 // reservation, which the continuation reuses.
-                return d.continue_later(None, seq, stalls, delay_s).await;
+                return d.continue_later(None, stalls, delay_s).await;
             }
         }
     }

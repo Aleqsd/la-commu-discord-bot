@@ -429,15 +429,8 @@ fn long_rate_limit_continues_later() {
         .collect();
     assert_eq!(continuation.len(), 1);
     match &continuation[0] {
-        (
-            Message::Finalize {
-                stalls,
-                cursor_at_send,
-                ..
-            },
-            delay,
-        ) => {
-            assert_eq!((*stalls, *cursor_at_send, *delay), (1, Some(0), 30));
+        (Message::Finalize { stalls, .. }, delay) => {
+            assert_eq!((*stalls, *delay), (1, 30));
         }
         _ => unreachable!(),
     }
@@ -478,7 +471,6 @@ fn stalls_give_up_with_str_n13() {
         rid: id.clone(),
         lease: Some("L".into()),
         stalls: 5,
-        cursor_at_send: Some(0),
     })
     .unwrap();
     run(
@@ -507,26 +499,31 @@ fn many_jobs_continue_in_chunks() {
         ("MAX_JOBS_PER_REQUEST", "100"),
     ]));
     let jobs: Vec<Value> = (0..40).map(|i| json!({"job_title": format!("Job {i}"), "company_name": "C", "team": "art", "job_url": format!("https://jobs.example.com/{i}")})).collect();
-    let id = post_poster(&w, POSTER, Value::Array(jobs));
+    w.openai.push(openai_jobs(Value::Array(jobs)));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    // The 48-call budget keeps 20 calls in reserve: the first chunk stops after 28 jobs (one
+    // channel lookup and 27 posts... plus the 28th post leaves 19), then continues.
+    while !w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"lease\""))
+    {
+        w.step().expect("a continuation");
+    }
+    assert_eq!(w.discord.posts("1").len(), 28);
+    w.drain();
     assert_eq!(w.discord.posts("1").len(), 40);
     assert_eq!(w.discord.patches().len(), 1);
     assert_eq!(summary(&w)["fields"][0]["value"], "40");
-    // The 48-call budget keeps 20 calls in reserve: the first chunk stops after 28 jobs (one
-    // channel lookup and 27 posts... plus the 28th post leaves 19).
-    let cursors: Vec<Option<u32>> = w
+    let continuations = w
         .queues
         .sent_messages()
         .into_iter()
-        .filter_map(|m| match m {
-            Message::Finalize {
-                lease: Some(_),
-                cursor_at_send,
-                ..
-            } => Some(cursor_at_send),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(cursors, [Some(28)]);
+        .filter(|m| matches!(m, Message::Finalize { lease: Some(_), .. }))
+        .count();
+    assert_eq!(continuations, 1);
     assert_eq!(w.state(&id), "closed");
 }
 

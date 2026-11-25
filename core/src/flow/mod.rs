@@ -342,16 +342,11 @@ pub async fn consume<R: Runtime>(
             Disposition::Ack
         }
         Message::Finalize {
-            rid,
-            lease,
-            stalls,
-            cursor_at_send,
-            ..
+            rid, lease, stalls, ..
         } => {
             let args = finalize_post::FinalizeArgs {
                 lease: lease.as_deref(),
                 stalls,
-                cursor_at_send,
             };
             boxed(finalize_post::run(ctx, &rid, args, meta)).await
         }

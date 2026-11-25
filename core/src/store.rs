@@ -111,7 +111,7 @@ const SCHEMA: [&str; 10] = [
     "CREATE TABLE IF NOT EXISTS history (key TEXT PRIMARY KEY, state INTEGER NOT NULL, owner TEXT, created_ms INTEGER NOT NULL) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS rate_stamps (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, stamp_ms INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS rate_stamps_user ON rate_stamps(user_id, stamp_ms)",
-    "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('post','preview','probe')), guild_id TEXT NOT NULL, user_id TEXT NOT NULL, app_id TEXT NOT NULL, token TEXT NOT NULL, created_ms INTEGER NOT NULL, stamp_id INTEGER, pre_issues TEXT NOT NULL, sources_total INTEGER NOT NULL, sources_ended INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, jobs_found INTEGER NOT NULL DEFAULT 0, jobs_total INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0, outcomes TEXT NOT NULL DEFAULT '', lease_id TEXT, lease_until INTEGER NOT NULL DEFAULT 0, plan_open INTEGER NOT NULL DEFAULT 0, plan_cursor INTEGER NOT NULL DEFAULT -1, cursor_crashes INTEGER NOT NULL DEFAULT 0, interim_sent INTEGER NOT NULL DEFAULT 0, dlq_finalizes INTEGER NOT NULL DEFAULT 0, closed_ms INTEGER, lease_prev TEXT, dlq_last TEXT, died_cursor INTEGER NOT NULL DEFAULT -1, stalls INTEGER NOT NULL DEFAULT 0, stall_cursor INTEGER NOT NULL DEFAULT -1) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('post','preview','probe')), guild_id TEXT NOT NULL, user_id TEXT NOT NULL, app_id TEXT NOT NULL, token TEXT NOT NULL, created_ms INTEGER NOT NULL, stamp_id INTEGER, pre_issues TEXT NOT NULL, sources_total INTEGER NOT NULL, sources_ended INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, jobs_found INTEGER NOT NULL DEFAULT 0, jobs_total INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0, outcomes TEXT NOT NULL DEFAULT '', lease_id TEXT, lease_until INTEGER NOT NULL DEFAULT 0, plan_open INTEGER NOT NULL DEFAULT 0, plan_cursor INTEGER NOT NULL DEFAULT -1, cursor_crashes INTEGER NOT NULL DEFAULT 0, interim_sent INTEGER NOT NULL DEFAULT 0, dlq_finalizes INTEGER NOT NULL DEFAULT 0, closed_ms INTEGER, lease_prev TEXT, dlq_last TEXT, died_cursor INTEGER NOT NULL DEFAULT -1, stalls INTEGER NOT NULL DEFAULT 0, stall_cursor INTEGER NOT NULL DEFAULT -1, admitted_ms INTEGER) WITHOUT ROWID",
     "CREATE INDEX IF NOT EXISTS requests_created ON requests(created_ms)",
     "CREATE TABLE IF NOT EXISTS sources (request_id TEXT NOT NULL, idx INTEGER NOT NULL, url TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('page','image')), host_key TEXT NOT NULL, status TEXT NOT NULL, claimed_by INTEGER, fetch_starts INTEGER NOT NULL DEFAULT 0, parse_starts INTEGER NOT NULL DEFAULT 0, issues TEXT NOT NULL DEFAULT '[]', retryable INTEGER NOT NULL DEFAULT 0, job_count INTEGER NOT NULL DEFAULT 0, jobs TEXT, PRIMARY KEY (request_id, idx)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS pages (request_id TEXT NOT NULL, idx INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY (request_id, idx)) WITHOUT ROWID",
@@ -137,12 +137,15 @@ const SCHEMA: [&str; 10] = [
 ///   continuations, busy copies, dead-letter retries and timers' finalizes). A count kept with
 ///   another cursor reads 0: a commit that moved the cursor ended the stall, whichever code made
 ///   it, and nothing has to reset the count.
-pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 5] = [
+/// - `admitted_ms`: when `/admit` charged the daily budget (NULL for a request admitted by code
+///   that does not know the column); an undone admission gives the budget back to that day.
+pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 6] = [
     ("lease_prev", "TEXT"),
     ("dlq_last", "TEXT"),
     ("died_cursor", "INTEGER NOT NULL DEFAULT -1"),
     ("stalls", "INTEGER NOT NULL DEFAULT 0"),
     ("stall_cursor", "INTEGER NOT NULL DEFAULT -1"),
+    ("admitted_ms", "INTEGER"),
 ];
 
 /// The DO's answer to one route.
@@ -276,6 +279,8 @@ struct RequestRow {
     /// The rate-limited handovers counted while the cursor stood at `stall_cursor`.
     stalls: i64,
     stall_cursor: i64,
+    /// When the admission charged the daily budget (`None`: admitted by older code).
+    admitted_ms: Option<i64>,
 }
 
 impl RequestRow {
@@ -564,7 +569,7 @@ impl<S: Sql> Store<S> {
 
     fn request(&self, rid: &str) -> R<Option<RequestRow>> {
         let row = self.one(
-            "SELECT kind, guild_id, app_id, token, created_ms, sources_total, sources_ended, state, jobs_found, jobs_total, cursor, lease_id, lease_until, plan_open, plan_cursor, cursor_crashes, interim_sent, dlq_finalizes, lease_prev, dlq_last, died_cursor, stalls, stall_cursor FROM requests WHERE id = ?",
+            "SELECT kind, guild_id, app_id, token, created_ms, sources_total, sources_ended, state, jobs_found, jobs_total, cursor, lease_id, lease_until, plan_open, plan_cursor, cursor_crashes, interim_sent, dlq_finalizes, lease_prev, dlq_last, died_cursor, stalls, stall_cursor, admitted_ms FROM requests WHERE id = ?",
             &[rid.into()],
         )?;
         Ok(row.map(|r| RequestRow {
@@ -591,6 +596,7 @@ impl<S: Sql> Store<S> {
             died_cursor: r.get(20).and_then(SqlValue::as_i64).unwrap_or(-1),
             stalls: int(r.get(21)),
             stall_cursor: r.get(22).and_then(SqlValue::as_i64).unwrap_or(-1),
+            admitted_ms: r.get(23).and_then(SqlValue::as_i64),
         }))
     }
 
@@ -627,11 +633,19 @@ impl<S: Sql> Store<S> {
         }))
     }
 
-    fn add_budget(&self, now: i64, sources: i64, rows: i64) -> R<()> {
-        let day = budget::day_key(u64::try_from(now).unwrap_or(0));
+    /// Adds (or, negative, takes back) a share of the budget of the UTC day of `at`. Neither
+    /// meter goes below 0, on a day that has a row or on one that gets its first row here.
+    fn add_budget(&self, at: i64, sources: i64, rows: i64) -> R<()> {
+        let day = budget::day_key(u64::try_from(at).unwrap_or(0));
         self.exec(
-            "INSERT INTO budget(day, sources, rows_est) VALUES (?, ?, ?) ON CONFLICT(day) DO UPDATE SET sources = MAX(0, sources + excluded.sources), rows_est = MAX(0, rows_est + excluded.rows_est)",
-            &[day.into(), sources.into(), rows.into()],
+            "INSERT INTO budget(day, sources, rows_est) VALUES (?, MAX(0, ?), MAX(0, ?)) ON CONFLICT(day) DO UPDATE SET sources = MAX(0, sources + ?), rows_est = MAX(0, rows_est + ?)",
+            &[
+                day.into(),
+                sources.into(),
+                rows.into(),
+                sources.into(),
+                rows.into(),
+            ],
         )?;
         Ok(())
     }
@@ -851,7 +865,7 @@ impl<S: Sql> Store<S> {
         }
         let kind = if probe { RequestKind::Probe } else { req.kind };
         self.exec(
-            "INSERT INTO requests(id, kind, guild_id, user_id, app_id, token, created_ms, stamp_id, pre_issues, sources_total, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'collecting')",
+            "INSERT INTO requests(id, kind, guild_id, user_id, app_id, token, created_ms, stamp_id, pre_issues, sources_total, state, admitted_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'collecting', ?)",
             &[
                 req.id.as_str().into(),
                 kind.as_str().into(),
@@ -863,6 +877,7 @@ impl<S: Sql> Store<S> {
                 stamp_id.into(),
                 serde_json::to_string(&req.pre_issues).unwrap_or_else(|_| "[]".into()).into(),
                 n.into(),
+                now.into(),
             ],
         )?;
         for batch in req.sources.chunks(SOURCE_BATCH) {
@@ -901,6 +916,10 @@ impl<S: Sql> Store<S> {
     /// touches nothing: SQLite gives a deleted stamp's id to the next stamp, which may be
     /// another user's. Without a request (an `admitted_empty` admission), the stamp named by
     /// `stamp_id` is deleted only with its user (and its time, when known).
+    ///
+    /// The budget share goes back to the day the admission charged it (`admitted_ms`, else the
+    /// time of its rate stamp, else the interaction's creation for a request admitted by code
+    /// that kept neither): an interaction created before midnight UTC can be admitted after it.
     fn abort_admission(&self, req: &AbortAdmission) -> R<AbortResponse> {
         let row = self.request(&req.id)?;
         if row
@@ -931,11 +950,21 @@ impl<S: Sql> Store<S> {
             "SELECT stamp_id, user_id FROM requests WHERE id = ?",
             &[req.id.as_str().into()],
         )?;
+        let mut charged_ms = r.admitted_ms;
         if let Some(owner) = owner {
             if let Some(stamp) = owner.first().and_then(SqlValue::as_i64) {
+                let params: [SqlValue; 2] = [stamp.into(), text(owner.get(1)).into()];
+                if charged_ms.is_none() {
+                    charged_ms = self
+                        .one(
+                            "SELECT stamp_ms FROM rate_stamps WHERE id = ? AND user_id = ?",
+                            &params,
+                        )?
+                        .and_then(|row| row.first().and_then(SqlValue::as_i64));
+                }
                 self.exec(
                     "DELETE FROM rate_stamps WHERE id = ? AND user_id = ?",
-                    &[stamp.into(), text(owner.get(1)).into()],
+                    &params,
                 )?;
             }
         }
@@ -952,7 +981,11 @@ impl<S: Sql> Store<S> {
             "DELETE FROM requests WHERE id = ?",
             &[req.id.as_str().into()],
         )?;
-        self.add_budget(r.created_ms, -n, -budget::admission_rows(n))?;
+        self.add_budget(
+            charged_ms.unwrap_or(r.created_ms),
+            -n,
+            -budget::admission_rows(n),
+        )?;
         Ok(AbortResponse {
             ok: true,
             kept: false,

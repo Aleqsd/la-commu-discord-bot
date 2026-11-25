@@ -4255,3 +4255,129 @@ fn a_dead_letter_after_progress_gets_a_retry_of_its_own() {
         "closed"
     );
 }
+
+#[test]
+fn an_undone_admission_gives_the_budget_back_to_the_day_it_charged() {
+    // Design 2.7 + F3: `/admit` charges the daily budget of the day it runs, and an undo used
+    // to give it back to the day of the interaction's creation. An interaction created at
+    // 23:59:58.5 UTC and admitted at 00:00:00.8, then undone, left yesterday at -3 sources and
+    // today at +3 for a request that no longer exists.
+    let store = new_store();
+    let midnight = T + 12 * 3_600_000; // START_MS is 12:00 UTC.
+    let mut req = admit_req(
+        "430",
+        RequestKind::Post,
+        vec![
+            page(0, "https://a.com/1"),
+            page(1, "https://b.com/1"),
+            page(2, "https://c.com/1"),
+        ],
+    );
+    req.created_ms = midnight - 1_500;
+    assert!(matches!(
+        admit(&store, &req, midnight + 800),
+        AdmitResponse::Admitted { .. }
+    ));
+    let undo: AbortResponse = call(
+        &store,
+        "abort_admission",
+        &AbortAdmission {
+            id: "430".into(),
+            ..AbortAdmission::default()
+        },
+        midnight + 2_800,
+    );
+    assert!(!undo.kept);
+    let budget = |sql: &str| -> Vec<Vec<SqlValue>> { store.sql().exec(sql, &[]).unwrap().rows };
+    assert_eq!(
+        budget("SELECT day, sources, rows_est FROM budget ORDER BY day"),
+        vec![vec![
+            SqlValue::Text("2026-11-25".into()),
+            SqlValue::Integer(0),
+            SqlValue::Integer(0)
+        ]]
+    );
+    // The same for a trusted member (no rate stamp): the admission time is kept with the
+    // request.
+    let mut trusted = req.clone();
+    trusted.id = "431".into();
+    trusted.trusted = true;
+    assert!(matches!(
+        admit(&store, &trusted, midnight + 900),
+        AdmitResponse::Admitted { .. }
+    ));
+    call::<_, AbortResponse>(
+        &store,
+        "abort_admission",
+        &AbortAdmission {
+            id: "431".into(),
+            ..AbortAdmission::default()
+        },
+        midnight + 3_000,
+    );
+    assert_eq!(
+        budget("SELECT day, sources, rows_est FROM budget ORDER BY day"),
+        vec![vec![
+            SqlValue::Text("2026-11-25".into()),
+            SqlValue::Integer(0),
+            SqlValue::Integer(0)
+        ]]
+    );
+}
+
+#[test]
+fn an_undo_of_a_request_admitted_by_older_code_never_leaves_a_negative_budget() {
+    // A request admitted by code that kept no admission time: the undo uses its rate stamp's
+    // time, else the interaction's creation. A day that has no row (the share went to
+    // another day) gets none below 0: the meters are clamped on insert as on update.
+    let store = new_store();
+    let midnight = T + 12 * 3_600_000;
+    let mut req = admit_req("432", RequestKind::Post, vec![page(0, "https://a.com/1")]);
+    req.created_ms = midnight - 1_500;
+    admit(&store, &req, midnight + 800);
+    let mut trusted = admit_req("433", RequestKind::Post, vec![page(0, "https://b.com/1")]);
+    trusted.created_ms = midnight - 1_500;
+    trusted.trusted = true;
+    trusted.user_id = "43".into();
+    admit(&store, &trusted, midnight + 900);
+    store
+        .sql()
+        .exec("UPDATE requests SET admitted_ms = NULL", &[])
+        .unwrap();
+    for id in ["432", "433"] {
+        call::<_, AbortResponse>(
+            &store,
+            "abort_admission",
+            &AbortAdmission {
+                id: id.into(),
+                ..AbortAdmission::default()
+            },
+            midnight + 3_000,
+        );
+    }
+    // 432's stamp told the day it charged; 433 (no stamp) falls back to the creation, the day
+    // before, which has no row: that row stays at 0, and today keeps 433's share.
+    let rows = store
+        .sql()
+        .exec(
+            "SELECT day, sources, rows_est FROM budget ORDER BY day",
+            &[],
+        )
+        .unwrap()
+        .rows;
+    assert_eq!(
+        rows,
+        vec![
+            vec![
+                SqlValue::Text("2026-11-24".into()),
+                SqlValue::Integer(0),
+                SqlValue::Integer(0)
+            ],
+            vec![
+                SqlValue::Text("2026-11-25".into()),
+                SqlValue::Integer(1),
+                SqlValue::Integer(22)
+            ],
+        ]
+    );
+}

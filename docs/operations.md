@@ -164,13 +164,15 @@ OpenAI call with an embedded 3-job answer at no cost; `"real"` calls OpenAI.
 | Step | What is measured | Decision |
 |---|---|---|
 | a. CPU ceiling | `--cpu` with iteration counts calibrated locally to about 15, 30 and 60 ms of desktop CPU, 10 runs each, in `queue` and `do` (`http` as the control). Keep the first run after a deploy (a fresh isolate) apart: compared with the next runs, it shows whether the start-up warm-up (about 4 ms desktop) is billed to the first invocation | Consumers survive 30 ms consistently: keep the defaults. Kills above about 10-15 ms: apply c-e |
-| b. Decompression and body reading | Wikipedia France with `accept_encoding` `default` and `identity`. `--get` shows the page's `bytes` and `chunks` in its debug data: `chunks` counts the reads that `src/glue/page_body.js` made on the response stream (a handful: its buffer starts at the declared length, or 256 KB, and doubles), after which the body crosses into wasm in one copy | More than 1 ms of `cpuTime` per MB for decompression: set `FETCH_ACCEPT_ENCODING=identity`. The identity probe's phase-1 `cpuTime` minus the warm extraction of the same page (gate c, or the local bench × 2) is what reading the body costs. Read through `ByteStream`, one crossing into wasm per stream chunk, it cost about 40 µs per chunk (1,425 chunks for this page on 2026-11-25), far over 1 ms per 3 MB: `src/glue/page_client.rs` now reads the body in one piece (`readAtLeast` into one buffer, one copy into wasm; design 5.1, M1). More than 1 ms per 3 MB again: profile that reader |
+| b. Decompression and body reading | Wikipedia France with `accept_encoding` `default` and `identity`. `--get` shows the page's `bytes` and `chunks` in its debug data: `chunks` counts the reads that `src/glue/page_body.js` made on the response stream, after which the body crosses into wasm in one copy. Its first buffer is the declared `Content-Length` + 1 (at least 64 KiB, at most the cap; for a compressed response that is the compressed size), or 256 KiB without one, and it doubles: 2 reads means one buffer, 4-7 means it grew | More than 1 ms of `cpuTime` per MB for decompression: set `FETCH_ACCEPT_ENCODING=identity`. The identity probe's phase-1 `cpuTime` minus the warm extraction of the same page (gate c, or the local bench × 2) is what reading the body costs. Read through `ByteStream`, one crossing into wasm per stream chunk, it cost about 40 µs per chunk (1,425 chunks for this page on 2026-11-25), far over 1 ms per 3 MB: `src/glue/page_client.rs` now reads the body in one piece (`readAtLeast` into one buffer, one copy into wasm; design 5.1, M1). More than 1 ms per 3 MB again: profile that reader under `wrangler dev` (inspector `Profiler.start`/`stop` around a probe; the non-idle samples between the `🕸️` and `✅` lines × 0.53 ms, workerd's sampling tick, are the isolate's own CPU) |
 | c. Phase-1 CPU | Wikipedia France, a Lever board, a LinkedIn post, `{synthetic:"adversarial"}`, `{synthetic:"spa"}`, canned OpenAI, cold (first probe after each of 3 deploys) and warm (10 each). A cold `fetch` compiles its own flow only (about 42 KB of wasm, 1 ms desktop; `core::flow::boxed`), not every flow (165 KB, 5-6 ms, before the flows were boxed) | Warm p99 ≤ 7 ms and no `exceededCpu`: keep the caps. Otherwise set `EXTRACT_MAX_TAGS` 15000, `EXTRACT_MAX_SCANNED_TAGS` 40000, `EXTRACT_MAX_HREFS` 1000, `EXTRACT_MAX_LINKS` 300, `MAX_SCRAPE_BYTES` 2000000 and re-measure. Cold `exceededCpu` on at most 1 of 5 pages is accepted (the crash-degraded redelivery recovers it); on more, halve those caps once more |
 | d. Phase-2 and finalize CPU | Canned OpenAI, warm (10 runs), and cold: the `parse` and the `finalize` invocations of the first probe after each of the 3 deploys of c, read separately. The start-up warm-up (`warmup::run`) compiles only the extraction and the request bodies, so the first phase-2 or finalize run of an isolate also compiles its own flow (about 38 KB and 48 KB of wasm, 1 ms desktop each) and the response parsing, post-processing and embed code (about 3.6 ms desktop) | Warm p99 ≤ 5 ms; otherwise `MAX_JOBS_PER_SOURCE` 25. Cold without `exceededCpu`, or outcome A in a: keep. Cold `exceededCpu` with outcome B: if a shows that start-up CPU is not billed to the first invocation, switch `start()` in `src/glue/mod.rs` to `la_commu_core::warmup::run_full()` (all five steps of design 5.5, tested in `core`; `npm run bench` prints its cost as the five-step warm-up, about 8 ms desktop against about 4.5 ms for `warmup::run`) and redeploy; if it is billed, keep `warmup::run` and set `MAX_JOBS_PER_SOURCE` 25 (a killed parse before `/source_done` repeats one OpenAI call; after it, the redelivery re-sends the claims and the finalize) |
 | e. Memory | Three probe requests at once (5 × 3 MB pages in flight) | No `exceededMemory` |
 | f. Egress | Canned probes on the ~20 real URLs of gate 5.7.3 | A page that Python fetches locally must fetch from the Worker too. Hosts that fail only from Cloudflare are recorded below; the cutover proceeds |
 
-Hosts that fail only from Cloudflare egress (fill in after the gate): _none recorded yet_.
+Hosts that fail only from Cloudflare egress: none (2026-11-25, 36 URLs: the 25 that Python fetches locally fetch
+from the Worker, with byte counts within a few % of the local copies; the 11 that fail locally with 404, 403, 410,
+429 or 500 fail from the Worker too).
 
 Hosts that already refuse the bot locally (not a Cloudflare effect: the Python bot sends the same User-Agent, so
 gate f leaves them out): Welcome to the Jungle answers 403 to the bot's User-Agent and 200 to a browser's; Workday
@@ -178,6 +180,27 @@ career sites (`*.myworkdayjobs.com`) answer the bot's User-Agent with 406 (empty
 challenge (429); the one in `posted_jobs.log` refuses every client tried, a browser User-Agent included, and a
 Workday page that does load has no text (re-checked 2026-11-25). Links to them end with "Couldn't fetch content
 from …" in both bots; posters (`image:`) of those offers work.
+
+### Results (2026-11-25)
+
+Version `0e0a109d` (code `01b8dfe`). A sequential runner drove the probe API (one probe at a time, canned OpenAI)
+and read `cpuTime` from Workers Logs, warm unless stated: 87 steps, 103 sources, every invocation `ok`, no
+`exceededCpu` and no `exceededMemory`.
+
+| Gate | Measured | Decision |
+|---|---|---|
+| a | Busy loop calibrated on the edge (1 M iterations ≈ 2.5 ms). Queue: 15 / 29 / 59 ms medians at 6 M / 12 M / 24 M iterations, 10/10 ok each; DO: 13 / 25 / 50 ms, 10/10 ok; HTTP control 16 / 25 ms ok. The first queue run after the deploy took 27 ms against 15 ms warm: start-up CPU is billed to the first invocation | Outcome A: keep the defaults |
+| b | Wikipedia France (2,915,967 bytes, about 1,425 chunks): phase 1 median 76 ms with `default`, 79 ms with `identity` | Decompression is free: keep `default`. Reading the stream cost about 40 µs per chunk: replaced by the single-read reader (below) |
+| c | Wikipedia 75-121 ms; Lever board (720 KB, 352 chunks) median 19.5 ms, max 33; LinkedIn post (159 KB) median 9, max 26; synthetic adversarial median 15, spa 9; 36 real job pages median 4, p90 13, max 27. Cold: first probe after the deploy 75 ms (Wikipedia) | Warm p99 is above 7 ms, but a showed no kill up to 120 ms: keep the caps (lowering them would cut the extraction of large pages for no measured benefit). The two extra cold deploys were skipped: under outcome A no cold result changes a decision |
+| d | Phase 2 (3 canned jobs): medians 2-6 ms, p90 ≤ 10, max 15 (cold isolate). Finalize: medians 1-3 ms, max 25 (cold) | Outcome A: keep `warmup::run` and `MAX_JOBS_PER_SOURCE` 50 |
+| e | 3 probes at once × 5 pages of 1.4-2.9 MB (15 sources): all done, phase 1 43-122 ms | No `exceededMemory` |
+| f | 36 URLs of gate 5.7.3 (see above) | No host fails only from Cloudflare |
+
+Version `284b84da` (code `8815634`, single-read page bodies), same 87 steps: phase 1 medians Wikipedia 76 → 25 ms
+(`identity` 79 → 28; cold, first probe after the deploy, 75 → 61), Lever 19.5 → 8, LinkedIn 9 → 6.5, gate e 62 → 19 (max 122 → 26), real job pages p90 12.5 → 8
+(max 27 → 19); a page takes 2-6 reads instead of 78-1,472 chunks. The synthetic pages (no stream) and phase 2 are
+unchanged within the run-to-run spread (about ±3 ms). Egress results identical for all 36 URLs; every invocation
+`ok`.
 
 ## 5. Cutover
 
@@ -207,6 +230,11 @@ from …" in both bots; posters (`image:`) of those offers work.
 11. **UptimeRobot:** change the monitor URL to `https://la-commu-discord-bot.aleqsd.workers.dev/health` (keyword `ok`).
 12. **Keep the VPS checkout, env file and data for 30 days**, and keep the Message Content intent on until then (the
     gateway bot cannot log in without it).
+
+Cutover record (2026-11-25, UTC): commands registered 12:29 (global, `contexts [0]`, `integration_types [0]`); VPS
+unit stopped and disabled 12:29:40; delta import 0 new (the final `posted_jobs.log` was identical, 1,124 lines);
+endpoint accepted 12:29:52. First interactions: `/jobbot status` 13:02:10 (31 ms CPU, cold isolate); four real
+`/jobbot post` 14:00-14:03, each posted with no issue.
 
 ## 6. Health and monitoring
 

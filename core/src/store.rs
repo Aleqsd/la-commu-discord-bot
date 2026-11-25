@@ -1,8 +1,9 @@
 //! The Store Durable Object's logic (design 2) over the synchronous `Sql` port: the schema,
 //! admission with the daily budget and the rate limit, source lanes and claims, the request
 //! state machine with its leases and timers, dedupe reservations, garbage collection, history
-//! import/export and the channel cache. Every route is one synchronous block of SQL; the DO
-//! glue only turns `Request` into [`StoreHttpRequest`] and calls [`Store::handle`].
+//! import/export and the channel cache. Every route is one synchronous block of SQL, which the DO
+//! glue runs inside one transaction (rolled back when [`StoreReply::rollback`] is set); the glue
+//! only turns `Request` into [`StoreHttpRequest`] and calls [`Store::handle`].
 
 use std::cell::Cell;
 
@@ -71,6 +72,11 @@ pub struct StoreReply {
     pub body: Vec<u8>,
     /// Rows written by the route (logged at DEBUG as `🗃️ DO {route}: rows_written={n}`).
     pub rows_written: u64,
+    /// The route failed part-way (an SQL error, a refused request): none of its writes may
+    /// stay. The DO runs every route inside one transaction (`transactionSync`) and rolls it
+    /// back when this is set; the native test harness does the same with SQLite's own
+    /// `BEGIN`/`ROLLBACK`.
+    pub rollback: bool,
 }
 
 impl StoreReply {
@@ -81,6 +87,7 @@ impl StoreReply {
                 content_type: "application/json",
                 body,
                 rows_written: 0,
+                rollback: false,
             },
             Err(e) => StoreReply::error(500, &e.to_string()),
         }
@@ -92,6 +99,7 @@ impl StoreReply {
             content_type: "application/json",
             body: serde_json::to_vec(&serde_json::json!({ "error": message })).unwrap_or_default(),
             rows_written: 0,
+            rollback: false,
         }
     }
 
@@ -101,6 +109,7 @@ impl StoreReply {
             content_type,
             body,
             rows_written: 0,
+            rollback: false,
         }
     }
 }
@@ -281,14 +290,22 @@ impl<S: Sql> Store<S> {
         Ok(self.exec(sql, params)?.into_iter().next())
     }
 
-    /// Runs one route at `now_ms` (the DO's `Date.now()`).
+    /// Runs one route at `now_ms` (the DO's `Date.now()`). The caller runs it inside one
+    /// transaction and rolls it back when the reply says so (`StoreReply::rollback`): a route
+    /// that fails part-way, for instance on an SQL error, keeps none of its writes.
     pub fn handle(&self, req: &StoreHttpRequest, now_ms: i64) -> StoreReply {
         self.written.set(0);
         let mut reply = match self.route(req, now_ms) {
             Ok(r) => r,
-            Err(Fail::Bad(m)) => StoreReply::error(400, &m),
-            Err(Fail::Conflict(m)) => StoreReply::error(409, &m),
-            Err(Fail::Sql(e)) => StoreReply::error(500, &e.0),
+            Err(fail) => {
+                let mut reply = match fail {
+                    Fail::Bad(m) => StoreReply::error(400, &m),
+                    Fail::Conflict(m) => StoreReply::error(409, &m),
+                    Fail::Sql(e) => StoreReply::error(500, &e.0),
+                };
+                reply.rollback = true;
+                reply
+            }
         };
         reply.rows_written = self.written.get();
         reply

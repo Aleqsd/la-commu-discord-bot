@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::world::{new_store, Sqlite, START_MS};
+use common::world::{handle, new_store, Sqlite, START_MS};
 use la_commu_core::history::{build_job_key, lookup_keys};
 use la_commu_core::io::{HttpMethod, Sql, SqlValue, StoreHttpRequest};
 use la_commu_core::jobs::JobPosting;
@@ -25,7 +25,8 @@ fn call<B: Serialize, R: DeserializeOwned>(
     body: &B,
     now: i64,
 ) -> R {
-    let reply = store.handle(
+    let reply = handle(
+        store,
         &StoreHttpRequest {
             method: HttpMethod::Post,
             route: route.into(),
@@ -44,21 +45,22 @@ fn call<B: Serialize, R: DeserializeOwned>(
 }
 
 fn status_of<B: Serialize>(store: &Store<Sqlite>, route: &str, body: &B, now: i64) -> u16 {
-    store
-        .handle(
-            &StoreHttpRequest {
-                method: HttpMethod::Post,
-                route: route.into(),
-                query: vec![],
-                body: serde_json::to_vec(body).unwrap(),
-            },
-            now,
-        )
-        .status
+    handle(
+        store,
+        &StoreHttpRequest {
+            method: HttpMethod::Post,
+            route: route.into(),
+            query: vec![],
+            body: serde_json::to_vec(body).unwrap(),
+        },
+        now,
+    )
+    .status
 }
 
 fn get(store: &Store<Sqlite>, route: &str, query: &[(&str, &str)], now: i64) -> (u16, Vec<u8>) {
-    let reply = store.handle(
+    let reply = handle(
+        store,
         &StoreHttpRequest {
             method: HttpMethod::Get,
             route: route.into(),
@@ -379,7 +381,8 @@ fn source_start_degrade_page_and_deadline() {
     assert_eq!(s.kind, Some(RequestKind::Post));
     assert_eq!(s.hard_at, T + 120 * MIN);
     // A stored page is reported (phase 1 redelivered after the PUT).
-    let put = store.handle(
+    let put = handle(
+        &store,
         &StoreHttpRequest {
             method: HttpMethod::Put,
             route: "page".into(),
@@ -1300,7 +1303,8 @@ fn post_job(
 }
 
 fn import(store: &Store<Sqlite>, text_in: &str) -> ImportResult {
-    let reply = store.handle(
+    let reply = handle(
+        store,
         &StoreHttpRequest {
             method: HttpMethod::Post,
             route: "history_import".into(),
@@ -1531,17 +1535,17 @@ fn history_import_fixture_and_semantics() {
     assert_eq!((r.received, r.unique), (3, 3));
     let big: String = (0..201).map(|i| format!("k{i}\n")).collect();
     assert_eq!(
-        store
-            .handle(
-                &StoreHttpRequest {
-                    method: HttpMethod::Post,
-                    route: "history_import".into(),
-                    query: vec![],
-                    body: big.into_bytes()
-                },
-                T
-            )
-            .status,
+        handle(
+            &store,
+            &StoreHttpRequest {
+                method: HttpMethod::Post,
+                route: "history_import".into(),
+                query: vec![],
+                body: big.into_bytes()
+            },
+            T
+        )
+        .status,
         400
     );
     // Count, export, delete.
@@ -1627,14 +1631,15 @@ fn reopening_with_a_newer_version_warns() {
     let path = std::env::temp_dir().join(format!("lacommu-store-{}.db", std::process::id()));
     let _ = std::fs::remove_file(&path);
     {
-        let (store, _) = Store::open(Sqlite(rusqlite::Connection::open(&path).unwrap())).unwrap();
+        let (store, _) =
+            Store::open(Sqlite::new(rusqlite::Connection::open(&path).unwrap())).unwrap();
         store
             .sql()
             .exec("UPDATE meta SET v = '2' WHERE k = 'schema_version'", &[])
             .unwrap();
     }
     let (store, warnings) =
-        Store::open(Sqlite(rusqlite::Connection::open(&path).unwrap())).unwrap();
+        Store::open(Sqlite::new(rusqlite::Connection::open(&path).unwrap())).unwrap();
     assert_eq!(
         warnings,
         ["⚠️ Store schema v2 is newer than this code (v1)"]
@@ -1711,7 +1716,8 @@ fn request_counts_channels_and_probe_view() {
     probe.user_id = String::new();
     let _: AdmitResponse = call(&store, "probe_admit", &probe, T);
     start(&store, "probe-1", 0, Phase::Fetch, T);
-    store.handle(
+    handle(
+        &store,
         &StoreHttpRequest {
             method: HttpMethod::Put,
             route: "page".into(),
@@ -1744,7 +1750,8 @@ fn request_counts_channels_and_probe_view() {
 
 /// `/v1/step` through `handle`, with the rows it wrote.
 fn step_rows(store: &Store<Sqlite>, req: &StepRequest, now: i64) -> (StepResponse, u64) {
-    let reply = store.handle(
+    let reply = handle(
+        store,
         &StoreHttpRequest {
             method: HttpMethod::Post,
             route: "step".into(),
@@ -1866,7 +1873,8 @@ fn a_posted_job_writes_three_rows() {
         }),
         false,
     );
-    let reply = store.handle(
+    let reply = handle(
+        &store,
         &StoreHttpRequest {
             method: HttpMethod::Post,
             route: "step".into(),
@@ -2277,5 +2285,106 @@ fn the_final_step_answers_every_recorded_outcome() {
             T
         ),
         StepResponse::ok()
+    );
+}
+
+#[test]
+fn a_route_that_fails_part_way_keeps_none_of_its_writes() {
+    // Design 2.1: every route is one transaction. An SQL error in the middle of /source_done,
+    // after the source was marked done and before it was counted, rolls the whole route back:
+    // the retried call then records the source once and collection completes.
+    let store = new_store();
+    admit(
+        &store,
+        &admit_req(
+            "360",
+            RequestKind::Post,
+            vec![page(0, "https://a.com/1"), page(1, "https://b.com/1")],
+        ),
+        T,
+    );
+    start(&store, "360", 0, Phase::Fetch, T);
+    start(&store, "360", 1, Phase::Fetch, T);
+    let rows_est = int(&store, "SELECT rows_est FROM budget");
+    let body = json!({"rid": "360", "idx": 0, "issues": [], "retryable": false, "job_count": 1, "jobs": [{"job_title": "A"}]});
+    store
+        .sql()
+        .fail_next("SET sources_ended = sources_ended + 1");
+    let reply = handle(
+        &store,
+        &StoreHttpRequest {
+            method: HttpMethod::Post,
+            route: "source_done".into(),
+            query: vec![],
+            body: serde_json::to_vec(&body).unwrap(),
+        },
+        T,
+    );
+    assert_eq!((reply.status, reply.rollback), (500, true));
+    assert_eq!(
+        text(
+            &store,
+            "SELECT status FROM sources WHERE request_id = '360' AND idx = 0"
+        ),
+        "active"
+    );
+    assert_eq!(
+        int(
+            &store,
+            "SELECT sources_ended FROM requests WHERE id = '360'"
+        ),
+        0
+    );
+    assert_eq!(int(&store, "SELECT rows_est FROM budget"), rows_est);
+    // The retry records the source once; the last one completes collection.
+    assert!(matches!(
+        call::<_, SourceDoneResponse>(&store, "source_done", &body, T),
+        SourceDoneResponse::Recorded { .. }
+    ));
+    assert!(finalize_of(&done(
+        &store,
+        "360",
+        1,
+        json!([{"job_title": "B"}]),
+        T
+    )));
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '360'"),
+        "ready"
+    );
+    // A refused request (409) is rolled back too; a successful route is not.
+    plan(&store, "360", "L", T);
+    let ahead = handle(
+        &store,
+        &StoreHttpRequest {
+            method: HttpMethod::Post,
+            route: "step".into(),
+            query: vec![],
+            body: serde_json::to_vec(&StepRequest {
+                rid: "360".into(),
+                lease_id: "L".into(),
+                reserve: Some(StepReserve {
+                    seq: 9,
+                    keys: vec!["k".into()],
+                }),
+                ..StepRequest::default()
+            })
+            .unwrap(),
+        },
+        T,
+    );
+    assert_eq!((ahead.status, ahead.rollback), (409, true));
+    assert!(
+        !handle(
+            &store,
+            &StoreHttpRequest {
+                method: HttpMethod::Get,
+                route: "history_count".into(),
+                query: vec![],
+                body: vec![],
+            },
+            T
+        )
+        .rollback
     );
 }

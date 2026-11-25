@@ -223,8 +223,9 @@ from …" in both bots; posters (`image:`) of those offers work.
   | ERROR | `🧨 Skipped job {seq} of request {id} after 2 crashed deliveries` |
   | ERROR | `🪦 Dead-lettered {t} for request {id} after {n} deliveries`, `🪦 Gave up on request {id}` |
   | ERROR | `🛑 Invalid configuration: {error}`, `🛑 panic: {info}`, `🛑 Unreadable message on {queue}: {e}` |
+  | ERROR | `🛑 Store transaction failed on {route}: {e}` (the Store could not open or commit a route's transaction; the caller gets a 500 and retries) |
   | WARNING | `⚠️ Ignoring {name} outside DEV_MODE`, `⚠️ Store schema v{n} is newer than this code (v{m})` |
-  | DEBUG | `🔐 Rejected interaction: {reason}`, `🗃️ DO {route}: rows_written={n}`, `🧪 Dry run: {method} {route} {payload}` |
+  | DEBUG | `🔐 Rejected interaction: {reason}`, `🗃️ DO {route}: rows_written={n}` (`… (rolled back)` when the route failed part-way: each Store route is one transaction, so it keeps all of its writes or none), `🧪 Dry run: {method} {route} {payload}` |
 
 - Never logged: tokens, keys, interaction tokens (redacted as `[redacted]` in dry-run paths) and full references (only
   the first line, at most 200 characters).

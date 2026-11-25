@@ -16,6 +16,7 @@ pub mod queues;
 pub mod store_client;
 pub mod store_do;
 pub mod timer;
+pub mod txn;
 
 use wasm_bindgen::JsValue;
 

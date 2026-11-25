@@ -1,7 +1,10 @@
 //! The `Store` Durable Object (design 2): a thin adapter from the stub `fetch` to
-//! `core::store::Store` over the DO's synchronous SQL API. Every route is one synchronous block
-//! of SQL (no `await` in between), so its writes commit atomically. The object uses no fetch,
-//! timers, alarms or sockets, and is hibernation-eligible after each call.
+//! `core::store::Store` over the DO's synchronous SQL API. Every route runs inside one
+//! `transactionSync`, rolled back when the route fails part-way (`StoreReply::rollback`), so a
+//! route keeps all of its writes or none. The object uses no fetch, timers, alarms or sockets,
+//! and is hibernation-eligible after each call.
+
+use std::rc::Rc;
 
 use la_commu_core::config::parse_log_level;
 use la_commu_core::io::{HttpMethod, Logger, Sql, SqlError, SqlOutput, SqlValue, StoreHttpRequest};
@@ -9,10 +12,11 @@ use la_commu_core::store::Store as CoreStore;
 use wasm_bindgen::JsValue;
 use worker::{
     durable_object, Date, DurableObject, Env, Request, Response, ResponseBuilder, SqlStorage,
-    SqlStorageValue,
+    SqlStorageValue, Storage,
 };
 
 use super::log::WorkerLog;
+use super::txn::{transaction_sync, TxnError};
 
 /// `core::io::Sql` over `state.storage().sql()`. Integers stay below 2^53 (snowflakes are TEXT);
 /// a boolean read back becomes an integer.
@@ -62,7 +66,9 @@ impl Sql for DoSql {
 /// The Store class (binding `STORE`, instance `"main"`).
 #[durable_object(fetch)]
 pub struct Store {
-    store: Result<CoreStore<DoSql>, String>,
+    /// Shared with each route's transaction callback, which must own what it uses.
+    store: Result<Rc<CoreStore<DoSql>>, String>,
+    storage: Storage,
     log: WorkerLog,
 }
 
@@ -83,19 +89,24 @@ fn reply(status: u16, content_type: &str, body: Vec<u8>) -> worker::Result<Respo
 impl DurableObject for Store {
     fn new(state: worker::durable::State, env: Env) -> Self {
         let log = log_level(&env);
-        let store = match CoreStore::open(DoSql(state.storage().sql())) {
+        let storage = state.storage();
+        let store = match CoreStore::open(DoSql(storage.sql())) {
             Ok((store, warnings)) => {
                 for warning in &warnings {
                     log.warn(warning);
                 }
-                Ok(store)
+                Ok(Rc::new(store))
             }
             Err(e) => {
                 log.error(&format!("🛑 Store schema setup failed: {e}"));
                 Err(e.0)
             }
         };
-        Store { store, log }
+        Store {
+            store,
+            storage,
+            log,
+        }
     }
 
     async fn fetch(&self, mut req: Request) -> worker::Result<Response> {
@@ -127,20 +138,43 @@ impl DurableObject for Store {
             req.bytes().await?
         };
         let now = i64::try_from(Date::now().as_millis()).unwrap_or(i64::MAX);
-        let answer = store.handle(
-            &StoreHttpRequest {
-                method,
-                route,
-                query,
-                body,
-            },
-            now,
-        );
+        let request = StoreHttpRequest {
+            method,
+            route,
+            query,
+            body,
+        };
+        let core = Rc::clone(store);
+        let outcome = transaction_sync(&self.storage, move || {
+            let answer = core.handle(&request, now);
+            if answer.rollback {
+                Err(answer)
+            } else {
+                Ok(answer)
+            }
+        });
+        let route = url.path().strip_prefix("/v1/").unwrap_or_default();
+        let answer = match outcome {
+            Ok(answer) | Err(TxnError::Work(answer)) => answer,
+            Err(TxnError::Js(e)) => {
+                self.log
+                    .error(&format!("🛑 Store transaction failed on {route}: {e}"));
+                return reply(
+                    500,
+                    "text/plain; charset=utf-8",
+                    format!("store transaction failed: {e}").into_bytes(),
+                );
+            }
+        };
         if self.log.enabled(la_commu_core::io::Level::Debug) {
-            let route = url.path().strip_prefix("/v1/").unwrap_or_default();
             self.log.debug(&format!(
-                "🗃️ DO {route}: rows_written={}",
-                answer.rows_written
+                "🗃️ DO {route}: rows_written={}{}",
+                answer.rows_written,
+                if answer.rollback {
+                    " (rolled back)"
+                } else {
+                    ""
+                }
             ));
         }
         reply(answer.status, answer.content_type, answer.body)

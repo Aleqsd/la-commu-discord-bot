@@ -16,7 +16,7 @@ use la_commu_core::flow::{
 use la_commu_core::io::*;
 use la_commu_core::queue_msg::Message;
 use la_commu_core::snowflake::DISCORD_EPOCH_MS;
-use la_commu_core::store::Store;
+use la_commu_core::store::{Store, StoreReply};
 use serde_json::{json, Value};
 
 /// 2026-11-24T12:00:00Z.
@@ -187,11 +187,27 @@ impl Logs {
 // SQLite
 // ---------------------------------------------------------------------------------------------
 
-pub struct Sqlite(pub rusqlite::Connection);
+pub struct Sqlite {
+    pub conn: rusqlite::Connection,
+    /// Fault injection: the next statement whose SQL contains one of these fails (once).
+    fail_on: RefCell<Vec<String>>,
+}
 
 impl Sqlite {
+    pub fn new(conn: rusqlite::Connection) -> Sqlite {
+        Sqlite {
+            conn,
+            fail_on: RefCell::default(),
+        }
+    }
+
     pub fn memory() -> Sqlite {
-        Sqlite(rusqlite::Connection::open_in_memory().unwrap())
+        Sqlite::new(rusqlite::Connection::open_in_memory().unwrap())
+    }
+
+    /// The next statement whose SQL contains `needle` fails with an SQL error.
+    pub fn fail_next(&self, needle: &str) {
+        self.fail_on.borrow_mut().push(needle.to_string());
     }
 }
 
@@ -207,8 +223,15 @@ fn to_sql(v: &SqlValue) -> rusqlite::types::Value {
 
 impl Sql for Sqlite {
     fn exec(&self, sql: &str, params: &[SqlValue]) -> Result<SqlOutput, SqlError> {
+        {
+            let mut fail_on = self.fail_on.borrow_mut();
+            if let Some(i) = fail_on.iter().position(|n| sql.contains(n.as_str())) {
+                fail_on.remove(i);
+                return Err(SqlError(format!("injected failure: {sql}")));
+            }
+        }
         let e = |e: rusqlite::Error| SqlError(e.to_string());
-        let mut stmt = self.0.prepare(sql).map_err(e)?;
+        let mut stmt = self.conn.prepare(sql).map_err(e)?;
         let readonly = stmt.readonly();
         let cols = stmt.column_count();
         let mut rows = stmt
@@ -231,7 +254,7 @@ impl Sql for Sqlite {
             out.push(r);
         }
         drop(rows);
-        let rows_written = if readonly { 0 } else { self.0.changes() };
+        let rows_written = if readonly { 0 } else { self.conn.changes() };
         Ok(SqlOutput {
             rows: out,
             rows_written,
@@ -242,6 +265,18 @@ impl Sql for Sqlite {
 /// A fresh store on an in-memory database.
 pub fn new_store() -> Store<Sqlite> {
     Store::open(Sqlite::memory()).unwrap().0
+}
+
+/// Runs one Store route the way the Durable Object does (`src/glue/store_do.rs`, design 2.1):
+/// inside one transaction, rolled back when the route failed (`StoreReply::rollback`) and
+/// committed otherwise.
+pub fn handle(store: &Store<Sqlite>, request: &StoreHttpRequest, now: i64) -> StoreReply {
+    let conn = &store.sql().conn;
+    conn.execute_batch("BEGIN").unwrap();
+    let reply = store.handle(request, now);
+    conn.execute_batch(if reply.rollback { "ROLLBACK" } else { "COMMIT" })
+        .unwrap();
+    reply
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -317,7 +352,7 @@ impl StoreApi for FakeStore {
         if fail {
             return Err(StoreError(format!("injected failure on {}", request.route)));
         }
-        let reply = self.store.handle(&request, self.clock.now() as i64);
+        let reply = handle(&self.store, &request, self.clock.now() as i64);
         Ok(StoreHttpResponse {
             status: reply.status,
             body: reply.body,

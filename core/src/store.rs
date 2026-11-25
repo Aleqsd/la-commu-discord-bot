@@ -77,22 +77,32 @@ fn recorded_letter<'a>(last: Option<&'a str>, own: &str) -> Option<&'a str> {
         .map(|(answer, _)| answer)
 }
 
-/// `dlq_last` with the answer to the dead letter `own` added; the oldest lines beyond
-/// [`DLQ_LETTERS_KEPT`] are dropped.
+/// A counted answer (the request's retry, its give-up): its letter must get it again for as
+/// long as it can come back, or a lost answer would turn the promised retry into a give-up.
+fn counted_letter(line: &str) -> bool {
+    line.split_once(' ')
+        .is_some_and(|(answer, _)| answer == LETTER_RETRY || answer == LETTER_GAVE_UP)
+}
+
+/// `dlq_last` with the answer to the dead letter `own` added, at most [`DLQ_LETTERS_KEPT`]
+/// lines: the oldest uncounted answers (`spared`, `released`) are dropped first. A request has
+/// at most one counted retry and one give-up, so the counted answers always stay.
 fn record_letter(last: Option<&str>, answer: &str, own: &str) -> String {
-    let lines: Vec<&str> = last
+    let mut lines: Vec<String> = last
         .unwrap_or("")
         .lines()
         .filter(|line| !line.is_empty())
+        .map(str::to_string)
         .collect();
-    let keep = DLQ_LETTERS_KEPT.saturating_sub(1);
-    let mut out: Vec<String> = lines
-        .iter()
-        .skip(lines.len().saturating_sub(keep))
-        .map(|line| (*line).to_string())
-        .collect();
-    out.push(format!("{answer} {own}"));
-    out.join("\n")
+    lines.push(format!("{answer} {own}"));
+    while lines.len() > DLQ_LETTERS_KEPT {
+        let oldest = lines
+            .iter()
+            .position(|line| !counted_letter(line))
+            .unwrap_or(0);
+        lines.remove(oldest);
+    }
+    lines.join("\n")
 }
 
 const SCHEMA: [&str; 10] = [
@@ -1995,22 +2005,27 @@ mod tests {
 
     #[test]
     fn dead_letter_answers_are_found_by_id_and_bounded() {
-        let mut last: Option<String> = None;
-        for n in 0..12 {
-            let answer = if n % 2 == 0 {
-                LETTER_SPARED
-            } else {
-                LETTER_RETRY
-            };
-            last = Some(record_letter(last.as_deref(), answer, &format!("m{n}")));
+        let mut last = Some(record_letter(None, LETTER_RETRY, "m0"));
+        for n in 1..12 {
+            last = Some(record_letter(
+                last.as_deref(),
+                LETTER_SPARED,
+                &format!("m{n}"),
+            ));
         }
         let kept = last.unwrap_or_default();
         assert_eq!(kept.lines().count(), DLQ_LETTERS_KEPT);
-        assert_eq!(kept.lines().next(), Some("spared m4"));
-        assert_eq!(recorded_letter(Some(&kept), "m11"), Some(LETTER_RETRY));
-        assert_eq!(recorded_letter(Some(&kept), "m10"), Some(LETTER_SPARED));
-        assert_eq!(recorded_letter(Some(&kept), "m3"), None);
+        // The counted answer stays; the oldest spared ones went first.
+        assert_eq!(kept.lines().next(), Some("retry m0"));
+        assert_eq!(kept.lines().nth(1), Some("spared m5"));
+        assert_eq!(recorded_letter(Some(&kept), "m0"), Some(LETTER_RETRY));
+        assert_eq!(recorded_letter(Some(&kept), "m11"), Some(LETTER_SPARED));
+        assert_eq!(recorded_letter(Some(&kept), "m4"), None);
         assert_eq!(recorded_letter(None, "m3"), None);
+        let closed = record_letter(Some(&kept), LETTER_GAVE_UP, "m12");
+        assert_eq!(closed.lines().next(), Some("retry m0"));
+        assert_eq!(closed.lines().nth(1), Some("spared m6"));
+        assert_eq!(closed.lines().last(), Some("gave_up m12"));
         // A one-line value reads the same, and the latest answer to a letter wins.
         assert_eq!(recorded_letter(Some("retry m1"), "m1"), Some(LETTER_RETRY));
         let again = record_letter(Some("retry m1"), LETTER_GAVE_UP, "m1");

@@ -3521,6 +3521,57 @@ fn dead_letters_never_close_a_request_under_a_live_holder() {
 }
 
 #[test]
+fn a_promised_retry_outlasts_the_spared_letters_in_the_record() {
+    // F10: m0's dead letter got the request's counted retry, but sending that retry failed, so
+    // the DLQ will deliver m0's letter again. Meanwhile h1 dispatches and more letters than
+    // `dlq_last` keeps are spared under its live lease. Then h1 dies. m0's letter, delivered
+    // again, must still get its retry: the record drops the spared answers before the counted
+    // ones, which used to be pushed out and turned the promised retry into a give-up.
+    let store = new_store();
+    ready_request(&store, "402", json!([{}, {}, {}, {}]), T);
+    plan(&store, "402", "m0", T);
+    assert_eq!(dead_letter(&store, "402", None, "m0", T + MIN), retry());
+    plan(&store, "402", "h1", T + MIN + 1_000);
+    reserve(
+        &store,
+        "402",
+        "h1",
+        0,
+        vec!["k0".into()],
+        None,
+        T + MIN + 1_100,
+    );
+    let mut now = T + MIN + 2_000;
+    for n in 0..10 {
+        assert_eq!(
+            dead_letter(&store, "402", None, &format!("copy-{n}"), now),
+            retry()
+        );
+        now += 100;
+    }
+    let record = text(&store, "SELECT dlq_last FROM requests WHERE id = '402'");
+    assert_eq!(record.lines().count(), 8, "{record}");
+    assert!(record.starts_with("retry m0\n"), "{record}");
+    assert!(record.ends_with("spared copy-9"), "{record}");
+    // h1 died; its lease expired. m0's letter again.
+    assert_eq!(
+        dead_letter(&store, "402", None, "m0", now + LEASE_MS + 1),
+        retry()
+    );
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '402'"),
+        "dispatching"
+    );
+    assert_eq!(
+        int(
+            &store,
+            "SELECT dlq_finalizes FROM requests WHERE id = '402'"
+        ),
+        1
+    );
+}
+
+#[test]
 fn a_busy_answer_mints_a_lease_for_the_copy() {
     // F6: a finalize that finds the request busy sends a copy of itself, which carries a lease
     // minted with the answer: a redelivery of the busy finalize gets another one (a lease id

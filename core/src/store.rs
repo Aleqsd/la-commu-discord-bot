@@ -62,6 +62,7 @@ pub const DLQ_LETTERS_KEPT: usize = 8;
 const LETTER_RETRY: &str = "retry";
 const LETTER_GAVE_UP: &str = "gave_up";
 const LETTER_SPARED: &str = "spared";
+const LETTER_RELEASED: &str = "released";
 
 /// The answer `dlq_last` recorded for the dead letter `own` (the latest line naming it).
 fn recorded_letter<'a>(last: Option<&'a str>, own: &str) -> Option<&'a str> {
@@ -114,7 +115,7 @@ const SCHEMA: [&str; 10] = [
 /// - `dlq_spared`: dead finalize letters given one more try without being counted, because
 ///   another id held a live lease.
 /// - `dlq_last`: the answers to the latest dead finalize letters, one line `{answer} {id}` each
-///   (`retry`, `gave_up`, `spared`), repeated when the same dead letter comes again.
+///   (`retry`, `gave_up`, `spared`, `released`), repeated when the same dead letter comes again.
 pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 3] = [
     ("lease_prev", "TEXT"),
     ("dlq_spared", "INTEGER NOT NULL DEFAULT 0"),
@@ -1620,24 +1621,38 @@ impl<S: Sql> Store<S> {
                 None => SqlValue::Null,
             }
         };
-        // The dead letter holds the lease, or handed it over to a continuation that has not
-        // started (that continuation, if it was sent at all, can then take the free lease).
-        let holds = |id: &str| r.lease_id.as_deref() == Some(id) || r.may_take_back(id);
-        match (&req.lease, &req.own_id) {
-            (Some(lease), _) => {
-                if !holds(lease) && r.live_lease(now) {
+        // The lease the dead letter dispatched under: the one it carried, or (a finalize sent
+        // without one) its message id. Only an exact match counts: a dead letter whose id
+        // changed matches nothing.
+        let letter = req.lease.as_deref().or(own);
+        let held = letter.is_some() && r.lease_id.as_deref() == letter;
+        // It handed the request over to a continuation that has not started: nobody
+        // dispatches, and that continuation may be queued with the minted lease (closing the
+        // request would drop it) or may never have been sent. The minted lease is released and
+        // the letter gets one more try, not counted: the retry or the continuation, whichever
+        // plans first, resumes the request. A handover needs a posted job or a stall, so this
+        // comes back a bounded number of times.
+        if !held && letter.is_some_and(|id| r.may_take_back(id)) {
+            self.exec(
+                "UPDATE requests SET lease_id = NULL, lease_until = 0, lease_prev = NULL, dlq_last = COALESCE(?, dlq_last) WHERE id = ?",
+                &[record(LETTER_RELEASED), req.rid.as_str().into()],
+            )?;
+            return Ok(finalize);
+        }
+        match (&req.lease, own) {
+            (Some(_), _) => {
+                if !held && r.live_lease(now) {
                     // A continuation whose lease another finalize took over: that one owns the
                     // request and finishes it, so this dead letter neither counts nor closes.
                     return Ok(none);
                 }
-                if holds(lease) {
+                if held {
                     self.release_lease(&req.rid)?;
                 }
             }
-            // A finalize sent without a lease held it under its message id. Only an exact
-            // match is released: a dead letter whose id changed matches nothing, and the lease
-            // then expires by itself (180 s), as it would without this check.
-            (None, Some(own)) if holds(own) => {
+            // A finalize sent without a lease held it under its message id; otherwise the
+            // lease expires by itself (180 s), as it would without this check.
+            (None, Some(_)) if held => {
                 self.release_lease(&req.rid)?;
             }
             (None, _) if r.live_lease(now) => {

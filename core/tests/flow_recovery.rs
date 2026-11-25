@@ -600,6 +600,92 @@ fn a_dead_finalize_hands_its_lease_to_the_retry_at_once() {
     assert_eq!(w.discord.patches().len(), 1);
 }
 
+#[test]
+fn a_dead_continuation_that_handed_over_leaves_the_rest_to_its_continuation() {
+    // F10 + F6: the original finalize dies before planning (its dead letter gets the request's
+    // counted retry, which posts the first 28 jobs and hands over). The continuation's first
+    // four deliveries fail at `/plan`; its fifth posts 3 jobs, meets a long 429, hands over to
+    // a continuation due in 30 s, and the send reports an error although it went out: the
+    // continuation is dead-lettered while the next one is queued. Counting that dead letter
+    // gave the request up under the queued continuation (9 jobs never posted, no summary). It
+    // now gets one more try, not counted, and the request ends with its 40 jobs and a summary.
+    let w = forty_jobs();
+    let id = forty_jobs_collected(&w);
+    let mut posts: Vec<_> = (0..31)
+        .map(|_| discord_json(200, json!({"id": "1", "channel_id": "1"})))
+        .collect();
+    posts.push(discord_json(
+        429,
+        json!({"message": "You are being rate limited.", "retry_after": 30.0, "global": false}),
+    ));
+    w.discord
+        .script(HttpMethod::Post, "/channels/1/messages", posts);
+    // The original finalize: five deliveries failing at `/plan`.
+    for _ in 0..5 {
+        w.store.fail.borrow_mut().push("plan".into());
+    }
+    while !w.logs.contains("🪦 Dead-lettered finalize") {
+        w.step().expect("a message");
+    }
+    // The retry: 28 jobs, then the handover to cont-1.
+    let continuation = loop {
+        w.step().expect("a message");
+        let found = w
+            .queues
+            .pending
+            .borrow()
+            .iter()
+            .find(|q| q.body.contains("\"lease\":\"cont-"))
+            .cloned();
+        if let Some(q) = found {
+            break q;
+        }
+    };
+    assert_eq!(w.discord.all_posts().len(), 28);
+    // cont-1: four deliveries fail at `/plan`; the fifth posts 3 jobs and hands over.
+    for _ in 0..4 {
+        w.store.fail.borrow_mut().push("plan".into());
+    }
+    for attempt in 1..=5 {
+        if attempt == 5 {
+            w.queues.fail_after_next.set(1);
+        }
+        let (q, d) = loop {
+            let (q, d) = w.step().expect("a message");
+            if q.id == continuation.id {
+                break (q, d);
+            }
+        };
+        assert_eq!(q.attempts, attempt);
+        assert!(matches!(d, Disposition::Retry { .. }));
+    }
+    // 28 + 3 posted, and the 429'd attempt.
+    assert_eq!(w.discord.all_posts().len(), 32);
+    assert!(w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"lease\":\"cont-2\"")));
+    w.drain();
+    assert!(!w.logs.contains("🪦 Gave up"), "{:?}", w.logs.lines());
+    assert_eq!(w.logs.count("🪦 Dead-lettered finalize"), 2);
+    assert_eq!(w.state(&id), "closed");
+    let nonces: BTreeSet<String> = w
+        .discord
+        .all_posts()
+        .iter()
+        .map(|p| p["nonce"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(nonces.len(), 40);
+    assert_eq!(w.posted_keys().len(), 40);
+    assert_eq!(w.discord.patches().len(), 1);
+    assert_eq!(
+        w.last_patch().unwrap()["embeds"][0]["fields"][0]["value"],
+        "40"
+    );
+}
+
 /// A one-job post whose every finalize delivery fails after `/plan` (so its finalize is
 /// dead-lettered); returns the request id.
 fn dead_finalize(w: &World) -> String {

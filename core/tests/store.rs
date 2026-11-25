@@ -3187,6 +3187,172 @@ fn a_spared_letter_delivered_again_after_a_counted_one_keeps_its_retry() {
     );
 }
 
+/// `/step {done?, flush, handover}` by `lease`: the minted lease of the continuation.
+fn hand_over(
+    store: &Store<Sqlite>,
+    rid: &str,
+    lease: &str,
+    done: Option<StepDone>,
+    now: i64,
+) -> String {
+    match step(
+        store,
+        &StepRequest {
+            rid: rid.into(),
+            lease_id: lease.into(),
+            done,
+            flush: true,
+            handover: true,
+            ..StepRequest::default()
+        },
+        now,
+    ) {
+        StepResponse::Ok { lease: Some(l), .. } => l,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_dead_continuation_that_handed_over_leaves_the_request_to_its_continuation() {
+    // F10 + F6: the request already used its counted retry (r1). Continuation c1 posts job 0,
+    // hands over to c2 and sends it, then dies: its dead letter comes while c2 is queued with
+    // the minted lease and has not planned. Counting the letter would close the request under
+    // c2 (its remaining jobs never posted, no summary). The minted lease is released and the
+    // letter gets one more try, not counted: c2 or that retry resumes the request.
+    let store = new_store();
+    ready_request(&store, "392", json!([{}, {}, {}, {}]), T);
+    assert!(matches!(plan(&store, "392", "m0", T), PlanResponse::Ok(_)));
+    assert_eq!(dead_letter(&store, "392", None, "m0", T + MIN), retry());
+    assert!(matches!(
+        plan(&store, "392", "r1", T + MIN + 1_000),
+        PlanResponse::Ok(_)
+    ));
+    let c1 = hand_over(&store, "392", "r1", None, T + MIN + 1_200);
+    assert!(matches!(
+        plan(&store, "392", &c1, T + MIN + 1_300),
+        PlanResponse::Ok(_)
+    ));
+    reserve(
+        &store,
+        "392",
+        &c1,
+        0,
+        vec!["k0".into()],
+        None,
+        T + MIN + 1_400,
+    );
+    let c2 = hand_over(
+        &store,
+        "392",
+        &c1,
+        Some(posted("k0", 0, "• zero")),
+        T + MIN + 1_500,
+    );
+    let dead_at = T + 2 * MIN;
+    assert_eq!(
+        dead_letter(&store, "392", Some(&c1), "msg-c1", dead_at),
+        retry()
+    );
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '392'"),
+        "dispatching"
+    );
+    assert_eq!(
+        int(
+            &store,
+            "SELECT dlq_finalizes FROM requests WHERE id = '392'"
+        ),
+        1
+    );
+    assert_eq!(
+        int(
+            &store,
+            "SELECT lease_id IS NULL AND lease_prev IS NULL FROM requests WHERE id = '392'"
+        ),
+        1
+    );
+    // The same letter again (its answer lost): the same answer, still nothing counted.
+    assert_eq!(
+        dead_letter(&store, "392", Some(&c1), "msg-c1", dead_at + 15_000),
+        retry()
+    );
+    assert_eq!(
+        int(
+            &store,
+            "SELECT dlq_finalizes FROM requests WHERE id = '392'"
+        ),
+        1
+    );
+    // c2 plans first and finishes the request; the retry waits behind it.
+    let PlanResponse::Ok(p) = plan(&store, "392", &c2, dead_at + 16_000) else {
+        panic!("c2 must plan")
+    };
+    assert_eq!(p.cursor, 1);
+    assert!(matches!(
+        plan(&store, "392", "retry-2", dead_at + 17_000),
+        PlanResponse::Busy { .. }
+    ));
+}
+
+#[test]
+fn a_dead_retry_that_handed_over_leaves_the_request_to_its_continuation() {
+    // The same with a finalize sent without a lease (the DLQ's retry r1, dispatching under its
+    // message id, which the dead letter kept): r1 posted job 0 and handed over, then died.
+    let store = new_store();
+    ready_request(&store, "393", json!([{}, {}, {}, {}]), T);
+    assert!(matches!(plan(&store, "393", "m0", T), PlanResponse::Ok(_)));
+    assert_eq!(dead_letter(&store, "393", None, "m0", T + MIN), retry());
+    assert!(matches!(
+        plan(&store, "393", "r1", T + MIN + 1_000),
+        PlanResponse::Ok(_)
+    ));
+    reserve(
+        &store,
+        "393",
+        "r1",
+        0,
+        vec!["k0".into()],
+        None,
+        T + MIN + 1_100,
+    );
+    let cont = hand_over(
+        &store,
+        "393",
+        "r1",
+        Some(posted("k0", 0, "• zero")),
+        T + MIN + 1_200,
+    );
+    assert_eq!(dead_letter(&store, "393", None, "r1", T + 2 * MIN), retry());
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '393'"),
+        "dispatching"
+    );
+    assert_eq!(
+        int(
+            &store,
+            "SELECT dlq_finalizes FROM requests WHERE id = '393'"
+        ),
+        1
+    );
+    assert!(matches!(
+        plan(&store, "393", &cont, T + 2 * MIN + 1_000),
+        PlanResponse::Ok(_)
+    ));
+    // Each answer is recorded with its letter's id, and r1 again gets its retry again.
+    assert_eq!(
+        text(&store, "SELECT dlq_last FROM requests WHERE id = '393'"),
+        "retry m0\nreleased r1"
+    );
+    assert_eq!(
+        dead_letter(&store, "393", None, "r1", T + 2 * MIN + 2_000),
+        retry()
+    );
+    assert_eq!(
+        text(&store, "SELECT lease_id FROM requests WHERE id = '393'"),
+        cont
+    );
+}
+
 #[test]
 fn a_summary_timer_gives_up_its_own_interim_lease_once_the_request_is_ready() {
     // F9: the summary timer took the interim lease and its invocation died before

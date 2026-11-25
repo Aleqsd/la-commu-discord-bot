@@ -1283,6 +1283,7 @@ impl<S: Sql> Store<S> {
             });
         }
         let poison_seq = (crashes >= 2 && r.kind != RequestKind::Preview).then_some(cursor);
+        let cursor_crashes = u32::try_from(crashes).unwrap_or(u32::MAX);
         Ok(PlanResponse::Ok(Box::new(Plan {
             request: PlanInfo {
                 kind: r.kind,
@@ -1301,6 +1302,7 @@ impl<S: Sql> Store<S> {
             outcomes,
             channels: self.channels(&r.guild_id)?,
             poison_seq,
+            cursor_crashes,
         })))
     }
 
@@ -1471,10 +1473,16 @@ impl<S: Sql> Store<S> {
             }
         }
         if let Some(give_up) = &req.give_up {
-            self.exec(
-                "DELETE FROM history WHERE state = 0 AND owner = ?",
-                &[Self::owner(&req.rid, cursor).into()],
-            )?;
+            // The job at the cursor keeps its reservation when a delivery died there: it may
+            // have posted the job before its commit (as after a failed re-post, 2.5), and
+            // another request must not post it again while the reservation is fresh.
+            let crashed_here = r.cursor_crashes > 0 && cursor == r.cursor;
+            if !crashed_here {
+                self.exec(
+                    "DELETE FROM history WHERE state = 0 AND owner = ?",
+                    &[Self::owner(&req.rid, cursor).into()],
+                )?;
+            }
             if cursor < r.jobs_total {
                 appended.push_str(&Self::outcome_line(
                     u32::try_from(cursor).unwrap_or(0),

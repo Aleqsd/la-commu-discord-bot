@@ -254,9 +254,18 @@ pub fn source_job_cap(max: usize, url: &str, ignored: usize) -> String {
     )
 }
 
+/// Why the dispatch gave up after 5 continuations without progress (STR-N13, STR-N13b).
+pub const RATE_LIMITED: &str = "Discord kept rate-limiting the bot";
+
 /// STR-N13: dispatch gave up after 5 continuations without progress.
 pub fn rate_limited_give_up(n: usize) -> String {
-    format!("Discord kept rate-limiting the bot; {n} job(s) were not posted.")
+    format!("{RATE_LIMITED}; {n} job(s) were not posted.")
+}
+
+/// STR-N13b: the job at which the dispatch gave up, when a delivery that died there may have
+/// posted it: reported as a failed post (STR-14), like a failed re-post after a crash.
+pub fn rate_limited_job(job_title: &str, channel_name: &str) -> String {
+    post_failed(job_title, channel_name, RATE_LIMITED)
 }
 
 /// The interim embed title (F9).

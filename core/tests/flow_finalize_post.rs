@@ -859,6 +859,107 @@ fn a_job_missing_from_its_chunk_is_reported() {
     assert_eq!(w.state(&id), "closed");
 }
 
+/// A one-job post (`Env`, team art) whose first finalize delivery reserved the job, posted it
+/// and died before its commit. Returns the request id and the finalize message, taken off
+/// the queue.
+fn posted_then_crashed(w: &World, j: &Value) -> (String, Queued) {
+    w.openai.push(openai_jobs(json!([j.clone()])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"parse\""))
+    {
+        w.step();
+    }
+    let stored: Value = serde_json::from_str(&w.store.text(&format!(
+        "SELECT jobs FROM sources WHERE request_id = '{id}'"
+    )))
+    .unwrap();
+    let keys = lookup_keys(&JobPosting::from_dict(&stored[0]));
+    let finalize = {
+        let mut pending = w.queues.pending.borrow_mut();
+        let i = pending
+            .iter()
+            .position(|q| q.body.contains("\"finalize\""))
+            .unwrap();
+        pending.remove(i).unwrap()
+    };
+    let ctx = w.ctx();
+    let client = StoreClient::new(&ctx.store);
+    run(
+        &w.clock,
+        client.plan(&PlanRequest {
+            rid: id.clone(),
+            lease_id: finalize.id.clone(),
+            max_jobs: 36,
+        }),
+    )
+    .unwrap();
+    run(
+        &w.clock,
+        client.step(&StepRequest {
+            rid: id.clone(),
+            lease_id: finalize.id.clone(),
+            reserve: Some(StepReserve { seq: 0, keys }),
+            ..StepRequest::default()
+        }),
+    )
+    .unwrap();
+    (id, finalize)
+}
+
+#[test]
+fn a_rate_limited_give_up_after_a_crash_keeps_the_reservation() {
+    // F6 step 4, 2.5: a delivery posted job 0 and died before the commit; every re-post under
+    // the same nonce is then rate-limited (long 429s) until the dispatch gives up after 5
+    // continuations without a post. The job may be in the channel: it keeps its reservation
+    // (another request posting it right after reports a duplicate instead of posting it a
+    // second time) and the summary names it, as a failed re-post after a crash is named.
+    let w = World::new();
+    let j = json!({"job_title": "Env", "company_name": "Pixel Forge", "team": "art", "job_url": "https://jobs.example.com/env"});
+    let (id, finalize) = posted_then_crashed(&w, &j);
+    w.discord.script(
+        HttpMethod::Post,
+        "/channels/1/messages",
+        (0..5)
+            .map(|_| {
+                discord_json(
+                    429,
+                    json!({"message": "You are being rate limited.", "retry_after": 12.5, "global": false}),
+                )
+            })
+            .collect(),
+    );
+    // The finalize is delivered again: its re-post and the four continuations' are
+    // rate-limited, and the fifth continuation gives up.
+    w.queues.pending.borrow_mut().push_back(Queued {
+        attempts: 1,
+        due_ms: w.clock.now() + 15_000,
+        ..finalize
+    });
+    w.drain();
+    assert_eq!(w.state(&id), "closed");
+    assert_eq!(w.discord.posts("1").len(), 5);
+    let notes = notes(&summary(&w));
+    assert!(
+        notes.contains("Failed to post `Env` to #art-jobs: Discord kept rate-limiting the bot"),
+        "{notes}"
+    );
+    assert!(!notes.contains("job(s) were not posted"), "{notes}");
+    assert_eq!(
+        w.store.int("SELECT COUNT(*) FROM history WHERE state = 0"),
+        1
+    );
+    // Another request with the same job, a minute later: a duplicate, not a second post.
+    w.clock.advance(60_000);
+    post_poster(&w, "https://cdn.example.com/other.png", json!([j]));
+    assert!(w.logs.contains("🔁 Duplicate job ignored: 'Env'"));
+    assert_eq!(w.discord.posts("1").len(), 5);
+}
+
 #[test]
 fn a_failed_post_after_a_crash_keeps_the_reservation() {
     // F6, 2.5: a delivery reserved job 0, posted it and died before the commit. Its

@@ -312,6 +312,59 @@ fn a_dead_letter_of_a_sender_of_01b8dfe_leaves_its_continuation_alone() {
 }
 
 #[test]
+fn a_job_reserved_by_01b8dfe_keeps_its_reservation_through_a_rate_limited_give_up() {
+    // re: 01b8dfe's msg-777 planned at job 0 and reserved it (it may have posted it), then
+    // died. Its redelivery runs this code: the crash is counted, and Discord rate-limits every
+    // re-post until the dispatch gives up after 5 continuations. Job 0 keeps the reservation
+    // 01b8dfe wrote and is named in the summary; a new request with the same job right after
+    // reports a duplicate instead of posting it again.
+    let w = world();
+    let re = named("re");
+    w.discord.script(
+        la_commu_core::io::HttpMethod::Post,
+        "/channels/1/messages",
+        (0..5)
+            .map(|_| {
+                discord_json(
+                    429,
+                    json!({"message": "You are being rate limited.", "retry_after": 12.5, "global": false}),
+                )
+            })
+            .collect(),
+    );
+    enqueue(
+        &w,
+        QueueName::Dispatch,
+        "msg-777",
+        &Message::finalize(&re).outgoing(0).body,
+    );
+    w.drain();
+    assert_eq!(state(&w, &re), "closed");
+    let summary = w.last_patch().unwrap()["embeds"][0].clone();
+    let notes = summary["fields"][1]["value"].as_str().unwrap().to_string();
+    assert!(
+        notes.contains("Failed to post `Re 0` to #art-jobs: Discord kept rate-limiting the bot"),
+        "{notes}"
+    );
+    assert!(
+        notes.contains("Discord kept rate-limiting the bot; 2 job(s) were not posted."),
+        "{notes}"
+    );
+    assert_eq!(
+        w.store.text(
+            "SELECT owner FROM history WHERE key = 'https://jobs.example.com/re0' AND state = 0"
+        ),
+        re.clone() + ":0"
+    );
+    w.openai.push(openai_jobs(json!([{"job_title": "Re 0", "company_name": "Pixel Forge", "team": "art", "job_url": "https://jobs.example.com/re0"}])));
+    let (other, _) = w.post("image: https://cdn.example.com/again.png");
+    w.drain();
+    assert_eq!(state(&w, &other), "closed");
+    assert!(w.logs.contains("🔁 Duplicate job ignored: 'Re 0'"));
+    assert_eq!(w.discord.posts("1").len(), 5);
+}
+
+#[test]
 fn timers_and_sources_left_by_01b8dfe_run_to_their_end() {
     let w = world();
     let wire = wire();

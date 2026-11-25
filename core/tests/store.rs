@@ -3474,6 +3474,62 @@ fn spares_count_again_once_the_dispatch_moves_on() {
 }
 
 #[test]
+fn a_give_up_keeps_the_reservation_of_a_job_a_crashed_delivery_may_have_posted() {
+    // F6 step 4: `give_up` deletes the reservation at the cursor when the job there was only
+    // stalled (each delivery ended cleanly, so none posted it), and keeps it when a delivery
+    // died at that job: it may have posted the job before its commit.
+    let give_up = |store: &Store<Sqlite>, rid: &str, lease: &str, now: i64| {
+        step(
+            store,
+            &StepRequest {
+                rid: rid.into(),
+                lease_id: lease.into(),
+                flush: true,
+                give_up: Some(GiveUp {
+                    line: "gave up".into(),
+                }),
+                ..StepRequest::default()
+            },
+            now,
+        )
+    };
+    let reservations =
+        |store: &Store<Sqlite>| int(store, "SELECT COUNT(*) FROM history WHERE state = 0");
+    // Stalled: m1 reserves job 0, meets a long 429 and hands over; the continuation gives up.
+    let store = new_store();
+    ready_request(&store, "396", json!([{}, {}]), T);
+    plan(&store, "396", "m1", T);
+    reserve(&store, "396", "m1", 0, vec!["k0".into()], None, T + 100);
+    let cont = hand_over(&store, "396", "m1", None, T + 200);
+    let PlanResponse::Ok(p) = plan(&store, "396", &cont, T + 13_000) else {
+        panic!()
+    };
+    assert_eq!(p.cursor_crashes, 0);
+    give_up(&store, "396", &cont, T + 13_100);
+    assert_eq!(reservations(&store), 0);
+    // Crashed: m1 reserves job 0 (and posts it) and dies; its redelivery counts the crash.
+    let store = new_store();
+    ready_request(&store, "397", json!([{}, {}]), T);
+    plan(&store, "397", "m1", T);
+    reserve(&store, "397", "m1", 0, vec!["k0".into()], None, T + 100);
+    let PlanResponse::Ok(p) = plan(&store, "397", "m1", T + 15_000) else {
+        panic!()
+    };
+    assert_eq!(p.cursor_crashes, 1);
+    let cont = hand_over(&store, "397", "m1", None, T + 15_200);
+    let PlanResponse::Ok(p) = plan(&store, "397", &cont, T + 28_000) else {
+        panic!()
+    };
+    assert_eq!(p.cursor_crashes, 1);
+    give_up(&store, "397", &cont, T + 28_100);
+    assert_eq!(reservations(&store), 1);
+    assert_eq!(
+        text(&store, "SELECT owner FROM history WHERE key = 'k0'"),
+        "397:0"
+    );
+}
+
+#[test]
 fn a_summary_timer_gives_up_its_own_interim_lease_once_the_request_is_ready() {
     // F9: the summary timer took the interim lease and its invocation died before
     // `/interim_done`; the last source ended meanwhile. Its redelivery (same holder) finds the

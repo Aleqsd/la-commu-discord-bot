@@ -492,6 +492,29 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
         }
     }
 
+    /// The outcome of job `seq` when the dispatch gives up there after a delivery died at it
+    /// (`Plan::cursor_crashes`): the job may be in its channel, so it keeps its reservation
+    /// (`issue`) and the summary names it (STR-N13b). `None` for a job without a configured
+    /// channel, which no delivery could have posted.
+    fn unconfirmed(&self, jobs: &FxHashMap<u32, (Value, String)>, seq: u32) -> Option<StepDone> {
+        let (job_value, _) = jobs.get(&seq)?;
+        let job = JobPosting::from_dict(job_value);
+        let team_key = sanitize_team(&job.team);
+        let configured = self.ctx.config.channel_for(team_key)?.to_string();
+        let name = self
+            .plan
+            .channels
+            .iter()
+            .find(|r| r.team == team_key && r.channel_id == configured)
+            .map_or(configured.clone(), |r| r.name.clone());
+        Some(StepDone {
+            seq,
+            kind: DoneKind::Issue,
+            key: None,
+            line: messages::rate_limited_job(&job.job_title, &name),
+        })
+    }
+
     /// Ends this chunk and hands the request over to a continuation message.
     ///
     /// The flush step also replaces the lease with a fresh id that only the continuation
@@ -575,12 +598,24 @@ async fn dispatch<R: Runtime>(
         outcomes: Vec::new(),
         posted_any: false,
     };
+    let jobs = chunk_jobs(plan);
     if stalls >= MAX_STALLS {
-        let left = plan.jobs_total.saturating_sub(plan.cursor) as usize;
+        let mut left = plan.jobs_total.saturating_sub(plan.cursor) as usize;
         let mut request = d.step_request();
-        request.give_up = Some(GiveUp {
-            line: messages::rate_limited_give_up(left),
-        });
+        // A delivery died at the job at the cursor, maybe after posting it: that job is named
+        // and keeps its reservation; the give-up line counts the others.
+        if plan.cursor_crashes > 0 {
+            if let Some(done) = d.unconfirmed(&jobs, plan.cursor) {
+                request.done = Some(done);
+                left = left.saturating_sub(1);
+            }
+        }
+        let rest_from = plan.cursor + u32::from(request.done.is_some());
+        if left > 0 {
+            request.give_up = Some(GiveUp {
+                line: messages::rate_limited_give_up(left),
+            });
+        }
         request.flush = true;
         request.outcomes = true;
         let recorded = match d.step(request).await? {
@@ -589,14 +624,13 @@ async fn dispatch<R: Runtime>(
         };
         if recorded.is_none() && left > 0 {
             d.outcomes.push(Outcome {
-                s: plan.cursor,
+                s: rest_from,
                 p: 0,
                 l: messages::rate_limited_give_up(left),
             });
         }
         return summarize(d, collected, recorded).await;
     }
-    let jobs = chunk_jobs(plan);
     let mut pending: Option<StepDone> = None;
     for seq in plan.cursor..plan.jobs_total {
         let handled = seq - plan.cursor;

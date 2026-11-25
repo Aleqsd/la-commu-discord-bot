@@ -58,6 +58,32 @@ posts, Lever, Greenhouse, SmartRecruiters, Workable, Recruitee, studio sites, We
 User-Agent) and a Workday career site (httpx's default User-Agent; the Workday URL of `posted_jobs.log` refuses
 every client tried, section 4).
 
+### Deliberate differences from the Python bot
+
+The parity check and the golden vectors expect these differences (design 8.4); anything else is a bug:
+
+- Sources of one request run two at a time, never two pages of one host at once (`SOURCE_LANES=1` restores
+  Python's strict order). After 13 minutes the user gets an interim message; collection stops at 2 hours, and the
+  jobs found are posted even when the 15-minute token no longer allows the summary.
+- Job caps (50 per source, 100 per request), the daily account guard and the optional guild allowlist, each with
+  its own note or notice; extraction caps that cut a page are reported in the summary.
+- The model's answer: `_extract_jobs` stops after 200 candidates, and NaN, Infinity and lone surrogates are
+  rejected (serde_json).
+- A character reference to a lone surrogate in page text (`&#xD800;` to `&#xDFFF;`) becomes U+FFFD, where
+  `html.parser` + bs4 keep the lone surrogate (`chr(0xD800)`): a Rust string cannot hold one. Attribute values
+  already give U+FFFD in both (`html.unescape`).
+- Unknown marked sections (`<![foo[…`) are skipped instead of aborting the command (Q27).
+- No DNS or peer-address checks before a fetch; the own-hostname deny-list and `global_fetch_strictly_public`
+  replace them.
+- OpenAI: `post` gets 3 tries per source and `preview` one, and `store: false` is sent. Discord: 10 s per attempt,
+  breakers after a 401 or a Cloudflare-level 429, and a 401 with code 50027 on the summary edit counts as expired.
+- Charsets decoded through `encoding_rs` can differ from Python's codecs on undefined bytes (UTF-8, Latin-1, ASCII
+  and cp1252 are exact); `str.lower()` uses Unicode 16 where Python 3.13 uses 15.1; Python's `re.I` folding
+  oddities are not reproduced.
+- The final URL is serialized the WHATWG way; the status footer counts persisted routes; a cached channel is
+  re-verified every 24 h (a renamed channel can keep its old name for a day); an empty reference gets its error
+  card without "thinking…" first.
+
 ## 2. Resources, secrets and the first deploy
 
 Run with `CLOUDFLARE_API_TOKEN` already in the environment.

@@ -25,9 +25,8 @@
 //! Accepted and counted, not flagged (docs/operations.md, "Known residuals"): a job that a
 //! delivery posted and could not commit, then skipped as poison after two crashed deliveries (or
 //! whose request the DLQ gave up), keeps its reservation 15 minutes only, so another request
-//! finalized later can post it again; a give-up under another id's live lease by a lease-less
-//! dead letter once `DLQ_SPARED_MAX` were spared at the cursor; a request left open, or given up
-//! without its log line, by a dead letter dropped after its DLQ deliveries ran out.
+//! finalized later can post it again; a request left open, or given up without its log line, by
+//! a dead letter dropped after its DLQ deliveries ran out.
 //!
 //! The sweep is deterministic (seeded). `chaos_sweep` runs a few seeds per profile in a few
 //! seconds; `CHAOS_SEEDS=n` sets the count, `CHAOS_ONLY=name,name` the profiles, `CHAOS_STATS`
@@ -55,7 +54,7 @@ use la_commu_core::flow::{
 use la_commu_core::io::*;
 use la_commu_core::queue_msg::Message;
 use la_commu_core::snowflake::{self, DISCORD_EPOCH_MS};
-use la_commu_core::store::{Store, DLQ_SPARED_MAX};
+use la_commu_core::store::Store;
 use la_commu_core::store_api::{
     DlqRequest, DlqResponse, DoneKind, PlanRequest, StepRequest, StepResponse,
 };
@@ -437,11 +436,6 @@ struct Trace {
     dlq_dropped: BTreeSet<String>,
     /// Requests the Store gave up (`/v1/dlq` closed them), whether or not a consumer saw it.
     store_gave_up: BTreeSet<String>,
-    /// Give-ups while another id held a live lease, after `DLQ_SPARED_MAX` lease-less letters
-    /// were spared at the cursor (the documented bound), and those of them that closed the
-    /// request under a delivery still running with that lease.
-    bounded_give_ups: u32,
-    bounded_running: u32,
     /// Deliveries whose `/plan` answered `ok`: flight → (request, lease).
     planned: BTreeMap<u64, (String, String)>,
     /// Minted continuation leases holding a request (live, no continuation planned) while no
@@ -465,14 +459,14 @@ fn nonce_rid(nonce: &str) -> &str {
 }
 
 /// A dead finalize letter and the request row before `/v1/dlq` ran: (letter, state, lease id,
-/// lease end, letters spared at the cursor).
-type DeadLetter = (DlqRequest, String, Option<String>, i64, i64);
+/// lease end).
+type DeadLetter = (DlqRequest, String, Option<String>, i64);
 
 fn dead_letter_row(store: &Store<Sqlite>, letter: DlqRequest) -> Option<DeadLetter> {
     let rows = store
         .sql()
         .exec(
-            "SELECT state, lease_id, lease_until, dlq_spared FROM requests WHERE id = ?",
+            "SELECT state, lease_id, lease_until FROM requests WHERE id = ?",
             &[letter.rid.as_str().into()],
         )
         .ok()?
@@ -483,7 +477,6 @@ fn dead_letter_row(store: &Store<Sqlite>, letter: DlqRequest) -> Option<DeadLett
         row[0].as_str().unwrap_or("").to_string(),
         row[1].as_str().map(str::to_string),
         row[2].as_i64().unwrap_or(0),
-        row[3].as_i64().unwrap_or(0),
     ))
 }
 
@@ -579,10 +572,9 @@ impl StoreApi for ChaosStore {
                 if reply.rollback { " (rolled back)" } else { "" }
             );
         }
-        // The DLQ never closes a request under another id's live lease (that finalize would
-        // lose its commits and its summary), except for a lease-less letter once the spares at
-        // the cursor reached the bound.
-        if let Some((letter, state, held, until, spared)) = dead_letter {
+        // The DLQ never closes a request under another id's live lease: that finalize, running
+        // or dead with its letter unmatched, would lose its commits and its summary.
+        if let Some((letter, state, held, until)) = dead_letter {
             let gave_up =
                 serde_json::from_slice::<DlqResponse>(&reply.body).is_ok_and(|a| a.gave_up);
             let mine = letter.lease.as_deref().or(letter.own_id.as_deref());
@@ -595,20 +587,16 @@ impl StoreApi for ChaosStore {
             }
             if let (true, Some(holder)) = (gave_up && state != "closed", live_other) {
                 let mut trace = self.trace.borrow_mut();
-                if letter.lease.is_none() && spared >= DLQ_SPARED_MAX {
-                    trace.bounded_give_ups += 1;
-                    let running = trace.planned.iter().any(|(f, (r, l))| {
-                        *r == letter.rid && *l == holder && !trace.ended.contains(f)
-                    });
-                    if running {
-                        trace.bounded_running += 1;
-                    }
-                } else {
-                    trace.notes.push(format!(
-                        "DLQ gave {} up while {holder} held a live lease (dead letter lease {:?}, own {:?}, spared {spared})",
-                        letter.rid, letter.lease, letter.own_id
-                    ));
-                }
+                let running = trace.planned.iter().any(|(f, (r, l))| {
+                    *r == letter.rid && *l == holder && !trace.ended.contains(f)
+                });
+                trace.notes.push(format!(
+                    "DLQ gave {} up while {holder} held a live lease{} (dead letter lease {:?}, own {:?})",
+                    letter.rid,
+                    if running { " and still ran" } else { "" },
+                    letter.lease,
+                    letter.own_id
+                ));
             }
         }
         if let (Some(flight), true) = (
@@ -1206,9 +1194,8 @@ struct Run {
     /// Jobs posted again under the accepted residual.
     residuals: usize,
     /// Requests left open after one of their dead letters was dropped (its DLQ deliveries ran
-    /// out), and give-ups under a live lease after the spare bound: both documented.
+    /// out): documented.
     exhausted: usize,
-    bounded: u32,
     stats: String,
     log: Vec<String>,
 }
@@ -1649,10 +1636,8 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
         .filter(|m| matches!(m, Message::Finalize { lease: Some(l), .. } if l.starts_with("cont-")))
         .count();
     let nonces: BTreeSet<&String> = trace.posts.iter().map(|p| &p.nonce).collect();
-    let bounded = trace.bounded_give_ups;
-    let bounded_running = trace.bounded_running;
     let stats = format!(
-        "seed={seed} titles={} posts={} nonces={} posted={} uncertain={} keys={posted_keys} reposts={} residuals={residuals} exhausted={exhausted} bounded={bounded} bounded_running={bounded_running} max_phantom={}s undone={undone} handovers={handovers} faults={} mid={} dropped={} timer_fails={} poison={} deliveries={deliveries} t={}s",
+        "seed={seed} titles={} posts={} nonces={} posted={} uncertain={} keys={posted_keys} reposts={} residuals={residuals} exhausted={exhausted} max_phantom={}s undone={undone} handovers={handovers} faults={} mid={} dropped={} timer_fails={} poison={} deliveries={deliveries} t={}s",
         titles.len(),
         trace.posts.len(),
         nonces.len(),
@@ -1672,7 +1657,6 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
         anomalies,
         residuals,
         exhausted,
-        bounded,
         stats,
         log: sim.logs.lines(),
     }
@@ -1694,7 +1678,6 @@ fn sweep(seeds: impl Fn(u64) -> u64) -> Vec<String> {
         let mut bad = 0;
         let mut residuals = 0;
         let mut exhausted = 0;
-        let mut bounded = 0;
         for seed in base..base + n {
             let run = scenario(seed, knobs);
             if every_run {
@@ -1706,16 +1689,13 @@ fn sweep(seeds: impl Fn(u64) -> u64) -> Vec<String> {
             if run.exhausted > 0 {
                 exhausted += 1;
             }
-            if run.bounded > 0 {
-                bounded += 1;
-            }
             if !run.anomalies.is_empty() {
                 bad += 1;
                 failures.push(format!("[{name}] {} :: {:?}", run.stats, run.anomalies));
             }
         }
         println!(
-            "[{name}] {bad}/{n} seeds with anomalies, {residuals} with the accepted residual, {exhausted} with a dead letter dropped, {bounded} with a bounded give-up"
+            "[{name}] {bad}/{n} seeds with anomalies, {residuals} with the accepted residual, {exhausted} with a dead letter dropped"
         );
     }
     failures

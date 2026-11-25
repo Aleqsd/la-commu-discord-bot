@@ -75,13 +75,15 @@ async fn run_inner<R: Runtime>(
         .await?;
     let plan = match answer {
         PlanResponse::Closed | PlanResponse::NotReady => return Ok(Disposition::Ack),
-        PlanResponse::Busy { retry_in_s } => {
+        PlanResponse::Busy { retry_in_s, lease } => {
             // Another finalize (or the interim message) holds the lease. Look again later in a
             // new message: retrying this one would count toward the queue's `max_retries`, so a
             // long dispatch would dead-letter it and the DLQ would close the request under the
-            // live holder. The copy carries no lease (its own message id becomes its lease): a
-            // lease id must stay with one message, or this message's redelivery would send a
-            // second copy, and both copies would dispatch side by side once the lease is free.
+            // live holder. The copy carries the lease the Store minted with this answer: a
+            // lease id stays with one message (this message's redelivery gets another one, so
+            // two copies never dispatch side by side under one id), and the copy's dead letter
+            // names the lease it dispatched under even when Queues gives it a new message id.
+            // An older Store mints none: the copy's own message id is then its lease.
             let delay_s = retry_in_s.clamp(1, MAX_BUSY_RETRY_S);
             ctx.log.debug(&format!(
                 "⏳ Request {rid} is being finalized elsewhere; checking again in {delay_s}s"
@@ -89,7 +91,7 @@ async fn run_inner<R: Runtime>(
             let again = Message::Finalize {
                 v: VERSION,
                 rid: rid.to_string(),
-                lease: None,
+                lease,
                 stalls: args.stalls,
             };
             send_messages(&ctx.queues, &[(again, delay_s)]).await?;

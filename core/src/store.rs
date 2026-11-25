@@ -48,14 +48,16 @@ const IMPORT_BATCH: usize = 50;
 const SOURCE_BATCH: usize = 20;
 /// Jobs a preview plan returns.
 pub const PREVIEW_JOBS: u32 = 100;
-/// Prefix of the lease ids minted for continuations (`/step {handover}`); other leases are
-/// Queues message ids, or `timer:{id}` for the interim message.
+/// Prefix of the lease ids minted for continuations (`/step {handover}`). The other leases are
+/// minted for busy copies and dead-letter retries (below), or are a Queues message id (a
+/// finalize sent without a lease) or `timer:{id}` (the interim message).
 pub const LEASE_PREFIX: &str = "cont-";
-/// Lease-less dead finalize letters given one more try without being counted, because another
-/// id held a live lease (F10), per cursor position (a commit starts the count again). Beyond
-/// this, such a letter is counted like any other, so a request whose finalizes keep dying at one
-/// job ends with a retry, then a logged give-up, instead of looping through retries.
-pub const DLQ_SPARED_MAX: i64 = 3;
+/// Prefix of the lease ids minted for the copy a busy finalize sends of itself (`/plan`
+/// answers `busy`).
+pub const COPY_LEASE_PREFIX: &str = "copy-";
+/// Prefix of the lease ids minted for the retry of a dead finalize (`/dlq` answers
+/// `finalize`).
+pub const RETRY_LEASE_PREFIX: &str = "retry-";
 /// Dead letters whose answers `dlq_last` keeps (the latest ones).
 pub const DLQ_LETTERS_KEPT: usize = 8;
 
@@ -98,7 +100,7 @@ const SCHEMA: [&str; 10] = [
     "CREATE TABLE IF NOT EXISTS history (key TEXT PRIMARY KEY, state INTEGER NOT NULL, owner TEXT, created_ms INTEGER NOT NULL) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS rate_stamps (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, stamp_ms INTEGER NOT NULL)",
     "CREATE INDEX IF NOT EXISTS rate_stamps_user ON rate_stamps(user_id, stamp_ms)",
-    "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('post','preview','probe')), guild_id TEXT NOT NULL, user_id TEXT NOT NULL, app_id TEXT NOT NULL, token TEXT NOT NULL, created_ms INTEGER NOT NULL, stamp_id INTEGER, pre_issues TEXT NOT NULL, sources_total INTEGER NOT NULL, sources_ended INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, jobs_found INTEGER NOT NULL DEFAULT 0, jobs_total INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0, outcomes TEXT NOT NULL DEFAULT '', lease_id TEXT, lease_until INTEGER NOT NULL DEFAULT 0, plan_open INTEGER NOT NULL DEFAULT 0, plan_cursor INTEGER NOT NULL DEFAULT -1, cursor_crashes INTEGER NOT NULL DEFAULT 0, interim_sent INTEGER NOT NULL DEFAULT 0, dlq_finalizes INTEGER NOT NULL DEFAULT 0, closed_ms INTEGER, lease_prev TEXT, dlq_spared INTEGER NOT NULL DEFAULT 0, dlq_last TEXT, died_cursor INTEGER NOT NULL DEFAULT -1) WITHOUT ROWID",
+    "CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('post','preview','probe')), guild_id TEXT NOT NULL, user_id TEXT NOT NULL, app_id TEXT NOT NULL, token TEXT NOT NULL, created_ms INTEGER NOT NULL, stamp_id INTEGER, pre_issues TEXT NOT NULL, sources_total INTEGER NOT NULL, sources_ended INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL, jobs_found INTEGER NOT NULL DEFAULT 0, jobs_total INTEGER NOT NULL DEFAULT 0, cursor INTEGER NOT NULL DEFAULT 0, outcomes TEXT NOT NULL DEFAULT '', lease_id TEXT, lease_until INTEGER NOT NULL DEFAULT 0, plan_open INTEGER NOT NULL DEFAULT 0, plan_cursor INTEGER NOT NULL DEFAULT -1, cursor_crashes INTEGER NOT NULL DEFAULT 0, interim_sent INTEGER NOT NULL DEFAULT 0, dlq_finalizes INTEGER NOT NULL DEFAULT 0, closed_ms INTEGER, lease_prev TEXT, dlq_last TEXT, died_cursor INTEGER NOT NULL DEFAULT -1) WITHOUT ROWID",
     "CREATE INDEX IF NOT EXISTS requests_created ON requests(created_ms)",
     "CREATE TABLE IF NOT EXISTS sources (request_id TEXT NOT NULL, idx INTEGER NOT NULL, url TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('page','image')), host_key TEXT NOT NULL, status TEXT NOT NULL, claimed_by INTEGER, fetch_starts INTEGER NOT NULL DEFAULT 0, parse_starts INTEGER NOT NULL DEFAULT 0, issues TEXT NOT NULL DEFAULT '[]', retryable INTEGER NOT NULL DEFAULT 0, job_count INTEGER NOT NULL DEFAULT 0, jobs TEXT, PRIMARY KEY (request_id, idx)) WITHOUT ROWID",
     "CREATE TABLE IF NOT EXISTS pages (request_id TEXT NOT NULL, idx INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY (request_id, idx)) WITHOUT ROWID",
@@ -113,17 +115,14 @@ const SCHEMA: [&str; 10] = [
 ///
 /// - `lease_prev`: the holder that handed the request over to the current (minted) lease; it may
 ///   take the lease back while that continuation has not started.
-/// - `dlq_spared`: lease-less dead finalize letters given one more try without being counted
-///   since the cursor last moved, because another id held a live lease.
 /// - `dlq_last`: the answers to the latest dead finalize letters, one line `{answer} {id}` each
 ///   (`retry`, `gave_up`, `spared`, `released`), repeated when the same dead letter comes again.
 /// - `died_cursor`: the cursor at which the last delivery that died with its chunk open stood
 ///   (-1: none), whatever cursor it planned at: that delivery may have posted the job there
 ///   before its commit. The cursor only moves forward, so a value left at an earlier position
 ///   (or by code that does not know the column) never matches the cursor again.
-pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 4] = [
+pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 3] = [
     ("lease_prev", "TEXT"),
-    ("dlq_spared", "INTEGER NOT NULL DEFAULT 0"),
     ("dlq_last", "TEXT"),
     ("died_cursor", "INTEGER NOT NULL DEFAULT -1"),
 ];
@@ -252,8 +251,6 @@ struct RequestRow {
     cursor_crashes: i64,
     interim_sent: bool,
     dlq_finalizes: i64,
-    /// Dead finalize letters spared since the cursor last moved (see [`DLQ_SPARED_MAX`]).
-    dlq_spared: i64,
     /// The answers to the latest dead letters (see [`record_letter`]).
     dlq_last: Option<String>,
     /// The cursor at which the last delivery that died with its chunk open stood (-1: none).
@@ -537,7 +534,7 @@ impl<S: Sql> Store<S> {
 
     fn request(&self, rid: &str) -> R<Option<RequestRow>> {
         let row = self.one(
-            "SELECT kind, guild_id, app_id, token, created_ms, sources_total, sources_ended, state, jobs_found, jobs_total, cursor, lease_id, lease_until, plan_open, plan_cursor, cursor_crashes, interim_sent, dlq_finalizes, lease_prev, dlq_spared, dlq_last, died_cursor FROM requests WHERE id = ?",
+            "SELECT kind, guild_id, app_id, token, created_ms, sources_total, sources_ended, state, jobs_found, jobs_total, cursor, lease_id, lease_until, plan_open, plan_cursor, cursor_crashes, interim_sent, dlq_finalizes, lease_prev, dlq_last, died_cursor FROM requests WHERE id = ?",
             &[rid.into()],
         )?;
         Ok(row.map(|r| RequestRow {
@@ -560,9 +557,8 @@ impl<S: Sql> Store<S> {
             interim_sent: int(r.get(16)) != 0,
             dlq_finalizes: int(r.get(17)),
             lease_prev: opt_text(r.get(18)),
-            dlq_spared: int(r.get(19)),
-            dlq_last: opt_text(r.get(20)),
-            died_cursor: r.get(21).and_then(SqlValue::as_i64).unwrap_or(-1),
+            dlq_last: opt_text(r.get(19)),
+            died_cursor: r.get(20).and_then(SqlValue::as_i64).unwrap_or(-1),
         }))
     }
 
@@ -1219,8 +1215,12 @@ impl<S: Sql> Store<S> {
         };
         if r.live_lease_by_other(&req.lease_id, now) && !r.may_take_back(&req.lease_id) {
             let wait = (r.lease_until - now + 999) / 1000;
+            // The finalize looks again in a copy of itself, which carries a lease of its own:
+            // its dead letter then names the lease it dispatched under, whatever message id
+            // Queues gives it, and a redelivery of the busy finalize gets another one.
             return Ok(PlanResponse::Busy {
                 retry_in_s: u32::try_from(wait.max(1)).unwrap_or(1),
+                lease: Some(self.mint_lease(COPY_LEASE_PREFIX)?),
             });
         }
         if r.state == "collecting" {
@@ -1346,10 +1346,11 @@ impl<S: Sql> Store<S> {
         format!("{rid}:{seq}")
     }
 
-    /// A lease id no message has carried yet, for a continuation (`/step {handover}`). The
-    /// counter is one `meta` row, so an id never comes back, whatever happened to earlier leases
-    /// (design 2.6: each lease id belongs to one message).
-    fn mint_lease(&self) -> R<String> {
+    /// A lease id no message has carried yet: for a continuation (`/step {handover}`), the
+    /// copy of a busy finalize (`/plan`) or the retry of a dead one (`/dlq`). The counter is one
+    /// `meta` row shared by the three prefixes, so an id never comes back, whatever happened to
+    /// earlier leases (design 2.6: each lease id belongs to one message).
+    fn mint_lease(&self, prefix: &str) -> R<String> {
         let n = self
             .one(
                 "INSERT INTO meta(k, v) VALUES ('lease_seq', '1') ON CONFLICT(k) DO UPDATE SET v = CAST(v AS INTEGER) + 1 RETURNING v",
@@ -1362,7 +1363,7 @@ impl<S: Sql> Store<S> {
                 _ => None,
             })
             .ok_or_else(|| Fail::Sql(SqlError("the lease counter did not answer".into())))?;
-        Ok(format!("{LEASE_PREFIX}{n}"))
+        Ok(format!("{prefix}{n}"))
     }
 
     /// `/v1/step`. The request row is written once, at the end (lease, outcome, cursor, flush),
@@ -1520,7 +1521,7 @@ impl<S: Sql> Store<S> {
         }
         let new_lease = match req.lease_to.as_deref().filter(|id| !id.is_empty()) {
             Some(id) => Some(id.to_string()),
-            None if req.handover => Some(self.mint_lease()?),
+            None if req.handover => Some(self.mint_lease(LEASE_PREFIX)?),
             None => None,
         };
         // The request row, once: the lease renewal (compare-and-set above), then what changed.
@@ -1542,7 +1543,7 @@ impl<S: Sql> Store<S> {
             params.push(appended.into());
         }
         if cursor_moved {
-            sets.push("cursor = ?, cursor_crashes = 0, dlq_spared = 0");
+            sets.push("cursor = ?, cursor_crashes = 0");
             params.push(cursor.into());
         }
         if req.flush {
@@ -1610,22 +1611,39 @@ impl<S: Sql> Store<S> {
         Ok(())
     }
 
+    /// A `finalize` answer to a dead finalize letter: the retry carries a lease minted for it,
+    /// so that its own dead letter, if any, names the lease it dispatched under.
+    fn retry_letter(&self) -> R<DlqResponse> {
+        Ok(DlqResponse {
+            action: "finalize".to_string(),
+            lease: Some(self.mint_lease(RETRY_LEASE_PREFIX)?),
+            ..DlqResponse::default()
+        })
+    }
+
     /// A dead `finalize` (F10). Each answer is recorded with the dead letter's own message id
     /// (`dlq_last`), and the same letter delivered again (its answer lost, or its retry's send
     /// failed) gets the same answer. Otherwise, by what the dead letter was (the lease it
-    /// dispatched under: the one it carried, or its message id when Queues kept that id):
+    /// dispatched under: the one it carried, or its message id when it carried none and Queues
+    /// kept that id):
     ///
     /// - It handed the request over to a continuation that has not started: the minted lease
     ///   is released and the letter gets one more try, not counted.
     /// - It holds the lease: the lease is released, and the letter is counted.
-    /// - Another id holds a live lease: that finalize finishes the request. A letter that
-    ///   carried a lease gets nothing; a lease-less one gets one more try, not counted,
-    ///   [`DLQ_SPARED_MAX`] times per cursor position, and is counted beyond that.
+    /// - Another id holds a live lease: the letter gets one more try, not counted. That holder
+    ///   may be running (the retry waits behind it, and the request is never closed under it),
+    ///   or it may be dead: a holder whose dead letter could not be matched (it carried no lease
+    ///   and Queues gave it a new id), whose request this retry then resumes once the lease
+    ///   expires.
     /// - Nobody holds a live lease: the letter is counted.
     ///
     /// The first counted letter of a request gets one more try; the next one closes the
-    /// request without a summary (`gave_up`, logged by the DLQ consumer). No letter of an open
-    /// request is left without an answer: the one it was may have been its last finalize.
+    /// request without a summary (`gave_up`, logged by the DLQ consumer). Every retry, counted
+    /// or not, carries a lease minted for it, as busy copies and continuations do, so a holder
+    /// that keeps dying is matched and counted. Only a finalize sent without a lease (when the
+    /// request became ready, by a timer, or by an older version) can die unmatched, and none is
+    /// sent in reply to a finalize, so they are few. No letter of an open request is left
+    /// without an answer: the one it was may have been its last finalize.
     fn dlq(&self, req: &DlqRequest, now: i64) -> R<DlqResponse> {
         let none = DlqResponse {
             action: "none".to_string(),
@@ -1637,10 +1655,6 @@ impl<S: Sql> Store<S> {
         if req.t != "finalize" {
             return Ok(none);
         }
-        let finalize = DlqResponse {
-            action: "finalize".to_string(),
-            ..DlqResponse::default()
-        };
         let gave_up = DlqResponse {
             action: "none".to_string(),
             gave_up: true,
@@ -1658,7 +1672,7 @@ impl<S: Sql> Store<S> {
         if let Some(own) = own {
             match recorded_letter(r.dlq_last.as_deref(), own) {
                 Some(answer) if answer == LETTER_GAVE_UP => return Ok(gave_up),
-                Some(_) if !r.closed() => return Ok(finalize),
+                Some(_) if !r.closed() => return self.retry_letter(),
                 _ => {}
             }
         }
@@ -1687,47 +1701,28 @@ impl<S: Sql> Store<S> {
                 "UPDATE requests SET lease_id = NULL, lease_until = 0, lease_prev = NULL, dlq_last = COALESCE(?, dlq_last) WHERE id = ?",
                 &[record(LETTER_RELEASED), req.rid.as_str().into()],
             )?;
-            return Ok(finalize);
+            return self.retry_letter();
         }
-        match (&req.lease, own) {
-            (Some(_), _) => {
-                if !held && r.live_lease(now) {
-                    // A continuation whose lease another finalize took over: that one owns the
-                    // request and finishes it, so this dead letter neither counts nor closes.
-                    return Ok(none);
-                }
-                if held {
-                    self.release_lease(&req.rid)?;
-                }
-            }
-            // A finalize sent without a lease held it under its message id; otherwise the
-            // lease expires by itself (180 s), as it would without this check.
-            (None, Some(_)) if held => {
-                self.release_lease(&req.rid)?;
-            }
-            (None, _) if r.live_lease(now) && r.dlq_spared < DLQ_SPARED_MAX => {
-                // Another id holds a live lease: it owns the request and finishes it, so this
-                // dead letter neither counts nor closes (closing would lose that finalize's
-                // commits and its summary). It may be a busy copy that never held the lease, or
-                // the holder itself if the dead letter came with a new message id: one more try
-                // covers both (it waits behind a live holder and takes over once a dead one's
-                // lease expires). Past DLQ_SPARED_MAX at this cursor, the letter is counted
-                // instead: answering nothing would leave a dead holder's request with no
-                // message, and sparing forever would loop when every finalize dies there.
-                self.exec(
-                    "UPDATE requests SET dlq_spared = dlq_spared + 1, dlq_last = COALESCE(?, dlq_last) WHERE id = ?",
-                    &[record(LETTER_SPARED), req.rid.as_str().into()],
-                )?;
-                return Ok(finalize);
-            }
-            (None, _) => {}
+        if held {
+            // Released at once: the retry plans without waiting for the lease to expire.
+            self.release_lease(&req.rid)?;
+        } else if r.live_lease(now) {
+            // Another id holds a live lease. A running holder finishes the request: closing it
+            // would refuse that finalize's commits and lose its summary. A dead one (its letter
+            // unmatched) leaves the request to this retry, which waits behind the lease and
+            // takes over once it expires. Either way the letter is not counted.
+            self.exec(
+                "UPDATE requests SET dlq_last = COALESCE(?, dlq_last) WHERE id = ?",
+                &[record(LETTER_SPARED), req.rid.as_str().into()],
+            )?;
+            return self.retry_letter();
         }
         if r.dlq_finalizes == 0 {
             self.exec(
                 "UPDATE requests SET dlq_finalizes = dlq_finalizes + 1, dlq_last = COALESCE(?, dlq_last) WHERE id = ?",
                 &[record(LETTER_RETRY), req.rid.as_str().into()],
             )?;
-            return Ok(finalize);
+            return self.retry_letter();
         }
         self.close(&req.rid, now)?;
         self.exec(

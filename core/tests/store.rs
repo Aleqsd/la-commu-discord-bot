@@ -10,8 +10,10 @@ use la_commu_core::io::{HttpMethod, Sql, SqlValue, StoreHttpRequest};
 use la_commu_core::jobs::JobPosting;
 use la_commu_core::queue_msg::{SourceKind, TimerStage};
 use la_commu_core::reference;
-use la_commu_core::store::{Store, DLQ_SPARED_MAX, LEASE_MS, LEASE_PREFIX};
+use la_commu_core::store::{Store, LEASE_MS, LEASE_PREFIX};
 use la_commu_core::store_api::*;
+use std::collections::BTreeSet;
+
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -996,7 +998,7 @@ fn lease_compare_and_set() {
     );
     // B is busy while A's lease lives.
     match plan(&store, "60", "B", T + 1000) {
-        PlanResponse::Busy { retry_in_s } => assert_eq!(retry_in_s, 179),
+        PlanResponse::Busy { retry_in_s, .. } => assert_eq!(retry_in_s, 179),
         other => panic!("{other:?}"),
     }
     // A step from B loses; A renews even after expiry.
@@ -1915,7 +1917,8 @@ fn a_posted_job_writes_three_rows() {
 #[test]
 fn dlq_leaves_a_request_to_the_finalize_that_took_it_over() {
     // A continuation (lease L) dead-lettered after another finalize (A) took the request over:
-    // A finishes it, so the dead letter neither counts nor closes.
+    // A finishes it, so the dead letter neither counts nor closes. It gets one more try, which
+    // waits behind A's lease (A may also be dead, its own letter unmatched).
     let store = new_store();
     ready_request(&store, "310", json!([{}, {}]), T);
     assert!(matches!(plan(&store, "310", "A", T), PlanResponse::Ok(_)));
@@ -1937,7 +1940,7 @@ fn dlq_leaves_a_request_to_the_finalize_that_took_it_over() {
     let superseded = dlq(Some("L"), T + 1_000);
     assert_eq!(
         (superseded.action.as_str(), superseded.gave_up),
-        ("none", false)
+        ("finalize", false)
     );
     assert_eq!(
         int(
@@ -3126,11 +3129,11 @@ fn retry() -> (String, bool) {
 }
 
 #[test]
-fn a_spared_dead_letter_delivered_again_spends_the_bound_once() {
+fn a_spared_dead_letter_delivered_again_gets_the_same_answer() {
     // F10: a lease-less dead letter that does not hold the lease while msg-1 holds a live one
     // is spared. The DLQ delivers it again when its answer is lost or its retry's send fails:
-    // the same letter gets the same answer, and the bound is spent once, so the holder's own
-    // letter (a new id) is still spared afterwards.
+    // the same letter gets the same answer, recorded once, and the holder's own letter (a new
+    // id) is still spared afterwards.
     let store = new_store();
     ready_request(&store, "387", json!([{}, {}]), T);
     plan(&store, "387", "msg-1", T);
@@ -3141,16 +3144,16 @@ fn a_spared_dead_letter_delivered_again_spends_the_bound_once() {
         );
     }
     assert_eq!(
-        int(&store, "SELECT dlq_spared FROM requests WHERE id = '387'"),
-        1
+        text(&store, "SELECT dlq_last FROM requests WHERE id = '387'"),
+        "spared copy-7"
     );
     assert_eq!(
         dead_letter(&store, "387", None, "msg-1-dlq", T + 10_000),
         retry()
     );
     assert_eq!(
-        int(&store, "SELECT dlq_spared FROM requests WHERE id = '387'"),
-        2
+        text(&store, "SELECT dlq_last FROM requests WHERE id = '387'"),
+        "spared copy-7\nspared msg-1-dlq"
     );
     assert_eq!(
         int(
@@ -3355,20 +3358,47 @@ fn a_dead_retry_that_handed_over_leaves_the_request_to_its_continuation() {
     );
 }
 
+/// The raw `/v1/dlq` answer to a dead finalize that carried `lease` and came with the message
+/// id `own`.
+fn dead_letter_answer(
+    store: &Store<Sqlite>,
+    rid: &str,
+    lease: Option<&str>,
+    own: &str,
+    now: i64,
+) -> Value {
+    call(
+        store,
+        "dlq",
+        &DlqRequest {
+            rid: rid.into(),
+            t: "finalize".into(),
+            lease: lease.map(str::to_string),
+            own_id: Some(own.into()),
+            stage: None,
+            jobs_max: 100,
+        },
+        now,
+    )
+}
+
 #[test]
 fn a_dead_holder_with_a_new_id_gets_a_retry_or_a_logged_give_up() {
     // F10: holders that keep dying at one job while their lease is live, and dead letters that
-    // come with new message ids (Queues may not keep them), so each letter may be the dead
-    // holder itself. The first DLQ_SPARED_MAX get one more try, not counted; the next one is
-    // counted (the request's retry), and the one after closes the request (`gave_up`, which
-    // the DLQ consumer logs). None is answered with nothing, which would leave the request
-    // dispatching without a message until the 48 h GC.
+    // come with new message ids (Queues may not keep them). The first holder carried no lease
+    // (the finalize sent when the request became ready): its letter cannot be matched, so it
+    // gets one more try, not counted, which waits for the lease and takes over. That retry
+    // carries a lease minted for it, so its own letter is matched although its id changed: it
+    // is counted (the request's retry, under another minted lease), and the next one closes the
+    // request (`gave_up`, which the DLQ consumer logs). The answers end, and none is "nothing",
+    // which would leave the request dispatching without a message until the 48 h GC.
     let store = new_store();
     ready_request(&store, "394", json!([{}, {}, {}]), T);
     let mut now = T;
     let mut holder = "msg-1".to_string();
+    let mut carried: Option<String> = None;
     let mut answers = Vec::new();
-    for death in 1..=DLQ_SPARED_MAX + 2 {
+    for _ in 0..5 {
         assert!(
             matches!(plan(&store, "394", &holder, now), PlanResponse::Ok(_)),
             "{holder} plans"
@@ -3376,25 +3406,40 @@ fn a_dead_holder_with_a_new_id_gets_a_retry_or_a_logged_give_up() {
         // Its five deliveries die (about a minute); the dead letter comes with a new id while
         // the lease they renewed lives.
         now += 70_000;
-        answers.push(dead_letter(
+        let answer = dead_letter_answer(
             &store,
             "394",
-            None,
+            carried.as_deref(),
             &format!("{holder}-dlq"),
             now,
-        ));
-        if answers.last() == Some(&retry()) {
-            // The retry waits for the dead holder's lease, then takes over.
+        );
+        answers.push((answer["action"].clone(), answer["gave_up"].clone()));
+        let Some(lease) = answer["lease"].as_str() else {
+            break;
+        };
+        assert!(lease.starts_with("retry-"), "{lease}");
+        // The retry plans once the lease it waits for is free.
+        if text(
+            &store,
+            "SELECT COALESCE(lease_id, '') FROM requests WHERE id = '394'",
+        )
+        .is_empty()
+        {
+            now += 1_000;
+        } else {
             now += LEASE_MS;
-            holder = format!("retry-{death}");
         }
+        holder = lease.to_string();
+        carried = Some(lease.to_string());
     }
-    let spared = DLQ_SPARED_MAX as usize;
-    assert!(
-        answers[..=spared].iter().all(|a| *a == retry()),
-        "{answers:?}"
+    assert_eq!(
+        answers,
+        [
+            (json!("finalize"), json!(false)),
+            (json!("finalize"), json!(false)),
+            (json!("none"), json!(true)),
+        ]
     );
-    assert_eq!(answers[spared + 1], ("none".to_string(), true));
     assert_eq!(
         text(&store, "SELECT state FROM requests WHERE id = '394'"),
         "closed"
@@ -3409,24 +3454,42 @@ fn a_dead_holder_with_a_new_id_gets_a_retry_or_a_logged_give_up() {
 }
 
 #[test]
-fn spares_count_again_once_the_dispatch_moves_on() {
-    // F10: the bound applies per cursor position. A live holder that commits a job starts the
-    // count again, so busy copies dying during a long dispatch do not add up to a give-up; at
-    // one position, the letter past the bound is counted, and the next one gives the request
-    // up although msg-1's lease lives (the documented bound).
+fn dead_letters_never_close_a_request_under_a_live_holder() {
+    // F10: msg-1 holds a live lease and dispatches. Dead letters of other finalizes keep coming
+    // (busy copies, retries), lease-less or carrying a lease that is not the live one: none is
+    // counted, however many die at one job, and msg-1's commits go through. Each gets one more
+    // try that waits behind msg-1. Once msg-1's lease has expired (msg-1 died), a dead letter
+    // is counted again: the retry, then the give-up.
     let store = new_store();
     ready_request(&store, "395", json!([{}, {}, {}]), T);
     plan(&store, "395", "msg-1", T);
     reserve(&store, "395", "msg-1", 0, vec!["k0".into()], None, T + 100);
-    for n in 0..DLQ_SPARED_MAX {
+    for n in 0..6 {
         assert_eq!(
             dead_letter(&store, "395", None, &format!("copy-{n}"), T + 1_000 + n),
             retry()
         );
+        assert_eq!(
+            dead_letter(
+                &store,
+                "395",
+                Some(&format!("lease-{n}")),
+                &format!("leased-{n}"),
+                T + 2_000 + n
+            ),
+            retry()
+        );
     }
     assert_eq!(
-        int(&store, "SELECT dlq_spared FROM requests WHERE id = '395'"),
-        DLQ_SPARED_MAX
+        text(&store, "SELECT state FROM requests WHERE id = '395'"),
+        "dispatching"
+    );
+    assert_eq!(
+        int(
+            &store,
+            "SELECT dlq_finalizes FROM requests WHERE id = '395'"
+        ),
+        0
     );
     reserve(
         &store,
@@ -3435,29 +3498,11 @@ fn spares_count_again_once_the_dispatch_moves_on() {
         1,
         vec!["k1".into()],
         Some(posted("k0", 0, "• zero")),
-        T + 2_000,
+        T + 3_000,
     );
-    assert_eq!(
-        int(&store, "SELECT dlq_spared FROM requests WHERE id = '395'"),
-        0
-    );
-    for n in 3..3 + DLQ_SPARED_MAX {
-        assert_eq!(
-            dead_letter(&store, "395", None, &format!("copy-{n}"), T + 3_000 + n),
-            retry()
-        );
-    }
-    assert_eq!(
-        int(
-            &store,
-            "SELECT dlq_finalizes FROM requests WHERE id = '395'"
-        ),
-        0
-    );
-    assert_eq!(
-        dead_letter(&store, "395", None, "copy-8", T + 4_000),
-        retry()
-    );
+    assert_eq!(int(&store, "SELECT state FROM history WHERE key = 'k0'"), 1);
+    let late = T + 3_000 + LEASE_MS + 1;
+    assert_eq!(dead_letter(&store, "395", None, "copy-8", late), retry());
     assert_eq!(
         int(
             &store,
@@ -3466,13 +3511,104 @@ fn spares_count_again_once_the_dispatch_moves_on() {
         1
     );
     assert_eq!(
-        dead_letter(&store, "395", None, "copy-9", T + 5_000),
+        dead_letter(&store, "395", None, "copy-9", late + 1),
         ("none".to_string(), true)
     );
     assert_eq!(
         text(&store, "SELECT state FROM requests WHERE id = '395'"),
         "closed"
     );
+}
+
+#[test]
+fn a_busy_answer_mints_a_lease_for_the_copy() {
+    // F6: a finalize that finds the request busy sends a copy of itself, which carries a lease
+    // minted with the answer: a redelivery of the busy finalize gets another one (a lease id
+    // stays with one message), and the copy's dead letter names its lease whatever message id
+    // Queues gives it.
+    let store = new_store();
+    ready_request(&store, "400", json!([{}, {}]), T);
+    plan(&store, "400", "msg-1", T);
+    let busy = |lease: &str, now: i64| -> Value {
+        call(
+            &store,
+            "plan",
+            &PlanRequest {
+                rid: "400".into(),
+                lease_id: lease.into(),
+                max_jobs: 36,
+            },
+            now,
+        )
+    };
+    let first = busy("msg-2", T + 1_000);
+    assert_eq!(first["status"], "busy");
+    let copy = first["lease"].as_str().expect("a lease for the copy");
+    assert!(copy.starts_with("copy-"), "{copy}");
+    let again = busy("msg-2", T + 16_000);
+    let copy_again = again["lease"].as_str().expect("a lease for the copy");
+    assert_ne!(copy, copy_again);
+    // The copy plans under its lease once msg-1's lease has expired.
+    let later = T + 1_000 + LEASE_MS;
+    assert!(matches!(
+        plan(&store, "400", copy, later),
+        PlanResponse::Ok(_)
+    ));
+    assert_eq!(
+        text(&store, "SELECT lease_id FROM requests WHERE id = '400'"),
+        copy
+    );
+    // It dies; its letter comes with a new id: matched by its lease, released and counted.
+    let dead = dead_letter_answer(&store, "400", Some(copy), "msg-77-dlq", later + 70_000);
+    assert_eq!(dead["action"], "finalize");
+    assert_eq!(
+        int(
+            &store,
+            "SELECT lease_id IS NULL AND dlq_finalizes = 1 FROM requests WHERE id = '400'"
+        ),
+        1
+    );
+}
+
+#[test]
+fn every_retry_of_a_dead_finalize_carries_a_lease_of_its_own() {
+    // F10: each `finalize` answer to a dead finalize mints a lease for the retry: released
+    // (handed over), spared, counted, and the same answer again.
+    let store = new_store();
+    ready_request(&store, "401", json!([{}, {}, {}]), T);
+    plan(&store, "401", "m0", T);
+    let mut leases = Vec::new();
+    let mut take = |answer: Value| {
+        assert_eq!(answer["action"], "finalize", "{answer}");
+        let lease = answer["lease"].as_str().expect("a lease for the retry");
+        assert!(lease.starts_with("retry-"), "{lease}");
+        leases.push(lease.to_string());
+    };
+    // A lease-less letter under m0's live lease: spared.
+    take(dead_letter_answer(&store, "401", None, "copy-1", T + 1_000));
+    // m0's own letter: counted.
+    take(dead_letter_answer(&store, "401", None, "m0", T + 2_000));
+    // The same letter again (its answer lost).
+    take(dead_letter_answer(&store, "401", None, "m0", T + 17_000));
+    // r1 plans, posts job 0 and hands over; its letter is released.
+    plan(&store, "401", "r1", T + 20_000);
+    reserve(&store, "401", "r1", 0, vec!["k0".into()], None, T + 20_100);
+    hand_over(
+        &store,
+        "401",
+        "r1",
+        Some(posted("k0", 0, "• zero")),
+        T + 20_200,
+    );
+    take(dead_letter_answer(
+        &store,
+        "401",
+        Some("r1"),
+        "r1-dlq",
+        T + MIN,
+    ));
+    let distinct: BTreeSet<&String> = leases.iter().collect();
+    assert_eq!(distinct.len(), 4, "{leases:?}");
 }
 
 #[test]

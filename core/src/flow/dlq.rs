@@ -1,14 +1,14 @@
 //! F10: dead letters (`lacommu-dlq`). A dead source ends with STR-N3; a dead finalize gets one
-//! more try, then the request is closed without a summary (the Store spares, uncounted, a
-//! lease-less one while another finalize holds a live lease); a dead timer's stage still runs,
-//! without the interim message. Every message is acked (transient DO errors get the queue's 2
-//! retries).
+//! more try, then the request is closed without a summary (the Store spares, uncounted, a dead
+//! finalize that does not hold the lease while another id holds a live one); a dead timer's
+//! stage still runs, without the interim message. Every message is acked (transient DO errors
+//! get the queue's 2 retries).
 
 use super::fetch_phase::finish_without_jobs;
 use super::{send_messages, settle, Ctx, Disposition, FlowError, MessageMeta, Runtime};
 use crate::io::{Logger, Timer};
 use crate::messages;
-use crate::queue_msg::{delay_from_ms, Message, TimerStage};
+use crate::queue_msg::{delay_from_ms, Message, TimerStage, VERSION};
 use crate::store_api::DlqRequest;
 
 /// Deliveries a message gets on its own queue before it is dead-lettered: `max_retries` (4 on
@@ -80,7 +80,15 @@ async fn run_inner<R: Runtime>(
                 })
                 .await?;
             if answer.action == "finalize" {
-                send_messages(&ctx.queues, &[(Message::finalize(&rid), 0)]).await?;
+                // The retry carries the lease the Store minted for it (none from an older
+                // Store), so its own dead letter names the lease it dispatched under.
+                let retry = Message::Finalize {
+                    v: VERSION,
+                    rid: rid.clone(),
+                    lease: answer.lease,
+                    stalls: 0,
+                };
+                send_messages(&ctx.queues, &[(retry, 0)]).await?;
             } else if answer.gave_up {
                 ctx.log.error(&format!("🪦 Gave up on request {rid}"));
             }

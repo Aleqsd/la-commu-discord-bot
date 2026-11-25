@@ -369,7 +369,13 @@ pub struct Plan {
 pub enum PlanResponse {
     Closed,
     NotReady,
-    Busy { retry_in_s: u32 },
+    Busy {
+        retry_in_s: u32,
+        /// The lease minted for the copy the busy finalize sends of itself (an older Store
+        /// mints none: the copy then carries no lease).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lease: Option<String>,
+    },
     Ok(Box<Plan>),
 }
 
@@ -379,6 +385,8 @@ struct PlanWire {
     status: String,
     #[serde(default)]
     retry_in_s: u32,
+    #[serde(default)]
+    lease: Option<String>,
     #[serde(default)]
     request: Option<PlanInfo>,
     #[serde(default)]
@@ -409,6 +417,7 @@ impl<'de> Deserialize<'de> for PlanResponse {
             "not_ready" => Ok(PlanResponse::NotReady),
             "busy" => Ok(PlanResponse::Busy {
                 retry_in_s: wire.retry_in_s,
+                lease: wire.lease,
             }),
             "ok" => {
                 let request = wire
@@ -596,6 +605,10 @@ pub struct DlqResponse {
     /// Sources a dead timer's stage abandoned.
     #[serde(default)]
     pub abandoned: u32,
+    /// The lease minted for the retry of a dead finalize (`finalize`); an older Store mints
+    /// none, and the retry then carries no lease.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease: Option<String>,
 }
 
 /// `POST /v1/channel_put`.

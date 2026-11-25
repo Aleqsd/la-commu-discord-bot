@@ -144,7 +144,7 @@ fn a_database_written_by_01b8dfe_is_upgraded_in_place() {
     assert_eq!(
         rows(
             sql,
-            "SELECT COUNT(*) FROM requests WHERE lease_prev IS NULL AND dlq_spared = 0 AND dlq_last IS NULL AND died_cursor = -1"
+            "SELECT COUNT(*) FROM requests WHERE lease_prev IS NULL AND dlq_last IS NULL AND died_cursor = -1"
         ),
         rows(sql, "SELECT COUNT(*) FROM requests")
     );
@@ -294,7 +294,6 @@ fn a_dead_letter_of_a_sender_of_01b8dfe_leaves_its_continuation_alone() {
         ))
     };
     assert_eq!(row("dlq_finalizes"), "0");
-    assert_eq!(row("dlq_spared"), "1");
     assert_eq!(row("dlq_last"), "spared msg-10");
     assert_eq!(row("lease_id"), "cont-1");
     enqueue(
@@ -308,6 +307,67 @@ fn a_dead_letter_of_a_sender_of_01b8dfe_leaves_its_continuation_alone() {
     let nonces = nonces_of(&w, &ra);
     let unique: BTreeSet<&String> = nonces.iter().collect();
     assert_eq!((nonces.len(), unique.len()), (12, 12));
+    let summary = w.last_patch().unwrap()["embeds"][0].clone();
+    assert_eq!(summary["fields"][0]["value"], "40");
+    assert!(!w.logs.contains("🪦 Gave up"));
+}
+
+#[test]
+fn busy_copies_of_01b8dfe_never_close_its_handed_over_request() {
+    // ra was handed over to cont-1 by 01b8dfe. A busy copy 01b8dfe sent (no lease) is
+    // delivered: the request is busy, and the copy it sends of itself carries a lease of its
+    // own. Lease-less copies of 01b8dfe keep dying meanwhile, their letters with new ids: each
+    // gets one more try, none is counted (01b8dfe's own copies cannot be told from a dead
+    // holder), and the continuation then posts the last 12 jobs and the summary of all 40.
+    let w = world();
+    let ra = named("ra");
+    let wire = wire();
+    let copy = &wire["named"]["busy_copy"];
+    let continuation = &wire["named"]["continuation"];
+    let body = copy["body"].as_str().unwrap();
+    enqueue(&w, QueueName::Dispatch, copy["id"].as_str().unwrap(), body);
+    let (_, d) = w.step().unwrap();
+    assert_eq!(d, Disposition::Ack);
+    let sent = w.queues.sent_messages();
+    let Some(Message::Finalize {
+        lease: Some(lease), ..
+    }) = sent.last()
+    else {
+        panic!("{sent:?}")
+    };
+    assert!(lease.starts_with("copy-"), "{lease}");
+    for n in 0..6 {
+        w.queues.pending.borrow_mut().push_back(Queued {
+            queue: QueueName::Dispatch,
+            body: body.to_string(),
+            due_ms: 0,
+            id: format!("msg-{}-dlq", 40 + n),
+            attempts: 0,
+            dlq: true,
+        });
+        let (q, d) = w.step().unwrap();
+        assert!(q.dlq);
+        assert_eq!(d, Disposition::Ack);
+    }
+    let row = |column: &str| {
+        w.store.text(&format!(
+            "SELECT CAST({column} AS TEXT) FROM requests WHERE id = '{ra}'"
+        ))
+    };
+    assert_eq!(
+        (row("state"), row("dlq_finalizes")),
+        ("dispatching".into(), "0".into())
+    );
+    assert_eq!(row("lease_id"), "cont-1");
+    enqueue(
+        &w,
+        QueueName::Dispatch,
+        continuation["id"].as_str().unwrap(),
+        continuation["body"].as_str().unwrap(),
+    );
+    w.drain();
+    assert_eq!(state(&w, &ra), "closed");
+    assert_eq!(nonces_of(&w, &ra).len(), 12);
     let summary = w.last_patch().unwrap()["embeds"][0].clone();
     assert_eq!(summary["fields"][0]["value"], "40");
     assert!(!w.logs.contains("🪦 Gave up"));

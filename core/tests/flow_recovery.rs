@@ -238,6 +238,97 @@ fn dead_letters_of_other_finalizes_leave_a_live_dispatch_alone() {
     assert_eq!(summary["fields"][0]["value"], "10");
 }
 
+#[test]
+fn dead_busy_copies_with_new_ids_leave_a_live_dispatch_alone() {
+    // F10 + F6: while a long dispatch holds the lease (Discord asks for 70 s after every post),
+    // the copies busy finalizes send of themselves die one after the other, and their dead
+    // letters come with new message ids. A lease-less copy's letter could not be told from the
+    // holder's: three were spared, the fourth took the request's retry and the fifth closed
+    // the request under the dispatcher (its last commits refused, no summary). Each copy now
+    // carries a lease of its own, so its letter is never the holder's: none is counted, and the
+    // dispatcher finishes.
+    let w = World::new();
+    let jobs: Vec<Value> = (0..10)
+        .map(|i| {
+            job(
+                &format!("Job {i}"),
+                "art",
+                &format!("https://jobs.example.com/{i}"),
+            )
+        })
+        .collect();
+    let mut replies = Vec::new();
+    for _ in 0..10 {
+        replies.push(discord_json(
+            429,
+            json!({"message": "You are being rate limited.", "retry_after": 70.0, "global": false}),
+        ));
+        replies.push(discord_json(200, json!({"id": "1", "channel_id": "1"})));
+    }
+    w.discord
+        .script(HttpMethod::Post, "/channels/1/messages", replies);
+    w.openai.push(openai_jobs(Value::Array(jobs)));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"t\":\"parse\""))
+    {
+        w.step();
+    }
+    deliver_matching(&w, &["\"t\":\"finalize\""]);
+    assert_eq!(w.state(&id), "dispatching");
+    for n in 0..5 {
+        // A second finalize finds the request busy and sends a copy of itself.
+        w.queues.pending.borrow_mut().push_back(Queued {
+            queue: QueueName::Dispatch,
+            body: Message::finalize(&id).outgoing(0).body,
+            due_ms: 0,
+            id: format!("extra-{n}"),
+            attempts: 0,
+            dlq: false,
+        });
+        let (q, d) = w.step().unwrap();
+        assert_eq!(
+            (q.id.as_str(), d),
+            (format!("extra-{n}").as_str(), Disposition::Ack)
+        );
+        // That copy dies: its dead letter comes with a new id.
+        let copy = {
+            let mut pending = w.queues.pending.borrow_mut();
+            let i = pending
+                .iter()
+                .rposition(|p| p.body.contains("\"t\":\"finalize\"") && !p.dlq)
+                .expect("the copy");
+            pending.remove(i).unwrap()
+        };
+        w.queues.pending.borrow_mut().push_back(Queued {
+            id: format!("{}-dlq", copy.id),
+            attempts: 0,
+            dlq: true,
+            due_ms: 0,
+            ..copy
+        });
+        let (letter, d) = w.step().unwrap();
+        assert!(letter.dlq);
+        assert_eq!(d, Disposition::Ack);
+        assert_eq!(w.state(&id), "dispatching", "{:?}", w.logs.lines());
+    }
+    w.drain();
+    assert_eq!(
+        w.logs
+            .count(&format!("🪦 Dead-lettered finalize for request {id}")),
+        5
+    );
+    assert!(!w.logs.contains("🪦 Gave up"));
+    assert_eq!(w.state(&id), "closed");
+    assert_eq!(w.posted_keys().len(), 10);
+    let summary = w.last_patch().expect("a summary")["embeds"][0].clone();
+    assert_eq!(summary["fields"][0]["value"], "10");
+}
+
 /// 40 jobs from one poster, with `MAX_JOBS_PER_SOURCE` 80 (the first chunk posts 28).
 fn forty_jobs() -> World {
     let w = World::with_config(test_config(&[("MAX_JOBS_PER_SOURCE", "80")]));
@@ -700,12 +791,13 @@ fn finalize_is_next(w: &World) -> bool {
 #[test]
 fn dead_holders_with_new_ids_end_with_a_retry_or_a_logged_give_up() {
     // F10: every finalize delivery dies right after its `/plan` applied, until four finalize
-    // messages were dead-lettered, and the dead letters reach the DLQ with new message ids:
-    // the Store cannot tell a dead holder from another finalize while its lease lives. The
-    // first three are spared (one more try each); the fourth, the last holder itself, used to
-    // get nothing, which left the request dispatching with no message to finish it once its
-    // 13-minute timer had run. It is now counted: its retry waits for the lease, then the
-    // request ends with its summary.
+    // messages were dead-lettered, and the dead letters reach the DLQ with new message ids.
+    // The first holder carried no lease, so its letter cannot be matched: it gets one more
+    // try, not counted, and so does each retry that dies while that lease lives (it waits
+    // behind it). The retry that takes the lease over carries a lease of its own, so its letter
+    // is matched and counted, and the request's retry ends it with its summary. Answering a
+    // dead holder's letter with nothing used to leave the request dispatching with no message
+    // to finish it once its 13-minute timer had run.
     let w = World::new();
     w.openai.push(openai_jobs(json!([
         job("Artist", "art", "https://jobs.example.com/1"),

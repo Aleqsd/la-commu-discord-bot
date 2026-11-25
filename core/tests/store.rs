@@ -2713,13 +2713,46 @@ fn an_undone_admission_releases_the_stamp_recorded_with_it() {
         T,
     );
     assert!(none.ok && !none.kept);
-    // A request that finished collecting is kept, with its stamp: it runs to its summary.
+    // A request that finished collecting but dispatched nothing is undone too.
     ready_request(&store, "371", json!([{}]), T);
-    let kept: AbortResponse = call(
+    let undone: AbortResponse = call(
         &store,
         "abort_admission",
         &AbortAdmission {
             id: "371".into(),
+            stamp_id: None,
+        },
+        T,
+    );
+    assert!(undone.ok && !undone.kept);
+    assert_eq!(int(&store, "SELECT COUNT(*) FROM requests"), 0);
+    assert_eq!(int(&store, "SELECT COUNT(*) FROM rate_stamps"), 0);
+    assert_eq!(int(&store, "SELECT SUM(sources) FROM budget"), 0);
+    // Its queued finalize and timers find nothing.
+    assert!(matches!(
+        plan(&store, "371", "msg-1", T),
+        PlanResponse::Closed
+    ));
+    let timer: TimerResponse = call(
+        &store,
+        "timer",
+        &TimerRequest {
+            rid: "371".into(),
+            stage: TimerStage::Summary,
+            holder: "timer:t1".into(),
+            jobs_max: 100,
+        },
+        T + 13 * MIN,
+    );
+    assert_eq!(timer, TimerResponse::None);
+    // A request that started dispatching is kept, with its stamp: it runs to its summary.
+    ready_request(&store, "372", json!([{}]), T);
+    plan(&store, "372", "msg-2", T);
+    let kept: AbortResponse = call(
+        &store,
+        "abort_admission",
+        &AbortAdmission {
+            id: "372".into(),
             stamp_id: None,
         },
         T,
@@ -2732,8 +2765,8 @@ fn an_undone_admission_releases_the_stamp_recorded_with_it() {
         }
     );
     assert_eq!(
-        text(&store, "SELECT state FROM requests WHERE id = '371'"),
-        "ready"
+        text(&store, "SELECT state FROM requests WHERE id = '372'"),
+        "dispatching"
     );
     assert_eq!(int(&store, "SELECT COUNT(*) FROM rate_stamps"), 1);
 }

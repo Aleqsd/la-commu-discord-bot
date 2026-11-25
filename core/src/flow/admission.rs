@@ -246,7 +246,7 @@ async fn undo_admission<R: Runtime>(
             Ok(answer) => {
                 if answer.kept {
                     log.warn(&format!(
-                        "⚠️ Interaction {id} finished collecting before it could be undone; it runs to its summary"
+                        "⚠️ Interaction {id} started dispatching before it could be undone; it runs to its summary"
                     ));
                 }
                 return;

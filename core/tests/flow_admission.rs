@@ -4,8 +4,9 @@
 mod common;
 
 use common::world::*;
-use la_commu_core::flow::admission;
-use la_commu_core::io::{HttpMethod, Level};
+use futures_util::future::join;
+use la_commu_core::flow::{self, admission, ConsumerQueue, MessageMeta};
+use la_commu_core::io::{HttpMethod, Level, Timer};
 use la_commu_core::queue_msg::Message;
 use la_commu_core::snowflake::DISCORD_EPOCH_MS;
 use serde_json::{json, Value};
@@ -437,4 +438,82 @@ fn a_late_admission_is_undone_even_when_the_first_attempt_fails() {
     w.store.latency_ms.set(0);
     w.drain();
     assert!(w.discord.patches().is_empty());
+}
+
+#[test]
+fn a_late_undo_drops_a_request_that_dispatched_nothing() {
+    // F3 (P11): the 2.3 s deadline won, so the user saw "The request could not be started";
+    // the admission landed later and the undo came even later. Meanwhile the poster was parsed
+    // and collection ended (`ready`), its finalize still queued. The request is undone like a
+    // collecting one: its finalize and timer find nothing, so no job is posted and the card is
+    // never edited, and the slot is free again.
+    let w = World::with_config(test_config(&[("JOBBOT_MAX_REQUESTS_PER_HOUR", "1")]));
+    w.openai.push(openai_jobs(json!([{
+        "job_title": "Artist", "company_name": "Pixel Forge", "team": "art",
+        "job_url": "https://jobs.example.com/artist"
+    }])));
+    // The admission lands after the deadline, the undo 20 s after it.
+    w.store
+        .slow_body
+        .borrow_mut()
+        .push(("\"sources_max\"".into(), 3_000));
+    w.store
+        .slow_body
+        .borrow_mut()
+        .push(("\"stamp_id\"".into(), 20_000));
+    let payload = w.interaction(
+        "post",
+        Some("image: https://cdn.example.com/p.png"),
+        "42",
+        "2048",
+    );
+    let id = payload["id"].as_str().unwrap().to_string();
+    let ctx = w.ctx();
+    let raw = payload.to_string();
+    let mut reply = run(
+        &w.clock,
+        admission::handle_interaction(&ctx, raw.as_bytes(), w.clock.now()),
+    );
+    let v = World::reply_json(&reply);
+    assert_eq!(card(&v)["description"], "The request could not be started.");
+    let undo = reply.continuation.take().expect("the undo");
+    let collect = async {
+        loop {
+            let parse = {
+                let mut pending = w.queues.pending.borrow_mut();
+                pending
+                    .iter()
+                    .position(|q| q.body.contains("\"t\":\"parse\""))
+                    .map(|i| pending.remove(i).unwrap())
+            };
+            if let Some(q) = parse {
+                let meta = MessageMeta {
+                    id: q.id.clone(),
+                    attempts: 1,
+                };
+                flow::consume(&ctx, ConsumerQueue::Sources, &q.body, &meta).await;
+                return;
+            }
+            w.clock.sleep(100).await;
+        }
+    };
+    run(&w.clock, join(undo, collect));
+    assert_eq!(w.state(&id), "");
+    assert!(w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"t\":\"finalize\"")));
+    w.drain();
+    assert!(w.discord.all_posts().is_empty());
+    assert!(w.discord.patches().is_empty());
+    assert!(!w.logs.contains("before it could be undone"));
+    assert_eq!(w.store.int("SELECT COUNT(*) FROM rate_stamps"), 0);
+    assert_eq!(
+        w.store.int("SELECT COALESCE(SUM(sources), 0) FROM budget"),
+        0
+    );
+    let (_, v) = w.post("image: https://cdn.example.com/q.png");
+    assert_eq!(v["type"], 5);
 }

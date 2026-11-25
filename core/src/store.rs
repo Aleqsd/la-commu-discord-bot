@@ -806,12 +806,17 @@ impl<S: Sql> Store<S> {
 
     /// Undoes an admission the user was told did not start (F3): the rate stamp, the request
     /// and its sources, and its budget share. Without `stamp_id` (the `/admit` answer was lost),
-    /// the stamp recorded with the request is released. A request that already finished
-    /// collecting is kept: its jobs may be on their way to the channels, and dropping its rows
-    /// would lose their commits; it runs to its summary.
+    /// the stamp recorded with the request is released. A `ready` request is undone like a
+    /// collecting one: nothing was dispatched (`/plan` moves it to `dispatching`), and its queued
+    /// finalize and timers then find no request and do nothing. A request that started
+    /// dispatching (or closed) is kept: its jobs may be on their way to the channels, and
+    /// dropping its rows would lose their commits; it runs to its summary.
     fn abort_admission(&self, req: &AbortAdmission) -> R<AbortResponse> {
         let row = self.request(&req.id)?;
-        if row.as_ref().is_some_and(|r| r.state != "collecting") {
+        if row
+            .as_ref()
+            .is_some_and(|r| r.state != "collecting" && r.state != "ready")
+        {
             return Ok(AbortResponse {
                 ok: true,
                 kept: true,

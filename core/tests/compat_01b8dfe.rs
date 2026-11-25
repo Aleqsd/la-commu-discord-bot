@@ -399,3 +399,59 @@ fn queue_messages_of_01b8dfe_decode_to_the_same_bodies() {
     let _: StepResponse = serde_json::from_value(answers["step_handover"].clone()).unwrap();
     let _: PlanResponse = serde_json::from_value(answers["plan_busy"].clone()).unwrap();
 }
+
+/// Sends a recorded Store request body of 01b8dfe's Worker to this Store.
+fn store_call(w: &World, route: &str, body: &Value) -> Value {
+    let reply = handle(
+        &w.store.store,
+        &la_commu_core::io::StoreHttpRequest {
+            method: la_commu_core::io::HttpMethod::Post,
+            route: route.into(),
+            query: vec![],
+            body: serde_json::to_vec(body).unwrap(),
+        },
+        w.clock.now() as i64,
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    serde_json::from_slice(&reply.body).unwrap()
+}
+
+#[test]
+fn an_undo_sent_by_01b8dfe_drops_a_ready_request() {
+    // F3: rd finished collecting under 01b8dfe and dispatched nothing. An undo in flight
+    // during the redeploy (the old Worker's body, its `/admit` answer lost) now drops it with
+    // its stamp, and its queued finalize finds nothing.
+    let w = world();
+    let rd = named("rd");
+    let stamps = |user: &str| {
+        w.store.int(&format!(
+            "SELECT COUNT(*) FROM rate_stamps WHERE user_id = '{user}'"
+        ))
+    };
+    assert_eq!(stamps("43"), 1);
+    let answer = store_call(
+        &w,
+        "abort_admission",
+        &wire()["store_requests"]["abort_admission_lost"],
+    );
+    assert_eq!(answer, json!({"ok": true, "kept": false}));
+    assert_eq!(state(&w, &rd), "");
+    assert_eq!(stamps("43"), 0);
+    run(
+        &w.clock,
+        la_commu_core::io::QueueApi::send(
+            &w.queues,
+            QueueName::Dispatch,
+            vec![Message::finalize(&rd).outgoing(0)],
+        ),
+    )
+    .unwrap();
+    w.drain_for(1_000);
+    assert!(nonces_of(&w, &rd).is_empty());
+    assert!(w.discord.patches().is_empty());
+}

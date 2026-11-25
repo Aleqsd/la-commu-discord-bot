@@ -136,8 +136,8 @@ pub struct AbortAdmission {
 pub struct AbortResponse {
     #[serde(default)]
     pub ok: bool,
-    /// The request had already finished collecting, so it was not undone: it runs to its
-    /// summary.
+    /// The request had already started dispatching (or closed), so it was not undone: it runs
+    /// to its summary.
     #[serde(default)]
     pub kept: bool,
 }

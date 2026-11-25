@@ -4,7 +4,8 @@
 - A Cargo workspace. The root crate `la-commu-discord-bot` (`src/`) is the Cloudflare Worker: `src/lib.rs` declares
   the `fetch`, `queue` and `start` entrypoints and re-exports the `Store` Durable Object; `src/glue/` adapts workers-rs
   types to the ports of the core (`http.rs` routing and body caps, `interactions.rs` signature check, `admin.rs`,
-  `consumer.rs`, `store_do.rs`, `store_client.rs`, `page_client.rs`, `openai_http.rs`, `discord_http.rs` with the
+  `consumer.rs`, `store_do.rs`, `store_client.rs`, `page_client.rs` with `page_body.js` (the JS helper that reads a
+  page body into one buffer with a BYOB reader's `readAtLeast`), `openai_http.rs`, `discord_http.rs` with the
   DEV_MODE dry run, `queues.rs`, `timer.rs`, `env.rs` config cache, `log.rs`, `crypto.rs` WebCrypto, `outbound.rs`).
   No business rule lives in the glue.
 - `core/` (crate `la-commu-core`, **no `worker` dependency**) holds all behaviour: config, interaction parsing,

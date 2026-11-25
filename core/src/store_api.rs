@@ -105,9 +105,14 @@ pub enum AdmitResponse {
     Admitted {
         stamp_id: Option<i64>,
         claimed: Vec<Claimed>,
+        /// When the stamp was taken (with its id and user, it names the stamp exactly).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stamp_ms: Option<i64>,
     },
     AdmittedEmpty {
         stamp_id: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stamp_ms: Option<i64>,
     },
     Blocked {
         retry_after_s: f64,
@@ -122,13 +127,23 @@ pub enum AdmitResponse {
 }
 
 /// `POST /v1/abort_admission`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// The stamp of a request with sources is the one recorded with the request, released with
+/// it, so a retried undo can never touch another stamp. `stamp_id` is only needed for an
+/// admission without a request (`admitted_empty`), and is used only together with its owner:
+/// SQLite reuses the id of a deleted stamp, which may by then belong to someone else.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AbortAdmission {
     pub id: String,
-    /// The rate stamp `/admit` answered. Without it (the answer was lost), the stamp recorded
-    /// with the request is released.
+    /// The rate stamp `/admit` answered for an admission without a request.
     #[serde(default)]
     pub stamp_id: Option<i64>,
+    /// The stamp's user: without it, `stamp_id` deletes nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_id: Option<String>,
+    /// When the stamp was taken (`/admit` answers it), to name the stamp exactly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp_ms: Option<i64>,
 }
 
 /// The `/v1/abort_admission` answer.

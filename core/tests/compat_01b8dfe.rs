@@ -455,3 +455,26 @@ fn an_undo_sent_by_01b8dfe_drops_a_ready_request() {
     assert!(nonces_of(&w, &rd).is_empty());
     assert!(w.discord.patches().is_empty());
 }
+
+#[test]
+fn an_undo_sent_by_01b8dfe_releases_only_its_request_s_stamp() {
+    // F3: an undo body of the old Worker names a stamp id. The id alone may name another
+    // user's stamp (SQLite reuses ids); here it names rb's stamp (4, user 42) while undoing rd
+    // (stamp 5, user 43). The stamp recorded with rd goes with it, and stamp 4 stays.
+    let w = world();
+    let body = &wire()["store_requests"]["abort_admission"];
+    assert_eq!(body["stamp_id"], 4);
+    let owner = |id: i64| {
+        w.store.text(&format!(
+            "SELECT COALESCE((SELECT user_id FROM rate_stamps WHERE id = {id}), '')"
+        ))
+    };
+    assert_eq!((owner(4), owner(5)), ("42".to_string(), "43".to_string()));
+    let answer = store_call(&w, "abort_admission", body);
+    assert_eq!(answer, json!({"ok": true, "kept": false}));
+    assert_eq!(state(&w, &named("rd")), "");
+    assert_eq!((owner(4), owner(5)), ("42".to_string(), String::new()));
+    // Retried, it finds no request: nothing more is deleted.
+    store_call(&w, "abort_admission", body);
+    assert_eq!(owner(4), "42");
+}

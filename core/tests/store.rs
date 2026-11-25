@@ -690,6 +690,7 @@ fn budget_accounting_and_refusal_without_a_slot() {
         &AbortAdmission {
             id: "20".into(),
             stamp_id: None,
+            ..AbortAdmission::default()
         },
         T,
     );
@@ -747,6 +748,7 @@ fn rate_limit_persists_and_releases() {
         &AbortAdmission {
             id: "30".into(),
             stamp_id: stamp,
+            ..AbortAdmission::default()
         },
         T,
     );
@@ -759,7 +761,10 @@ fn rate_limit_persists_and_releases() {
     empty.user_id = "99".into();
     assert!(matches!(
         admit(&store, &empty, T),
-        AdmitResponse::AdmittedEmpty { stamp_id: Some(_) }
+        AdmitResponse::AdmittedEmpty {
+            stamp_id: Some(_),
+            ..
+        }
     ));
     assert_eq!(
         int(&store, "SELECT COUNT(*) FROM requests WHERE id = '33'"),
@@ -2688,6 +2693,7 @@ fn an_undone_admission_releases_the_stamp_recorded_with_it() {
         &AbortAdmission {
             id: "370".into(),
             stamp_id: None,
+            ..AbortAdmission::default()
         },
         T,
     );
@@ -2709,6 +2715,7 @@ fn an_undone_admission_releases_the_stamp_recorded_with_it() {
         &AbortAdmission {
             id: "nope".into(),
             stamp_id: None,
+            ..AbortAdmission::default()
         },
         T,
     );
@@ -2721,6 +2728,7 @@ fn an_undone_admission_releases_the_stamp_recorded_with_it() {
         &AbortAdmission {
             id: "371".into(),
             stamp_id: None,
+            ..AbortAdmission::default()
         },
         T,
     );
@@ -2754,6 +2762,7 @@ fn an_undone_admission_releases_the_stamp_recorded_with_it() {
         &AbortAdmission {
             id: "372".into(),
             stamp_id: None,
+            ..AbortAdmission::default()
         },
         T,
     );
@@ -2769,6 +2778,110 @@ fn an_undone_admission_releases_the_stamp_recorded_with_it() {
         "dispatching"
     );
     assert_eq!(int(&store, "SELECT COUNT(*) FROM rate_stamps"), 1);
+}
+
+#[test]
+fn a_retried_undo_leaves_a_reused_stamp_id_alone() {
+    // F3: an undo whose answer was lost is retried. SQLite gives the id of a deleted stamp to
+    // the next stamp, so the stamp id alone may name another user's stamp by then: a stamp goes
+    // only with its request, or with its user and time.
+    let store = new_store();
+    let admitted = |id: &str, user: &str, sources: Vec<SourceSpec>, now: i64| {
+        let mut req = admit_req(id, RequestKind::Post, sources);
+        req.user_id = user.into();
+        admit(&store, &req, now)
+    };
+    let stamp_of = |r: &AdmitResponse| match r {
+        AdmitResponse::Admitted { stamp_id, .. }
+        | AdmitResponse::AdmittedEmpty { stamp_id, .. } => stamp_id.unwrap(),
+        other => panic!("{other:?}"),
+    };
+    let stamps = |user: &str| {
+        int(
+            &store,
+            &format!("SELECT COUNT(*) FROM rate_stamps WHERE user_id = '{user}'"),
+        )
+    };
+    let undo = |req: AbortAdmission, now: i64| -> AbortResponse {
+        call(&store, "abort_admission", &req, now)
+    };
+    let a = stamp_of(&admitted("901", "42", vec![page(0, "https://a.com/1")], T));
+    let first = AbortAdmission {
+        id: "901".into(),
+        ..AbortAdmission::default()
+    };
+    // The first attempt applies; its answer is lost.
+    assert!(!undo(first.clone(), T + 100).kept);
+    assert_eq!(stamps("42"), 0);
+    // Another user is admitted before the retry and gets the same stamp id.
+    let b = stamp_of(&admitted(
+        "902",
+        "43",
+        vec![page(0, "https://b.com/1")],
+        T + 300,
+    ));
+    assert_eq!(b, a, "SQLite reused the id");
+    // The retry finds no request and deletes nothing, even when it names the stamp id (as the
+    // first deployed version's undo did): without its owner the id is not enough.
+    assert!(!undo(first, T + 600).kept);
+    assert!(
+        !undo(
+            AbortAdmission {
+                id: "901".into(),
+                stamp_id: Some(a),
+                ..AbortAdmission::default()
+            },
+            T + 700
+        )
+        .kept
+    );
+    assert_eq!(stamps("43"), 1);
+    // While a request exists, its own stamp goes with it, whatever id the undo names.
+    let c = stamp_of(&admitted(
+        "903",
+        "44",
+        vec![page(0, "https://c.com/1")],
+        T + 800,
+    ));
+    undo(
+        AbortAdmission {
+            id: "903".into(),
+            stamp_id: Some(b),
+            ..AbortAdmission::default()
+        },
+        T + 900,
+    );
+    assert_eq!((stamps("43"), stamps("44")), (1, 0));
+    assert_eq!(
+        int(
+            &store,
+            &format!("SELECT COUNT(*) FROM rate_stamps WHERE id = {c}")
+        ),
+        0
+    );
+    // An admission without a request: its stamp goes with its user and time...
+    let empty = admitted("904", "45", vec![], T + 1_000);
+    let AdmitResponse::AdmittedEmpty {
+        stamp_id: Some(d),
+        stamp_ms: Some(d_ms),
+    } = empty
+    else {
+        panic!("{empty:?}")
+    };
+    assert_eq!(d_ms, T + 1_000);
+    let lone = AbortAdmission {
+        id: "904".into(),
+        stamp_id: Some(d),
+        user_id: Some("45".into()),
+        stamp_ms: Some(d_ms),
+    };
+    undo(lone.clone(), T + 1_100);
+    assert_eq!(stamps("45"), 0);
+    // ...and a retry after the same user's next stamp took the id deletes nothing.
+    let again = stamp_of(&admitted("905", "45", vec![], T + 2_000));
+    assert_eq!(again, d);
+    undo(lone, T + 2_100);
+    assert_eq!(stamps("45"), 1);
 }
 
 #[test]

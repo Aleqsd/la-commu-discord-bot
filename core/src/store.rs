@@ -765,8 +765,9 @@ impl<S: Sql> Store<S> {
                     .map(|r| int(r.first()));
             }
         }
+        let stamp_ms = stamp_id.map(|_| now);
         if req.sources.is_empty() {
-            return Ok(AdmitResponse::AdmittedEmpty { stamp_id });
+            return Ok(AdmitResponse::AdmittedEmpty { stamp_id, stamp_ms });
         }
         let kind = if probe { RequestKind::Probe } else { req.kind };
         self.exec(
@@ -801,16 +802,25 @@ impl<S: Sql> Store<S> {
         }
         let claimed = self.claim(&req.id, -1, req.lanes)?;
         self.add_budget(now, n, budget::admission_rows(n))?;
-        Ok(AdmitResponse::Admitted { stamp_id, claimed })
+        Ok(AdmitResponse::Admitted {
+            stamp_id,
+            claimed,
+            stamp_ms,
+        })
     }
 
     /// Undoes an admission the user was told did not start (F3): the rate stamp, the request
-    /// and its sources, and its budget share. Without `stamp_id` (the `/admit` answer was lost),
-    /// the stamp recorded with the request is released. A `ready` request is undone like a
-    /// collecting one: nothing was dispatched (`/plan` moves it to `dispatching`), and its queued
-    /// finalize and timers then find no request and do nothing. A request that started
-    /// dispatching (or closed) is kept: its jobs may be on their way to the channels, and
-    /// dropping its rows would lose their commits; it runs to its summary.
+    /// and its sources, and its budget share. A `ready` request is undone like a collecting
+    /// one: nothing was dispatched (`/plan` moves it to `dispatching`), and its queued finalize
+    /// and timers then find no request and do nothing. A request that started dispatching (or
+    /// closed) is kept: its jobs may be on their way to the channels, and dropping its rows
+    /// would lose their commits; it runs to its summary.
+    ///
+    /// The stamp released is the one recorded with the request, in the same transaction that
+    /// deletes the request, so an undo retried after its answer was lost finds neither and
+    /// touches nothing: SQLite gives a deleted stamp's id to the next stamp, which may be
+    /// another user's. Without a request (an `admitted_empty` admission), the stamp named by
+    /// `stamp_id` is deleted only with its user (and its time, when known).
     fn abort_admission(&self, req: &AbortAdmission) -> R<AbortResponse> {
         let row = self.request(&req.id)?;
         if row
@@ -822,35 +832,47 @@ impl<S: Sql> Store<S> {
                 kept: true,
             });
         }
-        let stamp = match (req.stamp_id, &row) {
-            (Some(stamp), _) => Some(stamp),
-            (None, Some(_)) => self
-                .one(
-                    "SELECT stamp_id FROM requests WHERE id = ?",
-                    &[req.id.as_str().into()],
-                )?
-                .and_then(|r| r.first().and_then(SqlValue::as_i64)),
-            (None, None) => None,
+        let Some(r) = row else {
+            if let (Some(stamp), Some(user)) = (req.stamp_id, req.user_id.as_deref()) {
+                let mut sql = String::from("DELETE FROM rate_stamps WHERE id = ? AND user_id = ?");
+                let mut params: Vec<SqlValue> = vec![stamp.into(), user.into()];
+                if let Some(ms) = req.stamp_ms {
+                    sql.push_str(" AND stamp_ms = ?");
+                    params.push(ms.into());
+                }
+                self.exec(&sql, &params)?;
+            }
+            return Ok(AbortResponse {
+                ok: true,
+                kept: false,
+            });
         };
-        if let Some(stamp) = stamp {
-            self.exec("DELETE FROM rate_stamps WHERE id = ?", &[stamp.into()])?;
+        let owner = self.one(
+            "SELECT stamp_id, user_id FROM requests WHERE id = ?",
+            &[req.id.as_str().into()],
+        )?;
+        if let Some(owner) = owner {
+            if let Some(stamp) = owner.first().and_then(SqlValue::as_i64) {
+                self.exec(
+                    "DELETE FROM rate_stamps WHERE id = ? AND user_id = ?",
+                    &[stamp.into(), text(owner.get(1)).into()],
+                )?;
+            }
         }
-        if let Some(r) = row {
-            let n = r.sources_total;
-            self.exec(
-                "DELETE FROM sources WHERE request_id = ?",
-                &[req.id.as_str().into()],
-            )?;
-            self.exec(
-                "DELETE FROM pages WHERE request_id = ?",
-                &[req.id.as_str().into()],
-            )?;
-            self.exec(
-                "DELETE FROM requests WHERE id = ?",
-                &[req.id.as_str().into()],
-            )?;
-            self.add_budget(r.created_ms, -n, -budget::admission_rows(n))?;
-        }
+        let n = r.sources_total;
+        self.exec(
+            "DELETE FROM sources WHERE request_id = ?",
+            &[req.id.as_str().into()],
+        )?;
+        self.exec(
+            "DELETE FROM pages WHERE request_id = ?",
+            &[req.id.as_str().into()],
+        )?;
+        self.exec(
+            "DELETE FROM requests WHERE id = ?",
+            &[req.id.as_str().into()],
+        )?;
+        self.add_budget(r.created_ms, -n, -budget::admission_rows(n))?;
         Ok(AbortResponse {
             ok: true,
             kept: false,

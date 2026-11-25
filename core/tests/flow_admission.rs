@@ -517,3 +517,63 @@ fn a_late_undo_drops_a_request_that_dispatched_nothing() {
     let (_, v) = w.post("image: https://cdn.example.com/q.png");
     assert_eq!(v["type"], 5);
 }
+
+#[test]
+fn a_retried_undo_leaves_the_next_user_s_stamp_alone() {
+    // F3: the sources' send failed, so the admission is undone. The first attempt applies but
+    // its answer is lost; while the undo pauses, another member is admitted and SQLite gives
+    // their stamp the id just freed. The retried undo must not delete it.
+    let w = World::with_config(test_config(&[("JOBBOT_MAX_REQUESTS_PER_HOUR", "1")]));
+    w.queues.pass_first.set(1);
+    w.queues.fail_next.set(1);
+    w.store
+        .fail_after
+        .borrow_mut()
+        .push("abort_admission".into());
+    let payload = w.interaction(
+        "post",
+        Some("image: https://cdn.example.com/p.png"),
+        "42",
+        "2048",
+    );
+    let ctx = w.ctx();
+    let raw = payload.to_string();
+    let mut reply = run(
+        &w.clock,
+        admission::handle_interaction(&ctx, raw.as_bytes(), w.clock.now()),
+    );
+    let v = World::reply_json(&reply);
+    assert_eq!(card(&v)["description"], "The request could not be started.");
+    let first_stamp = w.store.int("SELECT MAX(id) FROM rate_stamps");
+    let undo = reply.continuation.take().expect("the undo");
+    let other = async {
+        w.clock.sleep(100).await;
+        let payload = w.interaction(
+            "post",
+            Some("image: https://cdn.example.com/q.png"),
+            "43",
+            "2048",
+        );
+        let raw = payload.to_string();
+        let reply = admission::handle_interaction(&ctx, raw.as_bytes(), w.clock.now()).await;
+        assert_eq!(World::reply_json(&reply)["type"], 5);
+    };
+    run(&w.clock, join(undo, other));
+    assert_eq!(w.store.count("abort_admission"), 2);
+    assert_eq!(
+        w.store
+            .int("SELECT COUNT(*) FROM rate_stamps WHERE user_id = '43'"),
+        1
+    );
+    assert_eq!(
+        w.store
+            .int("SELECT id FROM rate_stamps WHERE user_id = '43'"),
+        first_stamp,
+        "the second stamp reused the id"
+    );
+    assert_eq!(
+        w.store
+            .int("SELECT COUNT(*) FROM rate_stamps WHERE user_id = '42'"),
+        0
+    );
+}

@@ -164,17 +164,19 @@ enum Admission {
     Answer(AdmitResponse),
     /// Admitted and every message sent; `sources` is the number of sources started now (the
     /// claimed ones, at most `SOURCE_LANES`).
-    Queued {
-        stamp_id: Option<i64>,
-        sources: usize,
-    },
+    Queued { sources: usize },
     /// Admitted, but a send failed: the admission is to be undone.
-    SendFailed {
-        error: String,
-        stamp_id: Option<i64>,
-    },
+    SendFailed { error: String },
     /// The Store could not be reached, or its answer was lost: the admission may exist.
     StoreFailed(StoreError),
+}
+
+/// The rate stamp of an admission that created no request (`admitted_empty`). An admission
+/// with a request needs none: the Store releases the stamp recorded with the request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LoneStamp {
+    id: i64,
+    ms: Option<i64>,
 }
 
 /// `/v1/admit`, then the summary timer (first, m9) and the claimed sources.
@@ -189,7 +191,7 @@ async fn admit_and_enqueue<R: Runtime>(
         Ok(a) => a,
         Err(e) => return Admission::StoreFailed(e),
     };
-    let AdmitResponse::Admitted { stamp_id, claimed } = answer else {
+    let AdmitResponse::Admitted { claimed, .. } = answer else {
         return Admission::Answer(answer);
     };
     let mut messages = vec![(
@@ -209,12 +211,10 @@ async fn admit_and_enqueue<R: Runtime>(
     };
     match sent {
         Ok(()) => Admission::Queued {
-            stamp_id,
             sources: claimed.len(),
         },
         Err(e) => Admission::SendFailed {
             error: e.to_string(),
-            stamp_id,
         },
     }
 }
@@ -222,20 +222,24 @@ async fn admit_and_enqueue<R: Runtime>(
 /// Undoes an admission the user was told did not start (`/v1/abort_admission`, the Python
 /// release-on-expired-defer rule), retried a few times. Left in place, it would hold the user's
 /// rate slot and the daily budget until the 48 h GC, show in `/admin/requests`, and run; once
-/// it is undone, its queued sources and timer find no request and do nothing. `stamp_id` is
-/// `None` when the `/admit` answer was lost: the Store then releases the stamp recorded with
-/// the request.
+/// it is undone, its queued sources and timer find no request and do nothing. The Store
+/// releases the stamp recorded with the request; `stamp` names the stamp of an admission that
+/// created no request, released only with its user (`user_id`): a retried undo must not delete
+/// a stamp that reused its id.
 async fn undo_admission<R: Runtime>(
     store: R::Store,
     timer: R::Timer,
     log: R::Log,
     id: String,
-    stamp_id: Option<i64>,
+    user_id: String,
+    stamp: Option<LoneStamp>,
 ) {
     let client = StoreClient::new(&store);
     let request = AbortAdmission {
         id: id.clone(),
-        stamp_id,
+        stamp_id: stamp.map(|s| s.id),
+        user_id: stamp.map(|_| user_id),
+        stamp_ms: stamp.and_then(|s| s.ms),
     };
     let mut failure = None;
     for pause in std::iter::once(0).chain(UNDO_RETRY_MS) {
@@ -398,17 +402,23 @@ async fn admit<R: Runtime>(
             ));
             let (store, timer, log) = (ctx.store.clone(), ctx.timer.clone(), ctx.log.clone());
             let id = interaction.id.clone();
+            let user_id = user.id.clone();
             let continuation: Continuation = Box::pin(async move {
-                let stamp = match work.await {
-                    Admission::Queued { stamp_id, .. } | Admission::SendFailed { stamp_id, .. } => {
-                        Some(stamp_id)
-                    }
-                    Admission::Answer(AdmitResponse::AdmittedEmpty { stamp_id }) => Some(stamp_id),
-                    Admission::StoreFailed(_) => Some(None),
+                let undo = match work.await {
+                    Admission::Queued { .. }
+                    | Admission::SendFailed { .. }
+                    | Admission::StoreFailed(_) => Some(None),
+                    Admission::Answer(AdmitResponse::AdmittedEmpty {
+                        stamp_id: Some(stamp),
+                        stamp_ms,
+                    }) => Some(Some(LoneStamp {
+                        id: stamp,
+                        ms: stamp_ms,
+                    })),
                     Admission::Answer(_) => None,
                 };
-                if let Some(stamp_id) = stamp {
-                    undo_admission::<R>(store, timer, log, id, stamp_id).await;
+                if let Some(stamp) = undo {
+                    undo_admission::<R>(store, timer, log, id, user_id, stamp).await;
                 }
             });
             return InteractionReply {
@@ -418,13 +428,14 @@ async fn admit<R: Runtime>(
         }
     };
     let id = &interaction.id;
-    let undo = |stamp_id: Option<i64>| -> Continuation {
+    let undo = || -> Continuation {
         Box::pin(undo_admission::<R>(
             ctx.store.clone(),
             ctx.timer.clone(),
             ctx.log.clone(),
             id.clone(),
-            stamp_id,
+            user.id.clone(),
+            None,
         ))
     };
     let mut continuation = None;
@@ -487,18 +498,18 @@ async fn admit<R: Runtime>(
             ));
             json(embeds::deferred())
         }
-        Admission::SendFailed { error, stamp_id } => {
+        Admission::SendFailed { error } => {
             ctx.log.error(&format!(
                 "🚫 Could not queue the sources of interaction {id}: {error}"
             ));
-            continuation = Some(undo(stamp_id));
+            continuation = Some(undo());
             not_started(kind)
         }
         Admission::StoreFailed(e) => {
             ctx.log
                 .error(&format!("🚫 Could not admit interaction {id}: {e}"));
             // The answer may have been lost after the admission was stored.
-            continuation = Some(undo(None));
+            continuation = Some(undo());
             not_started(kind)
         }
     };

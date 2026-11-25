@@ -10,7 +10,7 @@ use la_commu_core::io::{HttpMethod, Sql, SqlValue, StoreHttpRequest};
 use la_commu_core::jobs::JobPosting;
 use la_commu_core::queue_msg::{SourceKind, TimerStage};
 use la_commu_core::reference;
-use la_commu_core::store::Store;
+use la_commu_core::store::{Store, LEASE_PREFIX};
 use la_commu_core::store_api::*;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -232,7 +232,7 @@ fn reserve(
         },
         now,
     ) {
-        StepResponse::Ok { reserve } => reserve.unwrap(),
+        StepResponse::Ok { reserve, .. } => reserve.unwrap(),
         StepResponse::LeaseLost => panic!("lease lost"),
     }
 }
@@ -936,10 +936,7 @@ fn done_applies_only_at_the_cursor() {
         done: Some(done),
         ..StepRequest::default()
     };
-    assert_eq!(
-        step(&store, &ok(issue(0)), T),
-        StepResponse::Ok { reserve: None }
-    );
+    assert_eq!(step(&store, &ok(issue(0)), T), StepResponse::ok());
     assert_eq!(
         int(&store, "SELECT cursor FROM requests WHERE id = '50'"),
         1
@@ -993,10 +990,7 @@ fn lease_compare_and_set() {
         ..StepRequest::default()
     };
     assert_eq!(step(&store, &by("B"), T), StepResponse::LeaseLost);
-    assert_eq!(
-        step(&store, &by("A"), T + 10 * MIN),
-        StepResponse::Ok { reserve: None }
-    );
+    assert_eq!(step(&store, &by("A"), T + 10 * MIN), StepResponse::ok());
     // After expiry, B takes over.
     assert!(matches!(
         plan(&store, "60", "B", T + 14 * MIN),
@@ -1815,7 +1809,9 @@ fn a_posted_job_writes_three_rows() {
         ),
         T + 1_000,
     );
-    assert!(matches!(answer, StepResponse::Ok { reserve: Some(r) } if !r.duplicate && !r.already));
+    assert!(
+        matches!(answer, StepResponse::Ok { reserve: Some(r), .. } if !r.duplicate && !r.already)
+    );
     assert_eq!(rows, 3);
     let row = store
         .sql()
@@ -2087,5 +2083,199 @@ fn ended_sources_hand_back_their_claims_and_the_finalize() {
             .map(|c| c.idx)
             .collect::<Vec<_>>(),
         [1]
+    );
+}
+
+#[test]
+fn a_handover_gives_the_continuation_a_lease_of_its_own() {
+    // F6 continuations (design 2.6): the flush step that hands the request over replaces the
+    // lease with a fresh id. The sender's own id is refused from then on, so its redelivery
+    // cannot dispatch beside the continuation; the continuation's id passes.
+    let store = new_store();
+    ready_request(&store, "340", json!([{}, {}, {}]), T);
+    assert!(matches!(plan(&store, "340", "m1", T), PlanResponse::Ok(_)));
+    let handover = |lease: &str, now: i64| -> StepResponse {
+        step(
+            &store,
+            &StepRequest {
+                rid: "340".into(),
+                lease_id: lease.into(),
+                done: Some(StepDone {
+                    seq: 0,
+                    kind: DoneKind::Issue,
+                    key: None,
+                    line: "first".into(),
+                }),
+                flush: true,
+                handover: true,
+                ..StepRequest::default()
+            },
+            now,
+        )
+    };
+    let StepResponse::Ok {
+        lease: Some(first), ..
+    } = handover("m1", T)
+    else {
+        panic!("no lease minted")
+    };
+    assert!(first.starts_with(LEASE_PREFIX), "{first}");
+    assert_eq!(
+        text(&store, "SELECT lease_id FROM requests WHERE id = '340'"),
+        first
+    );
+    // The sender, delivered again (a lost ack): busy while the continuation's lease lives.
+    assert!(matches!(
+        plan(&store, "340", "m1", T + 1_000),
+        PlanResponse::Busy { .. }
+    ));
+    assert_eq!(
+        step(
+            &store,
+            &StepRequest {
+                rid: "340".into(),
+                lease_id: "m1".into(),
+                flush: true,
+                ..StepRequest::default()
+            },
+            T + 1_000
+        ),
+        StepResponse::LeaseLost
+    );
+    // The continuation plans with its lease, without a crash counted (the chunk was flushed).
+    let PlanResponse::Ok(p) = plan(&store, "340", &first, T + 2_000) else {
+        panic!()
+    };
+    assert_eq!((p.cursor, p.poison_seq), (1, None));
+    // The next handover mints another id: two continuations never share one.
+    let StepResponse::Ok {
+        lease: Some(second),
+        ..
+    } = step(
+        &store,
+        &StepRequest {
+            rid: "340".into(),
+            lease_id: first.clone(),
+            flush: true,
+            handover: true,
+            ..StepRequest::default()
+        },
+        T + 3_000,
+    )
+    else {
+        panic!()
+    };
+    assert_ne!(first, second);
+    // A sender whose continuation could not be sent takes the lease back for its redelivery.
+    assert_eq!(
+        step(
+            &store,
+            &StepRequest {
+                rid: "340".into(),
+                lease_id: second.clone(),
+                lease_to: Some(first.clone()),
+                ..StepRequest::default()
+            },
+            T + 4_000
+        ),
+        StepResponse::Ok {
+            reserve: None,
+            lease: Some(first.clone()),
+            outcomes: None
+        }
+    );
+    assert!(matches!(
+        plan(&store, "340", &second, T + 5_000),
+        PlanResponse::Busy { .. }
+    ));
+    assert!(matches!(
+        plan(&store, "340", &first, T + 5_000),
+        PlanResponse::Ok(_)
+    ));
+    // Ids keep growing across requests (one counter in `meta`).
+    ready_request(&store, "341", json!([{}]), T);
+    plan(&store, "341", "m9", T);
+    let StepResponse::Ok {
+        lease: Some(third), ..
+    } = step(
+        &store,
+        &StepRequest {
+            rid: "341".into(),
+            lease_id: "m9".into(),
+            flush: true,
+            handover: true,
+            ..StepRequest::default()
+        },
+        T,
+    )
+    else {
+        panic!()
+    };
+    assert!(third != first && third != second);
+}
+
+#[test]
+fn the_final_step_answers_every_recorded_outcome() {
+    // F6 step 6: the summary comes from the Store's outcome lines, read by the final step, not
+    // from the copy in the plan.
+    let store = new_store();
+    ready_request(&store, "350", json!([{}, {}]), T);
+    let PlanResponse::Ok(p) = plan(&store, "350", "A", T) else {
+        panic!()
+    };
+    assert_eq!(p.outcomes, "");
+    let issue = |seq: u32| StepDone {
+        seq,
+        kind: DoneKind::Issue,
+        key: None,
+        line: format!("issue {seq}"),
+    };
+    step(
+        &store,
+        &StepRequest {
+            rid: "350".into(),
+            lease_id: "A".into(),
+            done: Some(issue(0)),
+            ..StepRequest::default()
+        },
+        T,
+    );
+    let StepResponse::Ok {
+        outcomes: Some(lines),
+        ..
+    } = step(
+        &store,
+        &StepRequest {
+            rid: "350".into(),
+            lease_id: "A".into(),
+            done: Some(issue(1)),
+            flush: true,
+            outcomes: true,
+            ..StepRequest::default()
+        },
+        T,
+    )
+    else {
+        panic!("no outcomes")
+    };
+    assert_eq!(
+        parse_outcomes(&lines)
+            .into_iter()
+            .map(|o| o.l)
+            .collect::<Vec<_>>(),
+        ["issue 0", "issue 1"]
+    );
+    // Without the flag, the answer stays small.
+    assert_eq!(
+        step(
+            &store,
+            &StepRequest {
+                rid: "350".into(),
+                lease_id: "A".into(),
+                ..StepRequest::default()
+            },
+            T
+        ),
+        StepResponse::ok()
     );
 }

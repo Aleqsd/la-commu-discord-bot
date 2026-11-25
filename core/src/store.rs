@@ -46,6 +46,9 @@ const IMPORT_BATCH: usize = 50;
 const SOURCE_BATCH: usize = 20;
 /// Jobs a preview plan returns.
 pub const PREVIEW_JOBS: u32 = 100;
+/// Prefix of the lease ids minted for continuations (`/step {handover}`); other leases are
+/// Queues message ids, or `timer:{id}` for the interim message.
+pub const LEASE_PREFIX: &str = "cont-";
 
 const SCHEMA: [&str; 10] = [
     "CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID",
@@ -1123,9 +1126,32 @@ impl<S: Sql> Store<S> {
         format!("{rid}:{seq}")
     }
 
+    /// A lease id no message has carried yet, for a continuation (`/step {handover}`). The
+    /// counter is one `meta` row, so an id never comes back, whatever happened to earlier leases
+    /// (design 2.6: each lease id belongs to one message).
+    fn mint_lease(&self) -> R<String> {
+        let n = self
+            .one(
+                "INSERT INTO meta(k, v) VALUES ('lease_seq', '1') ON CONFLICT(k) DO UPDATE SET v = CAST(v AS INTEGER) + 1 RETURNING v",
+                &[],
+            )?
+            .and_then(|row| row.into_iter().next())
+            .and_then(|v| match v {
+                SqlValue::Integer(n) => Some(n),
+                SqlValue::Text(t) => t.parse::<i64>().ok(),
+                _ => None,
+            })
+            .ok_or_else(|| Fail::Sql(SqlError("the lease counter did not answer".into())))?;
+        Ok(format!("{LEASE_PREFIX}{n}"))
+    }
+
     /// `/v1/step`. The request row is written once, at the end (lease, outcome, cursor, flush),
     /// so a posted job costs 3 rows with its commit and the next job's reservation (design 2.5,
     /// B1). Both seq checks run before any write.
+    ///
+    /// `handover` replaces the lease with a fresh id for a continuation and `lease_to` gives it
+    /// to a named id (both only for the holder: the compare-and-set below), so a lease id is
+    /// always carried by one message. `outcomes` answers with every outcome line recorded.
     fn step(&self, req: &StepRequest, now: i64) -> R<StepResponse> {
         let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
             return Ok(StepResponse::LeaseLost);
@@ -1253,9 +1279,18 @@ impl<S: Sql> Store<S> {
                 cursor_moved = true;
             }
         }
+        let new_lease = match req.lease_to.as_deref().filter(|id| !id.is_empty()) {
+            Some(id) => Some(id.to_string()),
+            None if req.handover => Some(self.mint_lease()?),
+            None => None,
+        };
         // The request row, once: the lease renewal (compare-and-set above), then what changed.
         let mut sets = vec!["lease_until = ?"];
         let mut params: Vec<SqlValue> = vec![(now + LEASE_MS).into()];
+        if let Some(lease) = &new_lease {
+            sets.push("lease_id = ?");
+            params.push(lease.as_str().into());
+        }
         if !appended.is_empty() {
             sets.push("outcomes = outcomes || ?");
             params.push(appended.into());
@@ -1268,12 +1303,25 @@ impl<S: Sql> Store<S> {
             sets.push("plan_open = 0");
         }
         params.push(req.rid.as_str().into());
-        self.exec(
-            &format!("UPDATE requests SET {} WHERE id = ?", sets.join(", ")),
+        let returning = if req.outcomes {
+            " RETURNING outcomes"
+        } else {
+            ""
+        };
+        let row = self.one(
+            &format!(
+                "UPDATE requests SET {} WHERE id = ?{returning}",
+                sets.join(", ")
+            ),
             &params,
         )?;
+        let outcomes = req
+            .outcomes
+            .then(|| row.map(|r| text(r.first())).unwrap_or_default());
         Ok(StepResponse::Ok {
             reserve: reserve_result,
+            lease: new_lease,
+            outcomes,
         })
     }
 

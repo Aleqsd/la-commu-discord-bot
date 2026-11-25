@@ -429,6 +429,10 @@ pub struct StepDone {
     pub line: String,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// The reservation of job `seq`: the new-format key first, then the legacy key (empty keys
 /// removed).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -456,6 +460,19 @@ pub struct StepRequest {
     pub flush: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub give_up: Option<GiveUp>,
+    /// Hand the lease over to a continuation: the Store replaces it with a fresh lease id (in
+    /// the answer's `lease`) that only the continuation carries, so the sender's own redelivery
+    /// can no longer dispatch beside it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub handover: bool,
+    /// Give the lease to this id instead (a sender whose continuation could not be sent takes
+    /// the lease back for its own redelivery).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_to: Option<String>,
+    /// Answer with every outcome recorded so far, this step's included (the summary is built
+    /// from them).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub outcomes: bool,
 }
 
 /// The reservation result.
@@ -472,8 +489,25 @@ pub enum StepResponse {
     Ok {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reserve: Option<ReserveResult>,
+        /// The new lease id after a `handover` or `lease_to`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lease: Option<String>,
+        /// The request's outcome lines when `outcomes` was asked.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outcomes: Option<String>,
     },
     LeaseLost,
+}
+
+impl StepResponse {
+    /// A plain `ok` (no reservation, lease or outcomes in the answer).
+    pub fn ok() -> StepResponse {
+        StepResponse::Ok {
+            reserve: None,
+            lease: None,
+            outcomes: None,
+        }
+    }
 }
 
 /// `POST /v1/close`.

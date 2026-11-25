@@ -80,7 +80,9 @@ async fn run_inner<R: Runtime>(
             // Another finalize (or the interim message) holds the lease. Look again later in a
             // new message: retrying this one would count toward the queue's `max_retries`, so a
             // long dispatch would dead-letter it and the DLQ would close the request under the
-            // live holder.
+            // live holder. The copy carries no lease (its own message id becomes its lease): a
+            // lease id must stay with one message, or this message's redelivery would send a
+            // second copy, and both copies would dispatch side by side once the lease is free.
             let delay_s = retry_in_s.clamp(1, MAX_BUSY_RETRY_S);
             ctx.log.debug(&format!(
                 "⏳ Request {rid} is being finalized elsewhere; checking again in {delay_s}s"
@@ -88,7 +90,7 @@ async fn run_inner<R: Runtime>(
             let again = Message::Finalize {
                 v: VERSION,
                 rid: rid.to_string(),
-                lease: args.lease.map(str::to_string),
+                lease: None,
                 stalls: args.stalls,
                 cursor_at_send: args.cursor_at_send,
             };
@@ -384,7 +386,7 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
         });
         let reserve = match self.step(request).await? {
             StepResponse::LeaseLost => return Ok(JobEnd::LeaseLost),
-            StepResponse::Ok { reserve } => reserve.unwrap_or_default(),
+            StepResponse::Ok { reserve, .. } => reserve.unwrap_or_default(),
         };
         if reserve.already {
             return Ok(JobEnd::Skip);
@@ -488,6 +490,12 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
         }
     }
 
+    /// Ends this chunk and hands the request over to a continuation message.
+    ///
+    /// The flush step also replaces the lease with a fresh id that only the continuation
+    /// carries. Sharing this message's lease instead would let both dispatch side by side when
+    /// this message is delivered again after the continuation left (a lost ack, a send that
+    /// reported an error after succeeding, an invocation killed after the send).
     async fn continue_later(
         &mut self,
         pending: Option<StepDone>,
@@ -498,17 +506,34 @@ impl<'c, 'd, R: Runtime> Dispatch<'c, 'd, R> {
         let mut request = self.step_request();
         request.done = pending;
         request.flush = true;
-        if self.step(request).await? == StepResponse::LeaseLost {
-            return Ok(Disposition::Ack);
-        }
+        request.handover = true;
+        let lease = match self.step(request).await? {
+            StepResponse::LeaseLost => return Ok(Disposition::Ack),
+            // A Store from before handovers keeps the lease, which the continuation then shares.
+            StepResponse::Ok { lease, .. } => lease.unwrap_or_else(|| self.lease_id.to_string()),
+        };
         let message = Message::Finalize {
             v: VERSION,
             rid: self.rid.to_string(),
-            lease: Some(self.lease_id.to_string()),
+            lease: Some(lease.clone()),
             stalls,
             cursor_at_send: Some(cursor_at_send),
         };
-        send_messages(&self.ctx.queues, &[(message, delay_s)]).await?;
+        if let Err(e) = send_messages(&self.ctx.queues, &[(message, delay_s)]).await {
+            if lease != self.lease_id {
+                // The continuation may not exist: take the lease back, so that this message's
+                // redelivery resumes at once instead of waiting for the lease to expire. A
+                // continuation that went out after all then finds the lease taken and waits.
+                // If this step fails too, the redelivery waits for the lease to expire (180 s).
+                let back = StepRequest {
+                    lease_id: lease,
+                    lease_to: Some(self.lease_id.to_string()),
+                    ..self.step_request()
+                };
+                let _ = self.ctx.store().step(&back).await;
+            }
+            return Err(e.into());
+        }
         Ok(Disposition::Ack)
     }
 }
@@ -565,17 +590,19 @@ async fn dispatch<R: Runtime>(
             line: messages::rate_limited_give_up(left),
         });
         request.flush = true;
-        if d.step(request).await? == StepResponse::LeaseLost {
-            return Ok(Disposition::Ack);
-        }
-        if left > 0 {
+        request.outcomes = true;
+        let recorded = match d.step(request).await? {
+            StepResponse::LeaseLost => return Ok(Disposition::Ack),
+            StepResponse::Ok { outcomes, .. } => outcomes,
+        };
+        if recorded.is_none() && left > 0 {
             d.outcomes.push(Outcome {
                 s: plan.cursor,
                 p: 0,
                 l: messages::rate_limited_give_up(left),
             });
         }
-        return summarize(d, collected).await;
+        return summarize(d, collected, recorded).await;
     }
     let jobs = chunk_jobs(plan);
     let mut pending: Option<StepDone> = None;
@@ -656,22 +683,36 @@ async fn dispatch<R: Runtime>(
     let mut request = d.step_request();
     request.done = pending.take();
     request.flush = true;
-    if d.step(request).await? == StepResponse::LeaseLost {
-        return Ok(Disposition::Ack);
-    }
-    summarize(d, collected).await
+    request.outcomes = true;
+    let recorded = match d.step(request).await? {
+        StepResponse::LeaseLost => return Ok(Disposition::Ack),
+        StepResponse::Ok { outcomes, .. } => outcomes,
+    };
+    summarize(d, collected, recorded).await
 }
 
 /// F6 step 6: the summary from every outcome, delivered, then the request is closed.
+///
+/// `recorded` is every outcome line the Store holds, read by the final step, so the summary
+/// also lists a job that another delivery committed after this one planned (this one skipped it
+/// as `already`). Only a Store from before that answer leaves it `None`: the plan's lines and
+/// this invocation's are used then.
 async fn summarize<R: Runtime>(
     d: Dispatch<'_, '_, R>,
     collected: Vec<String>,
+    recorded: Option<String>,
 ) -> Result<Disposition, FlowError> {
     let ctx = d.ctx;
     let plan = d.plan;
     let rid = d.rid;
-    let mut outcomes = parse_outcomes(&plan.outcomes);
-    outcomes.extend(d.outcomes.iter().cloned());
+    let mut outcomes = match recorded {
+        Some(lines) => parse_outcomes(&lines),
+        None => {
+            let mut outcomes = parse_outcomes(&plan.outcomes);
+            outcomes.extend(d.outcomes.iter().cloned());
+            outcomes
+        }
+    };
     outcomes.sort_by_key(|o| o.s);
     outcomes.dedup_by_key(|o| o.s);
     let posted: Vec<String> = outcomes

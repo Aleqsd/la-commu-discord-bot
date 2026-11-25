@@ -4,9 +4,12 @@
 
 mod common;
 
+use std::collections::BTreeSet;
+
 use common::world::*;
-use la_commu_core::flow::Disposition;
-use la_commu_core::io::{HttpMethod, QueueApi, QueueName};
+use futures_util::future::join;
+use la_commu_core::flow::{self, ConsumerQueue, Disposition, MessageMeta};
+use la_commu_core::io::{HttpMethod, QueueApi, QueueName, Timer};
 use la_commu_core::queue_msg::Message;
 use serde_json::{json, Value};
 
@@ -160,4 +163,129 @@ fn a_busy_finalize_waits_without_spending_its_retries() {
         .borrow()
         .iter()
         .all(|(_, attempts)| *attempts == 1));
+}
+
+/// 40 jobs from one poster, with `MAX_JOBS_PER_SOURCE` 80 (the first chunk posts 28).
+fn forty_jobs() -> World {
+    let w = World::with_config(test_config(&[("MAX_JOBS_PER_SOURCE", "80")]));
+    let jobs: Vec<Value> = (0..40)
+        .map(|i| {
+            job(
+                &format!("Job {i}"),
+                "art",
+                &format!("https://jobs.example.com/{i}"),
+            )
+        })
+        .collect();
+    w.openai.push(openai_jobs(Value::Array(jobs)));
+    w
+}
+
+/// Runs the first finalize, then delivers it again (`lag_ms` later) while its continuation
+/// runs, both at once with Store calls taking 5 ms.
+fn sender_beside_its_continuation(lag_ms: u64) {
+    let w = forty_jobs();
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    let first = loop {
+        let (q, _) = w.step().expect("a message");
+        if q.body.contains("\"t\":\"finalize\"") {
+            break q;
+        }
+    };
+    let continuation = {
+        let mut pending = w.queues.pending.borrow_mut();
+        let i = pending
+            .iter()
+            .position(|q| q.body.contains("\"t\":\"finalize\""))
+            .expect("a continuation");
+        pending.remove(i).unwrap()
+    };
+    assert_eq!(w.discord.all_posts().len(), 28);
+    w.store.latency_ms.set(5);
+    let ctx = w.ctx();
+    let first_meta = MessageMeta {
+        id: first.id.clone(),
+        attempts: 2,
+    };
+    let continuation_meta = MessageMeta {
+        id: continuation.id.clone(),
+        attempts: 1,
+    };
+    let redelivered = async {
+        w.clock.sleep(lag_ms).await;
+        flow::consume(&ctx, ConsumerQueue::Dispatch, &first.body, &first_meta).await
+    };
+    let continued = flow::consume(
+        &ctx,
+        ConsumerQueue::Dispatch,
+        &continuation.body,
+        &continuation_meta,
+    );
+    run(&w.clock, join(redelivered, continued));
+    w.store.latency_ms.set(0);
+    w.drain();
+    let nonces: Vec<String> = w
+        .discord
+        .all_posts()
+        .iter()
+        .map(|p| p["nonce"].as_str().unwrap().to_string())
+        .collect();
+    let unique: BTreeSet<&String> = nonces.iter().collect();
+    assert_eq!((nonces.len(), unique.len()), (40, 40), "lag {lag_ms} ms");
+    for patch in w.discord.patches() {
+        let summary = &patch["embeds"][0];
+        assert_eq!(summary["fields"][0]["value"], "40", "lag {lag_ms} ms");
+        assert_eq!(
+            summary["description"].as_str().unwrap().lines().count(),
+            40,
+            "lag {lag_ms} ms"
+        );
+    }
+    assert_eq!(w.discord.patches().len(), 1, "lag {lag_ms} ms");
+    assert_eq!(w.state(&id), "closed");
+}
+
+#[test]
+fn a_redelivered_sender_does_not_dispatch_beside_its_continuation() {
+    // F6 continuations: the first finalize posts 28 jobs, hands the request over to a
+    // continuation and acks. The ack is lost, so Queues delivers that finalize again while the
+    // continuation runs. Only one of them may dispatch: every job is posted once, and one
+    // summary lists the 40 jobs. In step, both would post every job (Discord dedupes the
+    // nonce only for a few minutes); one step behind, the late one would skip what the other
+    // committed and send a summary without those jobs.
+    sender_beside_its_continuation(2);
+    sender_beside_its_continuation(7);
+}
+
+#[test]
+fn a_continuation_that_could_not_be_sent_gives_the_lease_back() {
+    // The continuation's send fails: the sender takes the lease back, so its redelivery resumes
+    // 15 s later instead of waiting for the continuation's lease to expire (180 s).
+    let w = forty_jobs();
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    while w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .any(|q| q.body.contains("\"t\":\"parse\""))
+    {
+        w.step();
+    }
+    w.queues.fail_next.set(1);
+    let (_, d) = w.step().expect("the finalize");
+    assert!(matches!(d, Disposition::Retry { delay_s: 15 }));
+    let sent_at = w.clock.now();
+    w.drain();
+    assert_eq!(w.discord.all_posts().len(), 40);
+    assert_eq!(w.state(&id), "closed");
+    assert!(!w.logs.contains("is being finalized elsewhere"));
+    let closed = w
+        .store
+        .int(&format!("SELECT closed_ms FROM requests WHERE id = '{id}'"));
+    assert!(
+        closed - (sent_at as i64) < 60_000,
+        "closed {} ms later",
+        closed - sent_at as i64
+    );
 }

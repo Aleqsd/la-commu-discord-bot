@@ -50,7 +50,7 @@ pub async fn handle(
         Err(e) => return reject(&log, &format!("signature check failed: {e}")),
     }
     let reply = match &isolate.config {
-        Err(_) => admission::handle_without_config(&body, received_ms),
+        Err(_) => admission::handle_without_config(&body, received_ms, &log),
         Ok(config) => {
             let flow_ctx = isolate.ctx(env, config);
             let answer = admission::handle_interaction(&flow_ctx, &body, received_ms).await;

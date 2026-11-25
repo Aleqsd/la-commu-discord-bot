@@ -57,11 +57,16 @@ fn unauthorized() -> HttpReply {
 }
 
 /// F1 steps 4-6 shared with the misconfigured path: parse, staleness, PING.
-fn preflight(raw: &[u8], now_ms: u64) -> Result<Interaction, HttpReply> {
+fn preflight<L: Logger>(raw: &[u8], now_ms: u64, log: &L) -> Result<Interaction, HttpReply> {
     let interaction = Interaction::parse(raw)
         .map_err(|_| HttpReply::text(400, "invalid interaction".to_string()))?;
     if let Some(t0) = snowflake::t0_ms(&interaction.id) {
-        if now_ms.saturating_sub(t0) > snowflake::STALE_AFTER_MS {
+        let age_ms = now_ms.saturating_sub(t0);
+        if age_ms > snowflake::STALE_AFTER_MS {
+            log.debug(&format!(
+                "🔐 Rejected interaction: created {} s ago",
+                age_ms / 1000
+            ));
             return Err(unauthorized());
         }
     }
@@ -73,8 +78,8 @@ fn preflight(raw: &[u8], now_ms: u64) -> Result<Interaction, HttpReply> {
 
 /// F1 when the configuration does not parse: PING still answers (endpoint validation works),
 /// every command gets STR-N6.
-pub fn handle_without_config(raw: &[u8], now_ms: u64) -> HttpReply {
-    match preflight(raw, now_ms) {
+pub fn handle_without_config<L: Logger>(raw: &[u8], now_ms: u64, log: &L) -> HttpReply {
+    match preflight(raw, now_ms, log) {
         Err(reply) => reply,
         Ok(_) => json(embeds::ephemeral_content(messages::MISCONFIGURED)),
     }
@@ -87,7 +92,7 @@ pub async fn handle_interaction<R: Runtime>(
     raw: &[u8],
     received_ms: u64,
 ) -> InteractionReply {
-    let interaction = match preflight(raw, received_ms) {
+    let interaction = match preflight(raw, received_ms, &ctx.log) {
         Ok(i) => i,
         Err(reply) => return InteractionReply::now(reply),
     };
@@ -157,7 +162,8 @@ pub async fn status<R: Runtime>(ctx: &Ctx<R>, interaction: &Interaction) -> Http
 enum Admission {
     /// A Store answer other than `admitted`.
     Answer(AdmitResponse),
-    /// Admitted and every message sent.
+    /// Admitted and every message sent; `sources` is the number of sources started now (the
+    /// claimed ones, at most `SOURCE_LANES`).
     Queued {
         stamp_id: Option<i64>,
         sources: usize,
@@ -204,7 +210,7 @@ async fn admit_and_enqueue<R: Runtime>(
     match sent {
         Ok(()) => Admission::Queued {
             stamp_id,
-            sources: request.sources.len(),
+            sources: claimed.len(),
         },
         Err(e) => Admission::SendFailed {
             error: e.to_string(),

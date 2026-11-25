@@ -206,7 +206,7 @@ from …" in both bots; posters (`image:`) of those offers work.
 
   | Level | Line |
   |---|---|
-  | INFO | `📥 Queued {n} source(s) for interaction {id}` |
+  | INFO | `📥 Queued {n} source(s) for interaction {id}` (the sources started at once, at most `SOURCE_LANES`; the others start as these end) |
   | ERROR | `🚫 Could not release the admission of interaction {id}: {e}`: the user saw "The request could not be started" (a failed send, a lost Store answer, or the 2.3 s deadline) and five attempts in about 7.5 s could not undo the admission; it holds the user's rate slot and shows in `/admin/requests` until the 48 h GC |
   | WARNING | `⚠️ Interaction {id} finished collecting before it could be undone; it runs to its summary` (an admission is only undone while it is still collecting) |
   | WARNING | `⏳ Retrying {url} in {s}s (attempt {n}/3): {type}` |
@@ -227,7 +227,7 @@ from …" in both bots; posters (`image:`) of those offers work.
   | ERROR | `🛑 Invalid configuration: {error}`, `🛑 panic: {info}`, `🛑 Unreadable message on {queue}: {e}` |
   | ERROR | `🛑 Store transaction failed on {route}: {e}` (the Store could not open or commit a route's transaction; the caller gets a 500 and retries) |
   | WARNING | `⚠️ Ignoring {name} outside DEV_MODE`, `⚠️ Store schema v{n} is newer than this code (v{m})` |
-  | DEBUG | `🔐 Rejected interaction: {reason}`, `🗃️ DO {route}: rows_written={n}` (`… (rolled back)` when the route failed part-way: each Store route is one transaction, so it keeps all of its writes or none), `🧪 Dry run: {method} {route} {payload}` |
+  | DEBUG | `🔐 Rejected interaction: {reason}` (a bad or missing signature, or `created {s} s ago` for a body older than 15 minutes), `🗃️ DO {route}: rows_written={n}` (`… (rolled back)` when the route failed part-way: each Store route is one transaction, so it keeps all of its writes or none), `🧪 Dry run: {method} {route} {payload}` |
 
 - Never logged: tokens, keys, interaction tokens (redacted as `[redacted]` in dry-run paths) and full references (only
   the first line, at most 200 characters).

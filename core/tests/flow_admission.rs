@@ -32,6 +32,10 @@ fn ping_stale_unknown_and_misconfigured() {
     let stale_id = (((START_MS - 16 * 60_000) - DISCORD_EPOCH_MS) << 22).to_string();
     old["id"] = json!(stale_id);
     assert_eq!(w.send(&old).reply.status, 401);
+    assert_eq!(
+        w.logs.at(Level::Debug),
+        ["🔐 Rejected interaction: created 960 s ago"]
+    );
     // Unknown subcommand or command name: STR-N7.
     let unknown = w.interaction("resync", None, "42", "0");
     assert_eq!(
@@ -52,10 +56,16 @@ fn ping_stale_unknown_and_misconfigured() {
     );
     assert_eq!(bad.reply.status, 400);
     // Misconfigured: PING still answers, commands get STR-N6.
-    let reply = admission::handle_without_config(ping.to_string().as_bytes(), w.clock.now());
+    let reply =
+        admission::handle_without_config(ping.to_string().as_bytes(), w.clock.now(), &w.logs);
     assert_eq!(reply.body, r#"{"type":1}"#);
     let cmd = w.interaction("post", Some("https://a.com"), "42", "0");
-    let reply = admission::handle_without_config(cmd.to_string().as_bytes(), w.clock.now());
+    let reply =
+        admission::handle_without_config(cmd.to_string().as_bytes(), w.clock.now(), &w.logs);
+    // A stale body without a configuration is refused the same way.
+    let stale =
+        admission::handle_without_config(old.to_string().as_bytes(), w.clock.now(), &w.logs);
+    assert_eq!(stale.status, 401);
     let v: Value = serde_json::from_str(&reply.body).unwrap();
     assert_eq!(v["type"], 4);
     assert_eq!(
@@ -336,9 +346,10 @@ fn admitted_post_queues_timer_first_then_sources() {
     assert!(matches!(&sent[1].0, Message::Fetch { idx: 0, .. }));
     assert!(matches!(&sent[2].0, Message::Fetch { idx: 1, .. }));
     assert!(w.logs.contains(&format!("🎯 jobbot post by user42 (interaction {id}): see https://a.com/1 and https://b.com/2 image: https://c.com/p.png")));
+    // The sources started now: the two lanes (the image waits for a free lane).
     assert!(w
         .logs
-        .contains(&format!("📥 Queued 3 source(s) for interaction {id}")));
+        .contains(&format!("📥 Queued 2 source(s) for interaction {id}")));
     // The same interaction again (a replay) is answered with type 5 and changes nothing.
     assert_eq!(w.state(&id), "collecting");
 }

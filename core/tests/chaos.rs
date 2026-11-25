@@ -629,9 +629,9 @@ struct Trace {
     planned: BTreeMap<u64, (String, String)>,
     /// Minted continuation leases holding a request (live, no continuation planned) while no
     /// queued or running message carries them: (request, lease) → (since, lease end), and
-    /// the spans that ended.
+    /// the spans that ended (request, length).
     phantom_open: BTreeMap<(String, String), (u64, u64)>,
-    phantoms: Vec<u64>,
+    phantoms: Vec<(String, u64)>,
     /// Store outage windows (absolute ms).
     outages: Vec<(u64, u64)>,
     /// Per request, the time of its last progress (a plan or step answered `ok`, a finalize
@@ -1420,7 +1420,9 @@ impl Sim {
             .collect();
         for k in ended {
             if let Some((from, until)) = trace.phantom_open.remove(&k) {
-                trace.phantoms.push(now.min(until).saturating_sub(from));
+                trace
+                    .phantoms
+                    .push((k.0, now.min(until).saturating_sub(from)));
             }
         }
         for (k, until) in current {
@@ -1436,8 +1438,10 @@ impl Sim {
         let now = self.clock.now();
         let mut trace = self.trace.borrow_mut();
         let open = std::mem::take(&mut trace.phantom_open);
-        for (from, until) in open.into_values() {
-            trace.phantoms.push(now.min(until).saturating_sub(from));
+        for ((rid, _), (from, until)) in open {
+            trace
+                .phantoms
+                .push((rid, now.min(until).saturating_sub(from)));
         }
     }
 
@@ -1989,12 +1993,21 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
     // A bounded stall: a minted lease that no message carries holds the request until it
     // expires (180 s). When dead letters keep their ids, the sender's redelivery takes it back
     // at its `/plan` and the DLQ releases it for a dead sender; with new ids, the DLQ cannot
-    // tell the dead sender, and its retry waits for the lease.
-    let max_phantom = trace.phantoms.iter().copied().max().unwrap_or(0);
-    if !knobs.dlq_new_id && max_phantom > PHANTOM_LIMIT_MS {
+    // tell the dead sender, and its retry waits for the lease. A sender whose dead letter was
+    // dropped (its DLQ deliveries ran out, a Store outage for instance) is the documented
+    // residual: nothing is left to release the lease.
+    let max_phantom = trace.phantoms.iter().map(|(_, d)| *d).max().unwrap_or(0);
+    let max_flagged = trace
+        .phantoms
+        .iter()
+        .filter(|(rid, _)| !trace.dlq_dropped.contains(rid))
+        .map(|(_, d)| *d)
+        .max()
+        .unwrap_or(0);
+    if !knobs.dlq_new_id && max_flagged > PHANTOM_LIMIT_MS {
         anomalies.push(format!(
             "a continuation's lease held a request {} s with no message carrying it",
-            max_phantom / 1000
+            max_flagged / 1000
         ));
     }
     anomalies.extend(trace.notes.iter().cloned());

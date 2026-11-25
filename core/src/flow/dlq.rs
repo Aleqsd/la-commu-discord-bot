@@ -1,8 +1,8 @@
 //! F10: dead letters (`lacommu-dlq`). A dead source ends with STR-N3; a dead finalize gets one
-//! more try, then the request is closed without a summary (the Store spares, uncounted, a dead
-//! finalize that does not hold the lease while another id holds a live one); a dead timer's
-//! stage still runs, without the interim message. Every message is acked (transient DO errors
-//! get the queue's 2 retries).
+//! more try, and the next one with no progress of the dispatch in between closes the request
+//! without a summary (the Store spares, uncounted, a dead finalize that does not hold the lease
+//! while another id holds a live one); a dead timer's stage still runs, without the interim
+//! message. Every message is acked (transient DO errors get the queue's 2 retries).
 
 use super::fetch_phase::finish_without_jobs;
 use super::{send_messages, settle, Ctx, Disposition, FlowError, MessageMeta, Runtime};

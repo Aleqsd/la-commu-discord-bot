@@ -3032,10 +3032,20 @@ fn a_lease_less_dead_letter_leaves_a_live_holder_alone() {
     assert_eq!(int(&store, "SELECT state FROM history WHERE key = 'k0'"), 1);
     let again = dlq("copy-d", T + 65_000);
     assert_eq!((again.action.as_str(), again.gave_up), ("finalize", false));
-    // Once no live lease remains (msg-9 died too), a dead letter counts again: the request
-    // already had its retry, so it is given up.
+    // Once no live lease remains (msg-9 died too), dead letters count again. The dispatch
+    // moved on since the request's counted retry (msg-9 committed job 0), so the first one gets
+    // a retry of its own; the next one, with no progress in between, gives the request up.
+    assert_eq!(
+        int(
+            &store,
+            "SELECT dlq_finalizes FROM requests WHERE id = '385'"
+        ),
+        0
+    );
     let late = dlq("copy-e", T + 65_000 + LEASE_MS + 1);
-    assert_eq!((late.action.as_str(), late.gave_up), ("none", true));
+    assert_eq!((late.action.as_str(), late.gave_up), ("finalize", false));
+    let last = dlq("copy-f", T + 65_000 + LEASE_MS + 2);
+    assert_eq!((last.action.as_str(), last.gave_up), ("none", true));
     assert_eq!(
         text(&store, "SELECT state FROM requests WHERE id = '385'"),
         "closed"
@@ -3218,11 +3228,12 @@ fn hand_over(
 
 #[test]
 fn a_dead_continuation_that_handed_over_leaves_the_request_to_its_continuation() {
-    // F10 + F6: the request already used its counted retry (r1). Continuation c1 posts job 0,
+    // F10 + F6: the request used its counted retry (r1) at job 0. Continuation c1 posts job 0,
     // hands over to c2 and sends it, then dies: its dead letter comes while c2 is queued with
-    // the minted lease and has not planned. Counting the letter would close the request under
-    // c2 (its remaining jobs never posted, no summary). The minted lease is released and the
-    // letter gets one more try, not counted: c2 or that retry resumes the request.
+    // the minted lease and has not planned. Counting the letter would spend the request's
+    // retry at job 1, or close it under c2 at the next death (its remaining jobs never posted,
+    // no summary). The minted lease is released and the letter gets one more try, not
+    // counted: c2 or that retry resumes the request.
     let store = new_store();
     ready_request(&store, "392", json!([{}, {}, {}, {}]), T);
     assert!(matches!(plan(&store, "392", "m0", T), PlanResponse::Ok(_)));
@@ -3261,12 +3272,14 @@ fn a_dead_continuation_that_handed_over_leaves_the_request_to_its_continuation()
         text(&store, "SELECT state FROM requests WHERE id = '392'"),
         "dispatching"
     );
+    // The commit of job 0 started the count of dead finalizes afresh, and the letter that
+    // handed over is not counted.
     assert_eq!(
         int(
             &store,
             "SELECT dlq_finalizes FROM requests WHERE id = '392'"
         ),
-        1
+        0
     );
     assert_eq!(
         int(
@@ -3285,7 +3298,7 @@ fn a_dead_continuation_that_handed_over_leaves_the_request_to_its_continuation()
             &store,
             "SELECT dlq_finalizes FROM requests WHERE id = '392'"
         ),
-        1
+        0
     );
     // c2 plans first and finishes the request; the retry waits behind it.
     let PlanResponse::Ok(p) = plan(&store, "392", &c2, dead_at + 16_000) else {
@@ -3331,12 +3344,13 @@ fn a_dead_retry_that_handed_over_leaves_the_request_to_its_continuation() {
         text(&store, "SELECT state FROM requests WHERE id = '393'"),
         "dispatching"
     );
+    // Started afresh by the commit of job 0; the letter that handed over is not counted.
     assert_eq!(
         int(
             &store,
             "SELECT dlq_finalizes FROM requests WHERE id = '393'"
         ),
-        1
+        0
     );
     assert!(matches!(
         plan(&store, "393", &cont, T + 2 * MIN + 1_000),
@@ -4155,4 +4169,89 @@ fn stalls_are_counted_at_the_cursor_for_every_finalize_of_a_request() {
         panic!("{answer:?}")
     };
     assert_eq!(plan_stalls(&store, "420", &c8, later + 15_000), Some(1));
+}
+
+#[test]
+fn a_dead_letter_after_progress_gets_a_retry_of_its_own() {
+    // F10: the DLQ gives a request one more try per dead finalize, and closes it at the next
+    // one without a summary. A dispatch whose finalizes die after posting and committing jobs
+    // was closed at its second dead letter although it was progressing. The count starts
+    // afresh whenever the cursor moves, so only dead letters without progress in between close
+    // the request, and finalizes that keep dying still end it, since the cursor moves at most
+    // `jobs_total` times: here each one commits one job and dies (its letter holds the lease),
+    // so the request gets one retry per job; the retry after the last one dies without
+    // progress, and its letter closes the request.
+    let store = new_store();
+    let jobs = 4u32;
+    ready_request(&store, "421", json!([{}, {}, {}, {}]), T);
+    let mut now = T;
+    let mut lease = "m0".to_string();
+    let mut carried: Option<String> = None;
+    let mut answers = Vec::new();
+    for seq in 0..=jobs {
+        assert!(matches!(
+            plan(&store, "421", &lease, now),
+            PlanResponse::Ok(_)
+        ));
+        if seq == 0 {
+            reserve(&store, "421", &lease, 0, vec!["k0".into()], None, now + 100);
+        }
+        if seq < jobs {
+            let commit = posted(&format!("k{seq}"), seq, "• job");
+            if seq + 1 < jobs {
+                reserve(
+                    &store,
+                    "421",
+                    &lease,
+                    seq + 1,
+                    vec![format!("k{}", seq + 1)],
+                    Some(commit),
+                    now + 200,
+                );
+            } else {
+                step(
+                    &store,
+                    &StepRequest {
+                        rid: "421".into(),
+                        lease_id: lease.clone(),
+                        done: Some(commit),
+                        flush: true,
+                        outcomes: true,
+                        ..StepRequest::default()
+                    },
+                    now + 200,
+                );
+            }
+        }
+        // The delivery dies; its dead letter holds the lease (the first finalize's under its
+        // message id, a retry's under the lease minted for it).
+        now += 70_000;
+        let own = match &carried {
+            None => lease.clone(),
+            Some(_) => format!("dead-{seq}"),
+        };
+        let answer = dead_letter_answer(&store, "421", carried.as_deref(), &own, now);
+        answers.push((
+            answer["action"].as_str().unwrap_or("").to_string(),
+            answer["gave_up"].as_bool().unwrap_or(false),
+        ));
+        let Some(next) = answer["lease"].as_str() else {
+            break;
+        };
+        lease = next.to_string();
+        carried = Some(lease.clone());
+        now += 1_000;
+    }
+    let retry = ("finalize".to_string(), false);
+    let mut expected = vec![retry; jobs as usize];
+    expected.push(("none".to_string(), true));
+    assert_eq!(answers, expected);
+    assert_eq!(
+        int(&store, "SELECT cursor FROM requests WHERE id = '421'"),
+        4
+    );
+    assert_eq!(
+        text(&store, "SELECT state FROM requests WHERE id = '421'"),
+        "closed"
+    );
 }

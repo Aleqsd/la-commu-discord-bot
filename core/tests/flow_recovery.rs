@@ -914,6 +914,43 @@ fn a_lost_give_up_answer_still_logs_the_give_up() {
     assert_eq!(w.state(&id), "closed");
 }
 
+#[test]
+fn a_dispatch_whose_deliveries_keep_dying_after_progress_reaches_its_summary() {
+    // F10: each delivery of a 12-job dispatch commits one job, posts the next and dies before
+    // that commit (its Store call fails before it applies). Each message's five deliveries end
+    // in the DLQ, which gives the request one more try per dead finalize and closes it at the
+    // next one. It used to close the request at the second dead letter, 10 jobs in, without a
+    // summary, although every delivery had moved the dispatch on. Only dead letters without
+    // progress in between count now: the retries finish the 12 jobs and the summary lists them.
+    let w = World::with_config(test_config(&[("MAX_JOBS_PER_SOURCE", "80")]));
+    let jobs: Vec<Value> = (0..12)
+        .map(|i| {
+            job(
+                &format!("Job {i}"),
+                "art",
+                &format!("https://jobs.example.com/{i}"),
+            )
+        })
+        .collect();
+    w.openai.push(openai_jobs(Value::Array(jobs)));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    for seq in 1..12 {
+        w.store
+            .fail_body
+            .borrow_mut()
+            .push(format!("\"done\":{{\"seq\":{seq},"));
+    }
+    w.drain();
+    assert!(w.store.fail_body.borrow().is_empty());
+    assert_eq!(w.logs.count("🪦 Dead-lettered finalize"), 2);
+    assert!(!w.logs.contains("🪦 Gave up"));
+    assert_eq!(w.state(&id), "closed");
+    let summary = w.last_patch().expect("a summary")["embeds"][0].clone();
+    assert_eq!(summary["title"], "📬 Job posting summary");
+    assert_eq!(summary["fields"][0]["value"], "12");
+    assert_eq!(w.posted_keys().len(), 12);
+}
+
 /// A post of two posters: `first.png` gives one job, `second.png` another.
 fn two_posters(w: &World) -> String {
     w.openai.on(

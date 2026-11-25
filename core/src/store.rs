@@ -86,7 +86,8 @@ fn counted_letter(line: &str) -> bool {
 
 /// `dlq_last` with the answer to the dead letter `own` added, at most [`DLQ_LETTERS_KEPT`]
 /// lines: the oldest uncounted answers (`spared`, `released`) are dropped first. A request has
-/// at most one counted retry and one give-up, so the counted answers always stay.
+/// one counted retry per job its dispatch reached and one give-up, so the counted answers stay
+/// unless more than 8 of them pile up; the oldest goes then, a retry of a job long passed.
 fn record_letter(last: Option<&str>, answer: &str, own: &str) -> String {
     let mut lines: Vec<String> = last
         .unwrap_or("")
@@ -1416,7 +1417,7 @@ impl<S: Sql> Store<S> {
     /// `stall` (a handover after a chunk that posted nothing: a long 429, the call budget) adds
     /// one to the stalls counted at the cursor; every finalize of the request reads that count
     /// at `/plan`. A step that moves the cursor ends the stall (the count kept with the old
-    /// cursor reads 0).
+    /// cursor reads 0), and starts the count of dead finalizes and crashed chunks afresh.
     fn step(&self, req: &StepRequest, now: i64) -> R<StepResponse> {
         let Some(r) = self.request(&req.rid)?.filter(|r| !r.closed()) else {
             return Ok(StepResponse::LeaseLost);
@@ -1581,7 +1582,11 @@ impl<S: Sql> Store<S> {
             params.push(appended.into());
         }
         if cursor_moved {
-            sets.push("cursor = ?, cursor_crashes = 0");
+            // The dispatch moved on: only dead finalizes and crashes at the new cursor count
+            // toward the DLQ's give-up and the poison skip. Each reset needs the cursor to move,
+            // which it does at most `jobs_total` times, so dead finalizes still end a request
+            // that stops progressing.
+            sets.push("cursor = ?, cursor_crashes = 0, dlq_finalizes = 0");
             params.push(cursor.into());
         }
         if req.stall {
@@ -1683,7 +1688,10 @@ impl<S: Sql> Store<S> {
     /// - Nobody holds a live lease: the letter is counted.
     ///
     /// The first counted letter of a request gets one more try; the next one closes the
-    /// request without a summary (`gave_up`, logged by the DLQ consumer). Every retry, counted
+    /// request without a summary (`gave_up`, logged by the DLQ consumer). The count starts
+    /// afresh whenever the dispatch moves its cursor (`/step`), so only dead letters without
+    /// progress in between close a request; the cursor moves at most `jobs_total` times, so a
+    /// request whose finalizes keep dying still ends. Every retry, counted
     /// or not, carries a lease minted for it, as busy copies and continuations do, so a holder
     /// that keeps dying is matched and counted. Only a finalize sent without a lease (when the
     /// request became ready, by a timer, or by an older version) can die unmatched, and none is

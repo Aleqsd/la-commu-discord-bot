@@ -930,10 +930,6 @@ impl StoreApi for ChaosStore {
             .flatten()
             .filter(|d| d.t == "finalize")
             .and_then(|d| dead_letter_row(&self.store, d));
-        let mid = on && self.rng.chance(self.knobs.mid_route);
-        if mid {
-            self.store.sql().countdown.set(1 + self.rng.below(8) as u32);
-        }
         // A rate-limited give-up: the request and whether it names the job at the cursor.
         let give_up = (request.route == "step")
             .then(|| serde_json::from_slice::<StepRequest>(&request.body).ok())
@@ -1001,6 +997,12 @@ impl StoreApi for ChaosStore {
                     row[3].as_str().unwrap_or("").to_string(),
                 ))
             });
+        // The SQL fault in the middle of the route, armed after the reads above so that none of
+        // them takes its place.
+        let mid = on && self.rng.chance(self.knobs.mid_route);
+        if mid {
+            self.store.sql().countdown.set(1 + self.rng.below(8) as u32);
+        }
         let now = self.clock.now() as i64;
         let reply = handle(&self.store, &request, now);
         let step_applied = !reply.rollback

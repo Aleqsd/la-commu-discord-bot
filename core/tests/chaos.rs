@@ -6,7 +6,9 @@
 //! dying right after `/plan` or right after a channel post (killed, or the commit of the posted
 //! job failing before it applies), lost `/v1/step` and `/v1/dlq` answers, Store outages of
 //! 30-150 s, persistent or intermittent long 429s (`retry_after` of seconds to 12 minutes) with
-//! more finalizes of the request arriving (as timers, duplicates and the DLQ send them), runs
+//! more finalizes of the request arriving (as timers, duplicates and the DLQ send them), busy
+//! copies whose sends report an error after they went out, holders killed after their `/plan`,
+//! a ladder of rising send, ack and plan-answer faults up to most deliveries failing, runs
 //! that straddle midnight UTC, and dead letters dropped once their DLQ deliveries ran out. Two
 //! `post` requests with the same reference race each other: 1-4 pages on two hosts and maybe a
 //! poster, or one poster with 30-49 jobs whose dispatch hands over to continuations. Admissions
@@ -22,7 +24,9 @@
 //! after its last 429, a step (an abort, a rate-limited give-up) releasing the reservation of a
 //! job that a delivery posted, a rate-limited give-up after fewer than `MAX_STALLS` rate-limit
 //! windows since the request's last post, more than `COPY_CHAINS_MAX` busy copies of a request
-//! queued or running at once. After the queues drain: each request closed (an open one has no
+//! queued or running at once, more than `DELIVERIES_10_MIN_MAX` finalize deliveries of one
+//! request (dead letters included) within 10 minutes. After the queues drain: each request
+//! closed (an open one has no
 //! message left to finish it), or undone at admission after a "not started" card (no post, no
 //! PATCH, its rate stamp and budget share released); exactly one rate stamp per admitted member;
 //! the budget of each UTC day equal to the sources of the requests admitted that day that exist,
@@ -56,8 +60,11 @@
 //! the most rate-limited handovers of one request at one job (`stall_run`), the most rate-limit
 //! windows of one request without a post (`windows_max`), the rate-limited give-ups
 //! (`rl_giveups`), the longest time from a request's first 429 to its close (`rl_close_max`),
-//! the deliveries of busy copies of each request (`copy_dlv`) and the most copies of one request
-//! queued or running at once (`copies_max`).
+//! the deliveries of busy copies of each request (`copy_dlv`), the most copies of one request
+//! queued or running at once (`copies_max`), the most finalize deliveries of one request in the
+//! run and within 10 minutes (`req_dlv_max`, `dlv10_max`), and the requests left open by a
+//! dropped dead letter (`open_dropped`; the others in `exhausted` were given up without their
+//! log line).
 //! `CHAOS_PROFILE=name CHAOS_SEED=n cargo test -p la-commu-core --test chaos chaos_one --
 //! --nocapture` replays one run with its log (`CHAOS_TRACE` adds every Store call). From the
 //! repository root `-p la-commu-core` is needed: the root manifest is a package, so only its own
@@ -197,6 +204,12 @@ struct Knobs {
     /// The virtual clock starts this long after `START_MS` (noon UTC), for runs that straddle
     /// midnight.
     start_shift_ms: u64,
+    /// A busy copy's send reports an error although the message went out (the round-2.5 chaos
+    /// verifier's knob; drawn after `cont_after`, before `queue_after`).
+    copy_after: f64,
+    /// Per await, a delivery whose `/plan` answered `ok` dies (the round-2.5 chaos verifier's
+    /// knob: holders dying while copies wait).
+    kill_holder: f64,
 }
 
 const fn base(parallel: usize, store_latency: u64) -> Knobs {
@@ -239,6 +252,8 @@ const fn base(parallel: usize, store_latency: u64) -> Knobs {
         extra_spread_ms: 0,
         dlq_mixed: false,
         start_shift_ms: 0,
+        copy_after: 0.0,
+        kill_holder: 0.0,
     }
 }
 
@@ -265,7 +280,7 @@ const EVERYTHING: Knobs = Knobs {
 
 /// The profiles: name, faults, first seed, seeds in the default sweep (the handover profiles
 /// post up to 49 jobs per request, so they run fewer).
-const PROFILES: [(&str, Knobs, u64, u64); 45] = [
+const PROFILES: [(&str, Knobs, u64, u64); 52] = [
     ("calm", base(4, 300), 0, 30),
     (
         "store-faults",
@@ -1025,6 +1040,170 @@ const PROFILES: [(&str, Knobs, u64, u64); 45] = [
         700_000,
         8,
     ),
+    // The round-2.5 chaos verifier's profiles (same knobs and first seeds, so its seeds
+    // replay): busy copies whose sends report an error after they went out, holders that die
+    // while a copy waits, and its fault ladder (rungs 2-4: lost acks, copy and other sends that
+    // report an error after they went out, lost plan answers, rising together) under
+    // persistent 429s that keep a request open with a live holder. At `9d04f6f` rungs 2-4 had
+    // up to 59, 327 and 883 copies of one request queued at once (dead letters' retries sent
+    // copies, and each delivery of a spared dead letter sent a retry).
+    (
+        "z5-copy-storm",
+        Knobs {
+            lost_ack: 0.25,
+            copy_after: 0.5,
+            queue_after: 0.3,
+            cont_after: 0.9,
+            kill: 0.02,
+            plan_lost: 0.2,
+            rl_persist: 1.0,
+            persist_lo: 120,
+            persist_hi: 720,
+            extra_finalizes: 3,
+            extra_spread_ms: 40 * 60_000,
+            many_jobs: true,
+            concurrent: true,
+            dlq_mixed: true,
+            ..base(6, 800)
+        },
+        900_000,
+        4,
+    ),
+    (
+        "z5-holder-dies",
+        Knobs {
+            kill_holder: 0.02,
+            plan_lost: 0.3,
+            kill_after_post: 0.15,
+            commit_fail_after_post: 0.1,
+            lost_ack: 0.1,
+            copy_after: 0.3,
+            cont_after: 0.5,
+            rl_intermittent: 1.0,
+            intermittent_p: 0.5,
+            persist_lo: 30,
+            persist_hi: 300,
+            extra_finalizes: 2,
+            extra_spread_ms: 20 * 60_000,
+            many_jobs: true,
+            concurrent: true,
+            dlq_mixed: true,
+            ..base(6, 800)
+        },
+        940_000,
+        4,
+    ),
+    (
+        "z5-ladder-2",
+        Knobs {
+            lost_ack: 0.25,
+            copy_after: 0.5,
+            queue_after: 0.3,
+            plan_lost: 0.2,
+            cont_after: 0.9,
+            rl_persist: 1.0,
+            persist_lo: 120,
+            persist_hi: 720,
+            extra_finalizes: 2,
+            extra_spread_ms: 30 * 60_000,
+            many_jobs: true,
+            concurrent: true,
+            dlq_mixed: true,
+            ..base(6, 800)
+        },
+        1_220_000,
+        4,
+    ),
+    (
+        "z5-ladder-3",
+        Knobs {
+            lost_ack: 0.3,
+            copy_after: 0.6,
+            queue_after: 0.4,
+            plan_lost: 0.25,
+            cont_after: 0.9,
+            rl_persist: 1.0,
+            persist_lo: 120,
+            persist_hi: 720,
+            extra_finalizes: 2,
+            extra_spread_ms: 30 * 60_000,
+            many_jobs: true,
+            concurrent: true,
+            dlq_mixed: true,
+            ..base(6, 800)
+        },
+        1_240_000,
+        4,
+    ),
+    (
+        "z5-ladder-4",
+        Knobs {
+            lost_ack: 0.3,
+            copy_after: 0.7,
+            queue_after: 0.5,
+            plan_lost: 0.3,
+            cont_after: 0.9,
+            rl_persist: 1.0,
+            persist_lo: 120,
+            persist_hi: 720,
+            extra_finalizes: 2,
+            extra_spread_ms: 30 * 60_000,
+            many_jobs: true,
+            concurrent: true,
+            dlq_mixed: true,
+            ..base(6, 800)
+        },
+        1_260_000,
+        4,
+    ),
+    (
+        // Only the DLQ consumer's sends report errors after they went out (and acks get lost):
+        // each delivery of a spared dead letter sent one more retry.
+        "z5-dlq-resend",
+        Knobs {
+            lost_ack: 0.1,
+            queue_after: 0.3,
+            plan_lost: 0.3,
+            kill: 0.02,
+            rl_persist: 1.0,
+            persist_lo: 120,
+            persist_hi: 720,
+            extra_finalizes: 2,
+            extra_spread_ms: 30 * 60_000,
+            many_jobs: true,
+            concurrent: true,
+            dlq_mixed: true,
+            ..base(6, 800)
+        },
+        1_280_000,
+        4,
+    ),
+    (
+        // The ladder's top rung, past the verifier's: most deliveries fail (six in ten acks and
+        // plan answers lost, nearly every send reporting an error after it went out). Retries
+        // that only waited for the waiting copy died in turn, and each delivery of their dead
+        // letters sent another one: 4,496 deliveries of one request within 10 minutes at
+        // `6a50e30`, with at most 10 copies queued at once.
+        "z6-ladder-extreme",
+        Knobs {
+            lost_ack: 0.6,
+            copy_after: 0.95,
+            queue_after: 0.9,
+            plan_lost: 0.6,
+            cont_after: 1.0,
+            rl_persist: 1.0,
+            persist_lo: 120,
+            persist_hi: 720,
+            extra_finalizes: 2,
+            extra_spread_ms: 30 * 60_000,
+            many_jobs: true,
+            concurrent: true,
+            dlq_mixed: true,
+            ..base(6, 800)
+        },
+        1_480_000,
+        8,
+    ),
 ];
 
 /// A handover that applied (`/v1/step {handover}`).
@@ -1116,6 +1295,8 @@ struct Trace {
     /// or running at once.
     copy_deliveries: BTreeMap<String, u64>,
     copies_live: BTreeMap<String, usize>,
+    /// Per request, when each of its finalize deliveries started (dead letters included).
+    finalize_starts: BTreeMap<String, Vec<u64>>,
     /// Requests whose first handover was seen (for `second_finalize`).
     second_drawn: BTreeSet<String>,
     /// The simulation was stopped at its horizon.
@@ -1647,6 +1828,9 @@ impl QueueApi for ChaosQueues {
         let continuation = kept.iter().any(|m| {
             matches!(Message::decode(&m.body), Ok(Message::Finalize { lease: Some(l), .. }) if l.starts_with("cont-"))
         });
+        let copy = kept.iter().any(|m| {
+            matches!(Message::decode(&m.body), Ok(Message::Finalize { lease: Some(l), .. }) if l.starts_with("copy-"))
+        });
         if self.replying {
             for m in &kept {
                 if let Ok(Message::Finalize {
@@ -1709,6 +1893,10 @@ impl QueueApi for ChaosQueues {
         if on && continuation && self.rng.chance(self.knobs.cont_after) {
             self.trace.borrow_mut().faults += 1;
             return Err(QueueError("chaos after the continuation's send".into()));
+        }
+        if on && copy && self.knobs.copy_after > 0.0 && self.rng.chance(self.knobs.copy_after) {
+            self.trace.borrow_mut().faults += 1;
+            return Err(QueueError("chaos after the copy's send".into()));
         }
         if on && self.rng.chance(self.knobs.queue_after) {
             self.trace.borrow_mut().faults += 1;
@@ -2111,6 +2299,15 @@ impl Sim {
                     q.body.chars().take(120).collect::<String>()
                 );
             }
+            if let Some((rid, _)) = finalize_rid_lease(&q.body) {
+                let now = self.clock.now();
+                self.trace
+                    .borrow_mut()
+                    .finalize_starts
+                    .entry(rid.to_string())
+                    .or_default()
+                    .push(now);
+            }
             let replying = matches!(Message::decode(&q.body), Ok(Message::Finalize { .. }));
             if let Some((rid, lease)) = finalize_rid_lease(&q.body).filter(|_| !q.dlq) {
                 if lease.starts_with("copy-") {
@@ -2263,7 +2460,10 @@ impl Sim {
                     }
                     Poll::Pending
                         if self.rng.chance(self.knobs.kill)
-                            || self.trace.borrow_mut().doomed.remove(&flights[i].1) =>
+                            || self.trace.borrow_mut().doomed.remove(&flights[i].1)
+                            || (self.knobs.kill_holder > 0.0
+                                && self.trace.borrow().planned.contains_key(&flights[i].1)
+                                && self.rng.chance(self.knobs.kill_holder)) =>
                     {
                         // The invocation dies at this await (CPU kill, eviction): redelivered.
                         let (q, flight, invocation) = flights.remove(i);
@@ -2346,6 +2546,13 @@ const MAX_STALLS: u32 = la_commu_core::flow::finalize_post::MAX_STALLS as u32;
 /// at its next delivery, within a minute. Without the record, every busy delivery sent one and
 /// the copies of a request kept open grew geometrically (thousands queued).
 const COPY_CHAINS_MAX: usize = 16;
+/// The most finalize deliveries of one request (dead letters included) within 10 minutes. The
+/// copies stay few, a dead letter spared under a live lease gets no retry while the waiting
+/// copy covers one, and every other message comes from an event that does not multiply, so
+/// even the ladder's top rung, where most deliveries fail, stays at a few hundred. Retries
+/// multiplying through the DLQ (each delivery of a dead letter sent one, and they died in
+/// turn) reached 4,496.
+const DELIVERIES_10_MIN_MAX: usize = 1_000;
 
 /// STR-N13's count of a request after `handovers` (F6 step 4): the rate-limit windows since its
 /// last post. A handover after a chunk that posted nothing is a stall (its step says so, or,
@@ -2699,6 +2906,7 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
     let mut total_sources = 0i64;
     let mut undone = 0;
     let mut exhausted = 0;
+    let mut open_dropped = 0;
     let mut undo_failed = 0;
     for (id, reply, token, user) in [
         (&id_a, &reply_a, "tokA", "42"),
@@ -2768,6 +2976,7 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
             // admission undos all failed (a Store outage) stays until the GC (documented).
             if dropped {
                 exhausted += 1;
+                open_dropped += 1;
             } else if sim.logs.contains(&format!(
                 "🚫 Could not release the admission of interaction {id}"
             )) {
@@ -3070,6 +3279,27 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
             ));
         }
     }
+    // Nothing multiplies the deliveries of a request either: the most of its finalize
+    // deliveries within any 10 minutes, and in the whole run.
+    let mut dlv10_max = 0usize;
+    let mut req_dlv_max = 0usize;
+    for (rid, starts) in &trace.finalize_starts {
+        req_dlv_max = req_dlv_max.max(starts.len());
+        let mut from = 0;
+        let mut most = 0;
+        for (i, at) in starts.iter().enumerate() {
+            while starts[from] + 600_000 < *at {
+                from += 1;
+            }
+            most = most.max(i + 1 - from);
+        }
+        if most > DELIVERIES_10_MIN_MAX {
+            anomalies.push(format!(
+                "request {rid} had {most} finalize deliveries within 10 minutes (bound {DELIVERIES_10_MIN_MAX})"
+            ));
+        }
+        dlv10_max = dlv10_max.max(most);
+    }
     if let Some(stopped) = &trace.stopped {
         anomalies.push(stopped.clone());
     }
@@ -3101,7 +3331,7 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
     );
     let copy_dlv = |id: &str| trace.copy_deliveries.get(id).copied().unwrap_or(0);
     let stats = format!(
-        "{stats} undo_failed={undo_failed} dlq_giveups={} after_progress={} jobs_left={} stall_run={stall_run} windows_max={windows_max} rl_giveups={} rl_close_max={}s copy_dlv={}/{} copies_max={copies_max}",
+        "{stats} undo_failed={undo_failed} dlq_giveups={} after_progress={} jobs_left={} stall_run={stall_run} windows_max={windows_max} rl_giveups={} rl_close_max={}s copy_dlv={}/{} copies_max={copies_max} req_dlv_max={req_dlv_max} dlv10_max={dlv10_max} open_dropped={open_dropped}",
         trace.dlq_giveups,
         trace.dlq_giveups_after_progress,
         trace.dlq_giveup_jobs_left,
@@ -3204,7 +3434,11 @@ fn chaos_long_sweep() {
 /// was stopped at 40,000 deliveries (`x4-intermittent-high` 661472); dead letters' retries
 /// ending without a copy while the waiting copy had never been sent, which left the request
 /// without a message (`heavy-lost+new-ids` 111899, `r3-fork+new-ids` 331963, `x4-heavy-copies`
-/// 711027).
+/// 711027); dead letters' retries sending copies of their own, and each delivery of a spared
+/// dead letter sending a retry, until hundreds of copies of a request were queued at once
+/// (`z5-ladder-3` 1240757, `z5-copy-storm` 902445); retries that only waited for the waiting
+/// copy dying in turn, their dead letters each sending more (`z6-ladder-extreme` 1480209:
+/// 4,496 deliveries of one request within 10 minutes).
 #[test]
 fn chaos_pinned_seeds() {
     let mut failures = Vec::new();
@@ -3233,6 +3467,9 @@ fn chaos_pinned_seeds() {
         ("heavy-lost+new-ids", 111_899),
         ("r3-fork+new-ids", 331_963),
         ("x4-heavy-copies", 711_027),
+        ("z5-ladder-3", 1_240_757),
+        ("z5-copy-storm", 902_445),
+        ("z6-ladder-extreme", 1_480_209),
     ] {
         let (_, knobs, _, _) = PROFILES
             .iter()

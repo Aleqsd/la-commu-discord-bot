@@ -362,6 +362,22 @@ unit stopped and disabled 12:29:40; delta import 0 new (the final `posted_jobs.l
 endpoint accepted 12:29:52. First interactions: `/jobbot status` 13:02:10 (31 ms CPU, cold isolate); four real
 `/jobbot post` 14:00-14:03, each posted with no issue.
 
+Deploy records (UTC). Each went ahead with `GET /admin/requests` at 0 collecting, ready and dispatching, after the
+section-1 gates passed at its commit:
+
+- 2026-11-25 21:15:47: `b85eb3d` (minor-fix rounds 2.1-2.4 with the single-read page reader), Worker version
+  `a42b1553-c437-4eb3-8b51-8eb40495e397`, replacing `284b84da` (`8815634`). Store schema v2 (six `requests` columns
+  added at the first start, which took 15 ms CPU); `wrangler.jsonc` gains `"preview_urls": false`; vars, secrets and
+  bindings unchanged. Gates: 373 tests, the long chaos sweep (300 seeds × 35 profiles), dry run (largest wasm
+  function 99,161 bytes). History 1,128 posted, 0 reserved, before and after.
+- 2026-11-26 02:56:20: `af7c93a` (rounds 2.5-2.6: one waiting busy copy per request, the stall count since the last
+  post, the rate-limit INFO line), Worker version `3678031f-5ee6-42c2-86c7-1136cb8169e9`, replacing `a42b1553`
+  (`b85eb3d`). Store schema v3 (six more `requests` columns); `wrangler.jsonc`, vars, secrets and bindings
+  unchanged. Gates: 391 tests, the long chaos sweep (300 seeds × 53 profiles), dry run (largest wasm function
+  101,904 bytes). History 1,128 posted, 0 reserved, before and after. Rollback (section 9, nothing in flight):
+  `npx wrangler rollback a42b1553-c437-4eb3-8b51-8eb40495e397` (`b85eb3d`), or
+  `npx wrangler rollback 284b84da-8dc7-4ad4-abec-a952d4986d8b` (`8815634`).
+
 ## 6. Health and monitoring
 
 - **Liveness:** UptimeRobot watches `/health`, which answers 503 when the configuration or `DISCORD_PUBLIC_KEY` does

@@ -9,9 +9,10 @@
 //! more finalizes of the request arriving (as timers, duplicates and the DLQ send them), busy
 //! copies whose sends report an error after they went out, holders killed after their `/plan`,
 //! a ladder of rising send, ack and plan-answer faults up to most deliveries failing (its top
-//! rung also with every admission spared, so that every request dispatches under it), runs
-//! that straddle midnight UTC, and dead letters dropped once their DLQ deliveries ran out. Two
-//! `post` requests with the same reference race each other: 1-4 pages on two hosts and maybe a
+//! rung also with every admission spared, so that every request dispatches under it), a Queues
+//! backlog delivering every message up to 2 or 5 minutes late, runs that straddle midnight UTC,
+//! and dead letters dropped once their DLQ deliveries ran out. Two `post` requests with the
+//! same reference race each other: 1-4 pages on two hosts and maybe a
 //! poster, or one poster with 30-49 jobs whose dispatch hands over to continuations. Admissions
 //! can run beside the queue work (their `wait_until` continuation too) and be older than they
 //! look (late summary timers).
@@ -24,10 +25,10 @@
 //! retries carry minted leases), a rate-limited give-up although a post of that request went out
 //! after its last 429, a step (an abort, a rate-limited give-up) releasing the reservation of a
 //! job that a delivery posted, a rate-limited give-up after fewer than `MAX_STALLS` rate-limit
-//! windows since the request's last post, more than `COPY_CHAINS_MAX` busy copies of a request
-//! queued or running at once, more than `DELIVERIES_10_MIN_MAX` finalize deliveries of one
-//! request (dead letters included) within 10 minutes. After the queues drain: each request
-//! closed (an open one has no
+//! windows since the request's last post, more busy copies of a request queued or running at
+//! once than the profile's bound (`COPY_CHAINS_MAX`, more under a backlog), more than
+//! `DELIVERIES_10_MIN_MAX` finalize deliveries of one request (dead letters included) within 10
+//! minutes. After the queues drain: each request closed (an open one has no
 //! message left to finish it), or undone at admission after a "not started" card (no post, no
 //! PATCH, its rate stamp and budget share released); exactly one rate stamp per admitted member;
 //! the budget of each UTC day equal to the sources of the requests admitted that day that exist,
@@ -214,6 +215,13 @@ struct Knobs {
     /// The admissions (and their `wait_until` continuations) meet no Store or Queue fault, so
     /// every request reaches its dispatch however heavy the other faults are.
     safe_admission: bool,
+    /// Every message a delivery sends (and an admission, unless `safe_admission`) is delivered
+    /// up to this long after its delay: a Queues backlog, in which a waiting copy can come back
+    /// past its grace (the round-2.6 chaos verifier's knob, drawn right after the send).
+    deliver_late_ms: u64,
+    /// The most busy copies of one request queued or running at once that a run accepts
+    /// (`COPY_CHAINS_MAX` unless the profile says more).
+    copy_bound: usize,
 }
 
 const fn base(parallel: usize, store_latency: u64) -> Knobs {
@@ -259,6 +267,8 @@ const fn base(parallel: usize, store_latency: u64) -> Knobs {
         copy_after: 0.0,
         kill_holder: 0.0,
         safe_admission: false,
+        deliver_late_ms: 0,
+        copy_bound: COPY_CHAINS_MAX,
     }
 }
 
@@ -285,7 +295,7 @@ const EVERYTHING: Knobs = Knobs {
 
 /// The profiles: name, faults, first seed, seeds in the default sweep (the handover profiles
 /// post up to 49 jobs per request, so they run fewer).
-const PROFILES: [(&str, Knobs, u64, u64); 53] = [
+static PROFILES: [(&str, Knobs, u64, u64); 55] = [
     ("calm", base(4, 300), 0, 30),
     (
         "store-faults",
@@ -1235,6 +1245,62 @@ const PROFILES: [(&str, Knobs, u64, u64); 53] = [
         1_500_000,
         4,
     ),
+    // The round-2.6 chaos verifier's backlog profiles (same knobs and first seeds, so its seeds
+    // replay): every message is delivered up to 2 or 5 minutes late, so waiting copies come back
+    // past their 60-second grace and are replaced, under the ladder's faults with every request
+    // admitted. The first never drops a dead letter (30 DLQ retries). Copies add up while the
+    // backlog lasts, then decay: the highest counts of one request queued at once seen in 15,000
+    // runs each are 20 and 37, hence bounds of their own.
+    (
+        "r6-late-copies",
+        Knobs {
+            deliver_late_ms: 120_000,
+            lost_ack: 0.2,
+            copy_after: 0.4,
+            queue_after: 0.2,
+            cont_after: 0.7,
+            plan_lost: 0.15,
+            kill_holder: 0.01,
+            rl_persist: 1.0,
+            persist_lo: 120,
+            persist_hi: 720,
+            extra_finalizes: 3,
+            extra_spread_ms: 30 * 60_000,
+            many_jobs: true,
+            concurrent: true,
+            dlq_mixed: true,
+            safe_admission: true,
+            dlq_max: 30,
+            copy_bound: 32,
+            ..base(6, 800)
+        },
+        2_180_000,
+        4,
+    ),
+    (
+        "r6-late-copies-extreme",
+        Knobs {
+            deliver_late_ms: 300_000,
+            lost_ack: 0.3,
+            copy_after: 0.6,
+            queue_after: 0.4,
+            plan_lost: 0.25,
+            cont_after: 0.9,
+            rl_persist: 1.0,
+            persist_lo: 120,
+            persist_hi: 720,
+            extra_finalizes: 2,
+            extra_spread_ms: 30 * 60_000,
+            many_jobs: true,
+            concurrent: true,
+            dlq_mixed: true,
+            safe_admission: true,
+            copy_bound: 48,
+            ..base(6, 800)
+        },
+        2_200_000,
+        4,
+    ),
 ];
 
 /// A handover that applied (`/v1/step {handover}`).
@@ -1896,7 +1962,15 @@ impl QueueApi for ChaosQueues {
         } else {
             Vec::new()
         };
+        let sent = kept.len();
         self.inner.send(queue, kept).await?;
+        if on && self.knobs.deliver_late_ms > 0 {
+            let mut pending = self.inner.pending.borrow_mut();
+            let queued = pending.len();
+            for q in pending.iter_mut().skip(queued.saturating_sub(sent)) {
+                q.due_ms += self.rng.below(self.knobs.deliver_late_ms + 1);
+            }
+        }
         for rid in firsts {
             if self.knobs.extra_finalizes > 0 {
                 let n = 1 + self.rng.below(self.knobs.extra_finalizes);
@@ -2583,7 +2657,9 @@ const MAX_STALLS: u32 = la_commu_core::flow::finalize_post::MAX_STALLS as u32;
 /// the copies of a request kept open grew geometrically (thousands queued; the fault ladder
 /// reached 883 at `9d04f6f`). The bound leaves room above the highest count seen so far (17,
 /// `z6-ladder-extreme-admitted` 1507407, in 15,000 runs of each ladder rung), which is a
-/// measurement, not a limit: it rises slowly with more runs and higher fault rates.
+/// measurement, not a limit: it rises slowly with more runs and higher fault rates. It holds
+/// while deliveries are timely: a copy that comes back late past its grace is replaced, so a
+/// Queues backlog adds copies while it lasts (the backlog profiles have bounds of their own).
 const COPY_CHAINS_MAX: usize = 24;
 /// The most finalize deliveries of one request (dead letters included) within 10 minutes. The
 /// copies stay few, a dead letter spared under a live lease gets no retry while the waiting
@@ -3312,9 +3388,10 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
     // copies of a request kept open by faults grew geometrically).
     let copies_max = trace.copies_live.values().copied().max().unwrap_or(0);
     for (rid, n) in &trace.copies_live {
-        if *n > COPY_CHAINS_MAX {
+        if *n > knobs.copy_bound {
             anomalies.push(format!(
-                "request {rid} had {n} busy copies queued or running at once (bound {COPY_CHAINS_MAX})"
+                "request {rid} had {n} busy copies queued or running at once (bound {})",
+                knobs.copy_bound
             ));
         }
     }

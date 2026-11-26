@@ -80,6 +80,14 @@ fn minted_lease(lease: &str) -> bool {
         || lease.starts_with(RETRY_LEASE_PREFIX)
 }
 
+/// A lease that is a finalize's own message id: the finalize was sent without a lease (when its
+/// request became ready, by a timer, by a dead timer's DLQ consumer, or by an older version),
+/// and its dead letter names the lease only if Queues kept the id. The other leases are minted,
+/// or the interim message's `timer:{id}`.
+fn message_id_lease(lease: &str) -> bool {
+    !minted_lease(lease) && !lease.starts_with("timer:")
+}
+
 /// The answers recorded per dead letter in `dlq_last`, one line `{answer} {message id}` each.
 const LETTER_RETRY: &str = "retry";
 const LETTER_GAVE_UP: &str = "gave_up";
@@ -200,7 +208,10 @@ const SCHEMA: [&str; 10] = [
 ///   timer's or a duplicate finalize, or one of an older version) is not recognised by a dead
 ///   letter with a new id: then the retries are not covered, and the first one sends the next
 ///   waiting copy. A busy finalize without a lease always sends one: those come from events
-///   that do not multiply.
+///   that do not multiply. A dead letter without a lease while such a finalize holds the
+///   request (under its message id) may be that holder's own under a new id, and its death
+///   would leave the request to that letter alone if the sender's dead letter was dropped: at
+///   its first delivery it gives the record up too, and keeps its retry.
 pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 12] = [
     ("lease_prev", "TEXT"),
     ("dlq_last", "TEXT"),
@@ -1930,6 +1941,14 @@ impl<S: Sql> Store<S> {
     ///   expires. While the request's waiting copy covers a retry (`copy_covers_a_retry`), that
     ///   try is the waiting copy's: it looks at the request again and takes it over once the
     ///   lease expires, and a retry would end at its `/plan` without a copy, so none is sent.
+    ///   Not so for a letter without a lease while the live lease is a message id: it may be
+    ///   that holder's own letter under a new id, and when the waiting copy was never sent and
+    ///   its sender's dead letter was dropped, it is the request's last message. At its first
+    ///   delivery it gives the record up and keeps its retry, as a letter of the copy or its
+    ///   sender does; delivered again, it is judged as any spared letter (a copy recorded since
+    ///   then covers the retry it would send). A minted lease's holder is recognised by its
+    ///   letter, and the letters that multiplied (busy copies', retries') all carry minted
+    ///   leases.
     /// - Nobody holds a live lease: the letter is counted.
     ///
     /// The first counted letter of a request gets one more try; the next one closes the
@@ -1970,9 +1989,10 @@ impl<S: Sql> Store<S> {
         // The letter of the request's waiting copy or of the finalize that sent it.
         let names_copy = letter.is_some()
             && (r.copy_lease.as_deref() == letter || r.copy_prev.as_deref() == letter);
-        // A spared letter's one more try is the waiting copy's while it covers a retry.
-        let spared_try = |r: &RequestRow| -> R<DlqResponse> {
-            if !names_copy && r.copy_covers_a_retry(now) {
+        // A spared letter's one more try is the waiting copy's while it covers a retry, unless
+        // the letter gives that copy up.
+        let spared_try = |r: &RequestRow, gives_copy_up: bool| -> R<DlqResponse> {
+            if !gives_copy_up && r.copy_covers_a_retry(now) {
                 Ok(DlqResponse {
                     action: "none".to_string(),
                     ..DlqResponse::default()
@@ -1990,7 +2010,7 @@ impl<S: Sql> Store<S> {
             match recorded_letter(r.dlq_last.as_deref(), own) {
                 Some(answer) if answer == LETTER_GAVE_UP => return Ok(gave_up),
                 Some(answer) if answer == LETTER_SPARED && !r.closed() && r.live_lease(now) => {
-                    return spared_try(&r)
+                    return spared_try(&r, names_copy)
                 }
                 Some(_) if !r.closed() => return self.retry_letter(),
                 _ => {}
@@ -2006,10 +2026,17 @@ impl<S: Sql> Store<S> {
             }
         };
         let held = letter.is_some() && r.lease_id.as_deref() == letter;
+        // A letter without a lease that does not hold the live lease of a finalize sent
+        // without one (a message id): it may be that holder's own, under a new id.
+        let maybe_holder = req.lease.is_none()
+            && !held
+            && r.live_lease(now)
+            && r.lease_id.as_deref().is_some_and(message_id_lease);
+        let gives_copy_up = names_copy || maybe_holder;
         // The request's waiting copy died, or the finalize that sent it (its send may have
-        // failed): that copy may never come back, so the record goes, and the next busy
-        // finalize (this letter's retry, for one) sends a copy again.
-        if names_copy {
+        // failed), or maybe the holder: that copy may never come back, so the record goes, and
+        // the next busy finalize (this letter's retry, for one) sends a copy again.
+        if gives_copy_up {
             self.exec(
                 "UPDATE requests SET copy_lease = NULL WHERE id = ?",
                 &[req.rid.as_str().into()],
@@ -2041,7 +2068,7 @@ impl<S: Sql> Store<S> {
                 "UPDATE requests SET dlq_last = COALESCE(?, dlq_last) WHERE id = ?",
                 &[record(LETTER_SPARED), req.rid.as_str().into()],
             )?;
-            return spared_try(&r);
+            return spared_try(&r, gives_copy_up);
         }
         if r.dlq_finalizes == 0 {
             self.exec(

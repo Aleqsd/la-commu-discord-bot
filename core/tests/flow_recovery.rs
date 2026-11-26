@@ -745,6 +745,119 @@ fn a_dead_waiting_copy_leaves_the_wait_to_its_retry() {
     assert_eq!(summary["fields"][0]["value"], "2");
 }
 
+/// Delivers what is due up to `until` while `holder` lives: its step renews the lease every
+/// minute (`renew_at`), and once more at `until`.
+fn run_holder_until(w: &World, id: &str, holder: &str, until: u64, renew_at: &mut u64) {
+    loop {
+        let due = w.queues.pending.borrow().iter().map(|q| q.due_ms).min();
+        if due.is_some_and(|d| d <= *renew_at && d <= until) {
+            w.step().unwrap();
+        } else if *renew_at <= until {
+            w.clock.set((*renew_at).max(w.clock.now()));
+            renew(w, id, holder);
+            *renew_at += 60_000;
+        } else {
+            w.clock.set(until.max(w.clock.now()));
+            renew(w, id, holder);
+            return;
+        }
+    }
+}
+
+/// When the next queued message is due.
+fn next_due(w: &World) -> u64 {
+    w.queues
+        .pending
+        .borrow()
+        .iter()
+        .map(|q| q.due_ms)
+        .min()
+        .expect("a queued message")
+}
+
+#[test]
+fn an_unmatched_holder_letter_gives_up_a_copy_whose_sender_letter_was_dropped() {
+    // F6 step 1 + F10: the holder, a finalize sent without a lease, dispatches under its
+    // message id past its 13-minute timer. A duplicate finalize sends the waiting copy; that
+    // copy, back while the holder lives, is told five times to send the next one, every send
+    // fails before it goes out, and its dead letter's three DLQ deliveries fail before the
+    // Store applies them (Queues drops it): the record names a copy that was never sent. Then
+    // the holder dies, and its dead letter comes with a new id. Spared under the holder's own
+    // live lease, it got no retry while the record covered one, and the request stayed
+    // dispatching with nothing queued until the 48 h GC (the round-2.6 regression verifier's
+    // probe; one dropped dead letter). A letter without a lease while the lease is a message id
+    // may be that holder's own: it gives the record up and keeps its retry, which takes the
+    // request over once the lease expired.
+    let w = World::new();
+    let id = held_request(&w, "holder");
+    let t0 = w.clock.now();
+    let mut renew_at = t0 + 60_000;
+    run_holder_until(&w, &id, "holder", t0 + 14 * 60_000, &mut renew_at);
+    assert!(w.queues.pending.borrow().is_empty());
+    w.queues.pending.borrow_mut().push_back(Queued {
+        queue: QueueName::Dispatch,
+        body: Message::finalize(&id).outgoing(0).body,
+        due_ms: w.clock.now(),
+        id: "dup-0".into(),
+        attempts: 0,
+        dlq: false,
+    });
+    let (q, d) = w.step().unwrap();
+    assert_eq!((q.id.as_str(), d), ("dup-0", Disposition::Ack));
+    let sender = last_sent_lease(&w);
+    let carries = format!("\"lease\":\"{sender}\"");
+    // The copy's sends fail before they go out: it dies after five deliveries, each of which
+    // recorded a new waiting copy.
+    w.queues.fail_next.set(1_000);
+    while !w.queues.pending.borrow().iter().any(|q| q.dlq) {
+        run_holder_until(&w, &id, "holder", next_due(&w) - 1, &mut renew_at);
+        let (q, d) = w.step().unwrap();
+        assert!(q.body.contains(&carries), "{}", q.body);
+        assert!(matches!(d, Disposition::Retry { .. }), "{d:?}");
+    }
+    // Its dead letter's three DLQ deliveries fail before the Store applies them: dropped.
+    for _ in 0..3 {
+        w.store.fail.borrow_mut().push("dlq".into());
+    }
+    while !w.queues.pending.borrow().is_empty() {
+        run_holder_until(&w, &id, "holder", next_due(&w) - 1, &mut renew_at);
+        let (q, _) = w.step().unwrap();
+        assert!(q.dlq && q.body.contains(&carries), "{}", q.body);
+    }
+    w.queues.fail_next.set(0);
+    let record = w.store.query(&format!(
+        "SELECT copy_lease, copy_prev FROM requests WHERE id = '{id}'"
+    ));
+    assert_eq!(record[0][1].as_str(), Some(sender.as_str()));
+    assert!(record[0][0].as_str().is_some_and(|c| c != sender));
+    // The holder dies 10 s later; its dead letter comes with a new id.
+    let dies = w.clock.now() + 10_000;
+    run_holder_until(&w, &id, "holder", dies, &mut renew_at);
+    w.queues.pending.borrow_mut().push_back(Queued {
+        queue: QueueName::Dispatch,
+        body: Message::finalize(&id).outgoing(0).body,
+        due_ms: dies,
+        id: "holder-dlq".into(),
+        attempts: 0,
+        dlq: true,
+    });
+    let (letter, d) = w.step().unwrap();
+    assert!(letter.dlq);
+    assert_eq!(d, Disposition::Ack);
+    assert!(
+        !w.queues.pending.borrow().is_empty(),
+        "the holder's letter left nothing queued"
+    );
+    // Its retry waits for the dead holder's lease, then posts both jobs; the interaction token
+    // has expired by then, so the summary is only logged.
+    w.drain();
+    assert_eq!(w.state(&id), "closed");
+    assert_eq!(w.discord.posts("1").len(), 2);
+    assert!(w.logs.contains(&format!(
+        "🧾 Summary for interaction {id} not delivered: posted=2 issues=0"
+    )));
+}
+
 #[test]
 fn dead_busy_copies_with_new_ids_leave_a_live_dispatch_alone() {
     // F10 + F6: while a long dispatch holds the lease (Discord asks for 70 s after every post),

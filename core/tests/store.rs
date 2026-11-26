@@ -4014,6 +4014,110 @@ fn a_spared_dead_letter_gets_no_retry_while_the_waiting_copy_covers_one() {
 }
 
 #[test]
+fn a_lease_less_letter_under_a_message_id_lease_gives_the_waiting_copy_up() {
+    // F10 + F6 step 1: a holder sent without a lease dispatches under its message id, so its
+    // dead letter, given a new id by Queues, matches nothing and is spared under the holder's
+    // own live lease. While the waiting copy covered a retry it got none, so when that copy had
+    // never been sent and its sender's dead letter was dropped, nothing was left to finish the
+    // request (the round-2.6 regression verifier's probe). A letter without a lease while the
+    // lease is a message id may be that holder's: it gives the record up and gets its retry,
+    // which (busy) sends the next waiting copy. Delivered again, it is judged as any spared
+    // letter: a retry while no copy waits, none once a copy recorded since covers one. Under a
+    // minted lease, whose holder's own letter names it, such a letter is another finalize's:
+    // it still gets none while the copy covers a retry.
+    let copy_of = |answer: &Value| -> String {
+        assert_eq!(answer["status"], "busy", "{answer}");
+        assert!(answer.get("covered").is_none(), "{answer}");
+        answer["lease"].as_str().expect("a copy").to_string()
+    };
+    let covered = |answer: &Value| {
+        assert_eq!(answer["status"], "busy", "{answer}");
+        assert_eq!(answer["covered"], true, "{answer}");
+    };
+    let retried = |answer: &Value| {
+        assert_eq!(answer["action"], "finalize", "{answer}");
+        let lease = answer["lease"].as_str().expect("a retry lease");
+        assert!(lease.starts_with("retry-"), "{lease}");
+    };
+    let nothing = |answer: &Value| {
+        assert_eq!(answer["action"], "none", "{answer}");
+        assert!(answer.get("lease").is_none(), "{answer}");
+        assert_ne!(answer["gave_up"], true, "{answer}");
+    };
+    let minted = |store: &Store<Sqlite>| {
+        int(
+            store,
+            "SELECT CAST(v AS INTEGER) FROM meta WHERE k = 'lease_seq'",
+        )
+    };
+    let store = new_store();
+    ready_request(&store, "891", json!([{}, {}]), T);
+    plan(&store, "891", "msg-1", T);
+    let w = copy_of(&plan_as(&store, "891", "copy-500", true, T + 1_000));
+    assert_eq!(
+        waiting_copy(&store, "891"),
+        (Some(w), Some("copy-500".into()), T + 61_000)
+    );
+    // msg-1 dies, and its letter comes with a new id: spared, not counted, and its retry kept.
+    retried(&dead_letter_answer(
+        &store,
+        "891",
+        None,
+        "msg-1-dlq",
+        T + 2_000,
+    ));
+    assert_eq!(waiting_copy(&store, "891").0, None);
+    assert_eq!(
+        text(&store, "SELECT dlq_last FROM requests WHERE id = '891'"),
+        "spared msg-1-dlq"
+    );
+    assert_eq!(
+        int(
+            &store,
+            "SELECT dlq_finalizes FROM requests WHERE id = '891'"
+        ),
+        0
+    );
+    // The same letter delivered again before anything else ran (its answer lost, or its
+    // retry's send failed): no copy waits, so it gets a retry again.
+    retried(&dead_letter_answer(
+        &store,
+        "891",
+        None,
+        "msg-1-dlq",
+        T + 17_000,
+    ));
+    // A retry, busy, sends the next waiting copy, which covers the next retries.
+    let next = copy_of(&plan_as(&store, "891", "retry-70", true, T + 18_000));
+    assert_eq!(
+        waiting_copy(&store, "891"),
+        (Some(next.clone()), Some("retry-70".into()), T + 78_000)
+    );
+    // The letter once more: its try is that copy's now, and the record stays.
+    let before = minted(&store);
+    nothing(&dead_letter_answer(
+        &store,
+        "891",
+        None,
+        "msg-1-dlq",
+        T + 32_000,
+    ));
+    assert_eq!(minted(&store), before);
+    assert_eq!(waiting_copy(&store, "891").0, Some(next));
+    covered(&plan_as(&store, "891", "retry-71", true, T + 33_000));
+
+    // A minted lease holds the request (here a retry's): a letter without a lease is not the
+    // holder's, and gets none while the waiting copy covers a retry.
+    ready_request(&store, "892", json!([{}, {}]), T);
+    plan(&store, "892", "retry-80", T);
+    let w2 = copy_of(&plan_as(&store, "892", "copy-600", true, T + 1_000));
+    let before = minted(&store);
+    nothing(&dead_letter_answer(&store, "892", None, "msg-2", T + 2_000));
+    assert_eq!(minted(&store), before);
+    assert_eq!(waiting_copy(&store, "892").0, Some(w2));
+}
+
+#[test]
 fn a_sender_that_takes_the_request_over_gives_its_waiting_copy_up() {
     // F6 step 1: a busy copy, 10 s before the holder's lease ends, is told to send the waiting
     // copy and dies before it sends it; the holder dies too. Delivered again once the lease

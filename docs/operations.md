@@ -89,24 +89,24 @@ The parity check and the golden vectors expect these differences (design 8.4); a
 What the bot accepts under faults (Store answers lost, invocations killed). `core/tests/chaos.rs` counts the first,
 the dropped dead letters, the failed admission undos and the DLQ give-ups below, and flags anything else:
 
-- **A job posted but never committed can be posted again after 15 minutes.** A delivery that posted a job and
-  died before recording it (a kill, or a Store call that failed before it applied) leaves the job's reservation;
-  its redelivery posts it again under the same nonce (Discord keeps one message) and records it. If two deliveries
-  in a row die at that job, the third skips it as poison (`🧨 Skipped job {seq} of request {id} after 2 crashed
-  deliveries`, "Couldn't post a job from …" in the summary) and keeps the reservation, which stops other requests
-  for 15 minutes only. A request finalized later (typically at its 2-hour hard stop, after a lost source) can then
-  post the job a second time. The same happens when the DLQ gives the request up before that job was recorded.
-  The `safety-nets` chaos profile (lost source messages, crashing timers, 2 % Store faults, kills) sees it in 2 runs
-  of 3,000, and the profiles with heavy faults and dead letters under new ids in 2 (`heavy-lost+new-ids`) and 3
-  (`everything-max`) of 3,000; the profiles whose dispatches stay open for hours between long 429s, with deliveries
-  killed right after a post, in 13 (`x4-intermittent`), 12 (`x4-everything`), 6 (`x4-intermittent-high`) and 1
-  (`x4-heavy-copies`) of 3,000; other profiles never did. Not fixed, because each remedy costs more than it saves:
-  keeping such a reservation fresh longer (24 h, or while its request is open) gives false "already posted" notes
-  for jobs that were not posted, beyond the 15 minutes the design accepts;
-  counting a crash only when the dead delivery had reserved the job makes a deterministic crash before the first
-  reservation of a chunk loop until the DLQ closes the request without a summary, instead of skipping one job; and
-  recording a failed delivery as clean (so that it never counts) keeps re-posting the job under its nonce for as
-  long as the Store fails, past Discord's few-minute nonce window.
+- **A job posted but never committed can be posted again after 15 minutes.** A delivery that posted a job and died
+  before recording it (a kill, or a Store call that failed before it applied) leaves the job's reservation; its
+  redelivery posts it again under the same nonce (Discord keeps one message) and records it. If two deliveries in a
+  row die at that job, the third skips it as poison (`🧨 Skipped job {seq} of request {id} after 2 crashed deliveries`,
+  "Couldn't post a job from …" in the summary) and keeps the reservation, which stops other requests for 15 minutes
+  only. A request finalized later (typically at its 2-hour hard stop, after a lost source) can then post the job a
+  second time. The same happens when the DLQ gives the request up before that job was recorded. The `safety-nets`
+  chaos profile (lost source messages, crashing timers, 2 % Store faults, kills) sees it in 2 runs of 3,000, and the
+  profiles with heavy faults and dead letters under new ids in 2 (`heavy-lost+new-ids`) and 2 (`everything-max`) of
+  3,000; the profiles whose dispatches stay open for hours between long 429s, with deliveries killed right after a
+  post, in 11 (`x4-intermittent`), 11 (`x4-everything`), 7 (`x4-intermittent-high`), 1 (`x4-heavy-copies`) and 1
+  (`z5-holder-dies`, holders also killed after their plan) of 3,000; other profiles never did. Not fixed, because each
+  remedy costs more than it saves: keeping such a reservation fresh longer (24 h, or while its request is open) gives
+  false "already posted" notes for jobs that were not posted, beyond the 15 minutes the design accepts; counting a
+  crash only when the dead delivery had reserved the job makes a deterministic crash before the first reservation of a
+  chunk loop until the DLQ closes the request without a summary, instead of skipping one job; and recording a failed
+  delivery as clean (so that it never counts) keeps re-posting the job under its nonce for as long as the Store fails,
+  past Discord's few-minute nonce window.
 - **Lost Store answers count as crashed chunks.** The Store cannot tell a delivery that died from one that lost
   the `/plan` or `/step` answer; two such at one job make it poison although it was never posted (it is reported
   as "Couldn't post a job from …" and can be re-posted with `/jobbot post`), and one such at the job where a
@@ -147,49 +147,53 @@ the dropped dead letters, the failed admission undos and the DLQ give-ups below,
   kept ids the chaos profiles never see a request held that way for more than 49 s outside a Store outage (during
   one, nothing can take the lease back until the Store answers again).
 - **The DLQ closes a dispatch whose finalizes keep dying at one job, without a summary.** A dead finalize gets one
-  more try; a second one with no job recorded in between closes the request (`🪦 Gave up`): the jobs not posted yet
-  are dropped and the user gets no summary. A job recorded (posted or reported) starts the count again, so a
-  dispatch that keeps moving on, however slowly, is never given up; since the dispatch moves on at most once per
-  job, finalizes that keep dying still end it. Only heavy faults or Store outages get there. Runs with such a
-  give-up per 1,000 chaos runs (jobs left unposted per 1,000 runs in brackets; 3,000 runs each): `new-ids+deaths`
-  119 (1,932), `heavy-lost+new-ids` 66 (1,125), `handover+heavy` 67 (1,183), `r3-fork+new-ids` 110 (1,899),
-  `everything-max` 9 (146), `rl-storm+new-ids` 3 (35), Store outages of 30-150 s: `outage-lost` 14 (257),
-  `r3-outage+new-ids` 36 (734), `outage` 0.3 (15); `r3-died-storm+new-ids` 0.3 (9), `v-rl-storm-bulk` 0.7 (9); and
-  with persistent or intermittent long 429s keeping a dispatch open for many windows under heavy faults,
-  `x4-persist-takeback` 225 (4,991: a quarter of the acks and a tenth of the step answers lost, nearly every
-  continuation's send reporting an error), `x4-heavy-copies` 174 (2,815), `x4-persist-any-heavy` 72 (1,643),
-  `x4-everything` 41 (717), `x4-persist-dlq` 15 (332), `x4-intermittent-short` 13 (215). None follows a job
-  recorded since the request's count started. The rate-limited dispatches of those last profiles stay open for
-  their windows (about 5 times `retry_after` or more, past the 15-minute interaction token), so their summary would
-  not reach the user either. The answers to the dead letters that counted are kept while the request is open; of the
-  others (spared, released), the latest 8: such a letter delivered again after 8 newer dead letters of its request
-  (within the DLQ's 15-second retries of it) is judged again.
-- **Busy copies are bounded, not single; deliveries grow with the fault rates, not with time.** A finalize that
-  finds its request held by another one sends a copy of itself to look again later; every such copy, and every busy
-  delivery that came back (a lost ack, a send that reported an error after it went out, a kill after the send),
-  used to add a chain of copies polling while the holder lived, so the copies of a request kept open by faults grew
-  geometrically (`b85eb3d`: up to the chaos harness's stop at 40,000 deliveries in about 2 hours). The Store keeps
-  one copy waiting per request (`copy_lease`, due within a minute): another busy copy, a continuation that finds its
-  handover taken back, or a dead letter's retry acks without a copy while it is due, and a dead letter spared under
-  a live lease gets no retry then (its retry would only wait). The only busy finalizes that send a copy, which
-  becomes the waiting one, are the waiting copy itself and its sender delivered again (five deliveries at most), a
-  finalize without a lease (a timer's, a duplicate: a few per request), the first retry after a sender without a
-  lease (its dead letter may come with a new id, and the copy may never have been sent), and the first finalize
-  once the waiting copy is late by more than a minute; each copy they replace ends at its next delivery. `9d04f6f`
-  still sent a copy for every delivery of a retry and a retry for every delivery of a dead letter: the round-2.5
-  chaos verifier's fault ladder (`z5-ladder-2` to `-4`: lost acks, sends reporting an error after they went out and
-  lost plan answers at 3-5 times the other profiles' rates) reached 59, 327 and 883 copies of one request queued at
-  once and 27,310 deliveries in a run, and the ladder's top rung (`z6-ladder-extreme`: six in ten acks and plan
-  answers lost, nearly every send reporting an error) still multiplied retries through the DLQ after the first fix
-  (4,496 deliveries of one request within 10 minutes). Measured now, 3,000 runs of each of the 52 profiles: at most
-  16 copies of one request queued at once (`z5-ladder-4`; 8 in the profiles before the ladder), at most 454
-  finalize deliveries of one request within 10 minutes (`z6-ladder-extreme`; 153 before the ladder), at most 1,566
-  deliveries in a run (`z5-ladder-4`; 677 before the ladder, `x4-intermittent-high`, open for hours between 2-7
-  minute 429s). What stays is the cost of the faults themselves: each message can be delivered five times and each
-  dead letter three, so a request kept open for long under heavy faults makes hundreds of deliveries (queue
-  operations of the Free plan). A request whose waiting copy is lost (its message and its three DLQ deliveries all
-  failed) while its holder dies with its dead letter dropped too waits for its 13-minute timer, or the 48 h GC: two
-  dropped dead letters.
+  more try; a second one with no job recorded in between closes the request (`🪦 Gave up`): the jobs not posted yet are
+  dropped and the user gets no summary. A job recorded (posted or reported) starts the count again, so a dispatch that
+  keeps moving on, however slowly, is never given up; since the dispatch moves on at most once per job, finalizes that
+  keep dying still end it. Only heavy faults or Store outages get there. Runs with such a give-up per 1,000 chaos runs
+  (jobs left unposted per 1,000 runs in brackets; 3,000 runs each): `new-ids+deaths` 116 (1,864), `heavy-lost+new-ids`
+  63 (1,040), `handover+heavy` 65 (1,154), `r3-fork+new-ids` 100 (1,534), `everything-max` 10 (197),
+  `rl-storm+new-ids` 4 (37), Store outages of 30-150 s: `outage-lost` 14 (257), `r3-outage+new-ids` 34 (686), `outage`
+  0.3 (15); `r3-died-storm+new-ids`, `r3-died-hunt`, `rl-persist+bulk` and `x4-intermittent-high` 0.3 (5-10),
+  `v-rl-storm-bulk` 0.7 (9); with persistent or intermittent long 429s keeping a dispatch open for many windows under
+  heavy faults, `x4-persist-takeback` 222 (4,865: a quarter of the acks and a tenth of the step answers lost, nearly
+  every continuation's send reporting an error), `x4-heavy-copies` 174 (2,940), `x4-persist-any-heavy` 64 (1,497),
+  `x4-everything` 42 (741), `x4-persist-dlq` 17 (369), `x4-intermittent-short` 13 (180); and on the fault ladder of
+  the busy-copy residual (below), `z5-copy-storm` 264 (5,622), `z5-ladder-2` 177 (3,750), `z5-ladder-3` 179 (3,679),
+  `z5-ladder-4` 163 (3,425), `z5-holder-dies` 46 (775), `z5-dlq-resend` 15 (328), `z6-ladder-extreme` 11 (219: nearly
+  all its requests are undone at admission) and `z6-ladder-extreme-admitted` 889 (27,650: the same faults with every
+  request admitted, under which few dispatches get far). None follows a job recorded since the request's count
+  started. The rate-limited dispatches of those last profiles stay open for their windows (about 5 times `retry_after`
+  or more, past the 15-minute interaction token), so their summary would not reach the user either. The answers to the
+  dead letters that counted are kept while the request is open; of the others (spared, released), the latest 8: such a
+  letter delivered again after 8 newer dead letters of its request (within the DLQ's 15-second retries of it) is
+  judged again.
+- **Busy copies are bounded, not single; deliveries grow with the fault rates, not with time.** A finalize that finds
+  its request held by another one sends a copy of itself to look again later; every such copy, and every busy delivery
+  that came back (a lost ack, a send that reported an error after it went out, a kill after the send), used to add a
+  chain of copies polling while the holder lived, so the copies of a request kept open by faults grew geometrically
+  (`b85eb3d`: up to the chaos harness's stop at 40,000 deliveries in about 2 hours). The Store keeps one copy waiting
+  per request (`copy_lease`, due within a minute): another busy copy, a continuation that finds its handover taken
+  back, or a dead letter's retry acks without a copy while it is due, and a dead letter spared under a live lease gets
+  no retry then (its retry would only wait). The only busy finalizes that send a copy, which becomes the waiting one,
+  are the waiting copy itself and its sender delivered again (five deliveries at most), a finalize without a lease (a
+  timer's, a duplicate: a few per request), the first retry after a sender without a lease (its dead letter may come
+  with a new id, and the copy may never have been sent), and the first finalize once the waiting copy is late by more
+  than a minute; each copy they replace ends at its next delivery. `9d04f6f` still sent a copy for every delivery of a
+  retry and a retry for every delivery of a dead letter: the round-2.5 chaos verifier's fault ladder (`z5-ladder-2` to
+  `-4`: lost acks, sends reporting an error after they went out and lost plan answers at 3-5 times the other profiles'
+  rates) reached 59, 327 and 883 copies of one request queued at once and 27,310 deliveries in a run, and the ladder's
+  top rung (`z6-ladder-extreme`: six in ten acks and plan answers lost, nearly every send reporting an error) still
+  multiplied retries through the DLQ after the first fix (4,496 deliveries of one request within 10 minutes; with
+  every request admitted, `z6-ladder-extreme-admitted`, 152 of 300 runs over 1,000). Measured now, 3,000 runs of each
+  of the 53 profiles: at most 16 copies of one request queued at once (`z5-ladder-4`; 8 in the profiles before the
+  ladder), at most 524 finalize deliveries of one request within 10 minutes (`z6-ladder-extreme-admitted`; 153 before
+  the ladder), at most 2,612 deliveries in a run (the same profile; 677 before the ladder, `x4-intermittent-high`,
+  open for hours between 2-7 minute 429s). What stays is the cost of the faults themselves: each message can be
+  delivered five times and each dead letter three, so a request kept open for long under heavy faults makes hundreds
+  of deliveries (queue operations of the Free plan). A request whose waiting copy is lost (its message and its three
+  DLQ deliveries all failed) while its holder dies with its dead letter dropped too waits for its 13-minute timer, or
+  the 48 h GC: two dropped dead letters.
 - **A dead letter delivered again across the deploy can find its answer gone.** `b85eb3d` kept the answers to the
   latest 8 dead letters of a request, so a dispatch with more counted retries than that lost the first ones; this
   version keeps every counted answer, but cannot restore one `b85eb3d` already dropped: such a letter, delivered

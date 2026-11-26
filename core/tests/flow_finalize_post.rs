@@ -527,6 +527,69 @@ fn a_rate_limited_continuation_is_logged_at_info() {
 }
 
 #[test]
+fn a_rate_limited_dispatch_gives_up_six_windows_after_a_line_with_none_counted() {
+    // The runbook's check for a live dispatching request reads the INFO line `⏳ Request {id}
+    // waits {s}s for Discord's rate limit ({n}/5)`: the continuation comes back `s` seconds
+    // later, and the dispatch gives up when the continuation sent after the fifth counted
+    // window comes back, without posting. So after a line with `n`, a dispatch that keeps
+    // meeting the 429 gives up 6 - n windows later (the runbook said 5 - n, one short). Here
+    // the first post goes out and every later one gets a 120 s 429.
+    let w = World::new();
+    w.discord.script(
+        HttpMethod::Post,
+        "/channels/1/messages",
+        vec![
+            discord_json(200, json!({"id": "1", "channel_id": "1"})),
+            long_429(120.0),
+            long_429(120.0),
+            long_429(120.0),
+            long_429(120.0),
+            long_429(120.0),
+            long_429(120.0),
+        ],
+    );
+    w.openai.push(openai_jobs(json!([
+        job("A", "art"),
+        job("B", "art"),
+        job("C", "art")
+    ])));
+    let (id, _) = w.post(&format!("image: {POSTER}"));
+    let waits = |w: &World| -> Vec<String> {
+        w.logs
+            .at(Level::Info)
+            .into_iter()
+            .filter(|l| l.contains("for Discord's rate limit"))
+            .collect()
+    };
+    let mut lines: Vec<(u64, String)> = Vec::new();
+    let mut deliveries = 0;
+    while w.state(&id) != "closed" {
+        w.step().expect("a message while the request is open");
+        for line in waits(&w).into_iter().skip(lines.len()) {
+            lines.push((w.clock.now(), line));
+        }
+        deliveries += 1;
+        assert!(deliveries < 100, "message loop");
+    }
+    let closed_at = w.clock.now();
+    assert_eq!(lines.len(), 6, "{lines:?}");
+    for (n, (at, line)) in lines.iter().enumerate() {
+        assert_eq!(
+            *line,
+            format!("⏳ Request {id} waits 120s for Discord's rate limit ({n}/{MAX_STALLS})")
+        );
+        let windows = (closed_at - at) as f64 / 120_000.0;
+        assert!(
+            (windows - (6 - n) as f64).abs() < 0.05,
+            "the give-up came {windows} windows after the line with {n}"
+        );
+    }
+    assert_eq!(summary(&w)["fields"][0]["value"], "1");
+    assert!(notes(&summary(&w))
+        .contains("Discord kept rate-limiting the bot; 2 job(s) were not posted."));
+}
+
+#[test]
 fn stalls_give_up_with_str_n13() {
     // F6 step 4: after 5 continuations without a post, the rest is reported, not posted.
     let w = World::new();

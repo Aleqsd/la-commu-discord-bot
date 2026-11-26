@@ -374,7 +374,7 @@ endpoint accepted 12:29:52. First interactions: `/jobbot status` 13:02:10 (31 ms
   | WARNING | `📊 Daily capacity reached ({meter})` |
   | WARNING | `⚠️ Transient error in {what} for request {rid}: {e}; retrying in 15s` |
   | WARNING | `⚠️ Cannot process message {id} on {queue} while the configuration is invalid; retrying in {s}s` |
-  | INFO | `⏳ Request {id} waits {s}s for Discord's rate limit ({n}/5)`: a long 429 stopped the dispatch, and its continuation comes back in `s` seconds (Discord's `retry_after`, at most 24 h); `n` is the rate-limit windows counted since the request's last post (0 when this chunk posted), and the dispatch gives up at the fifth. Logged once the continuation is queued: a dispatch waiting out a rate limit is never silent at INFO |
+  | INFO | `⏳ Request {id} waits {s}s for Discord's rate limit ({n}/5)`: a long 429 stopped the dispatch, and its continuation comes back in `s` seconds (Discord's `retry_after`, at most 24 h); `n` is the rate-limit windows counted since the request's last post (0 when this chunk posted). The continuation sent after the fifth gives up when it comes back, without posting: a dispatch that keeps meeting the 429 gives up `6 - n` windows after the line. Logged once the continuation is queued: a dispatch waiting out a rate limit is never silent at INFO |
   | DEBUG | `⏳ Request {id} is being finalized elsewhere; checking again in {s}s` (a second finalize waits in a new message, so it never uses up its retries), `⏳ Request {id} is being finalized elsewhere; another waiting copy checks again` (a busy copy that ends: the request's waiting copy looks again) |
   | DEBUG | `📨 Re-sending {n} claimed source(s) and the finalize of request {id}` (a redelivery after a failed hand-off) |
   | ERROR | `🔌 Discord refused the bot ({status}); no more calls in this dispatch` |
@@ -434,9 +434,10 @@ request carried across can be finished on facts the other version never recorded
    interaction {id}` and no `🪦 Gave up on request {id}` yet. Then read the latest lines that name it, in Workers
    Logs or `npm run tail` (LOG_LEVEL is INFO, so DEBUG lines such as `⏳ … is being finalized elsewhere` never show):
    - `⏳ Request {id} waits {s}s for Discord's rate limit ({n}/5)`: the dispatch waits out a rate limit; its
-     continuation is due `s` seconds after that line. Wait until then, and look again. The dispatch gives up at the
-     fifth rate-limit window without a post (`n` counts them), so this ends within about `5 - n` times the longest
-     `s` after the last line, a post resetting the count.
+     continuation is due `s` seconds after that line. Wait until then, and look again. `n` counts the rate-limit
+     windows without a post, and the continuation sent after the fifth gives up when it comes back, so this ends
+     within about `6 - n` times the longest `s` after the last line (6 after a `0/5` line), a post resetting the
+     count.
    - `🪦 Dead-lettered finalize for request {id}` or `⚠️ Transient error in finalize for request {id}`: a delivery
      died or failed and is being retried (15 s apart, then the DLQ); wait 10 minutes and look again.
    - `📤 Posted '{title}' to #{channel} in guild {gid}` lines carry the guild, not the id: with one request
@@ -446,7 +447,8 @@ request carried across can be finished on facts the other version never recorded
    lost its message (a dead letter dropped by Queues, "Known residuals"): nothing runs it again before the 48 h GC,
    except its 2-hour hard stop when its collection outlasted 13 minutes. Go ahead once it is 2 hours old. A dispatch
    of `b85eb3d` or older logs no `⏳ … waits` line: there, a rate-limited dispatch is silent at INFO for as long as
-   Discord's `retry_after` (up to 5 times it), so give a request that met 429s that long before treating it as lost.
+   Discord's `retry_after` (up to 6 times it: five windows, then the wait of the continuation that gives up), so
+   give a request that met 429s that long before treating it as lost.
 
 Schema v2 (`b85eb3d`) adds six columns to `requests`: `lease_prev`, `dlq_last`, `died_cursor`, then `stalls` and
 `stall_cursor` (the rate-limited handovers of a dispatch, counted at the cursor for every finalize of the request:

@@ -67,11 +67,13 @@
   beside the queue work, some across midnight UTC, Store/Queue/Discord faults incl. SQL errors mid-route, Store
   outages, lost step and DLQ answers, kills (also right after a post or a plan), lost acks, 429 storms, persistent
   and intermittent long 429s with more finalizes of the request, busy copies' sends reporting an error after they
-  went out, a ladder of rising faults up to most deliveries failing, dead letters with new or mixed ids, lost
+  went out, a ladder of rising faults up to most deliveries failing, a Queues backlog delivering every message minutes
+  late, dead letters with new or mixed ids, lost
   sources, crashing timers, dying finalizes) and must find no anomaly (it checks leases at each post, commits, nonces,
   reservations released after a post, the DLQ's give-ups, leases on the finalizes sent in reply to a finalize, stale
   rate-limit give-ups, STR-N13 counted in rate-limit windows since the last post (no livelock, no early give-up),
-  the close time of persistently rate-limited requests, busy copies of a request (at most 16 at once), finalize
+  the close time of persistently rate-limited requests, busy copies of a request (at most 24 at once, 32 and 48 under
+  the 2- and 5-minute backlogs: the highest counts seen are 17, 20 and 37), finalize
   deliveries of a request (at most 1,000 within 10 minutes), summaries,
   rate stamps, the budget of each UTC day, orphan rows, continuation leases no message carries, requests without
   progress and runs that do not end); run the long sweep (`cargo test --release

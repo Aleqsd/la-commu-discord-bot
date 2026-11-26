@@ -143,8 +143,9 @@ queue flows through a simulator, the Discord retry policies, the fetch rules) an
 CPython 3.13.2 + BeautifulSoup 4.13.5. `core/tests/chaos.rs` replays seeded runs of two racing requests (up to 49 jobs,
 handed over to continuations) under Store, Queue and Discord faults (Store outages, 429 storms, persistent and
 intermittent long 429s with more finalizes of the request arriving), killed invocations, lost acks, lost messages and
-dead letters, sends reporting an error after they went out, up to a ladder of faults where most deliveries fail,
-with admissions running beside the queue work, some across midnight UTC (`cargo test --release -p
+dead letters, sends reporting an error after they went out, up to a ladder of faults where most deliveries fail, and
+a Queues backlog delivering every message minutes late, with admissions running beside the queue work, some across
+midnight UTC (`cargo test --release -p
 la-commu-core --test chaos -- --ignored` for the long sweep). `core/tests/compat_*.rs` carry the databases and queue
 messages that the deployed versions wrote through the Store upgrade. CI (`.github/workflows/ci.yml`) runs the
 same checks on every push and pull request, without any secret.

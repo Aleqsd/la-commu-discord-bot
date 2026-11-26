@@ -3881,6 +3881,53 @@ fn a_dead_letters_retry_waits_for_a_copy_whose_sender_carried_a_lease() {
 }
 
 #[test]
+fn a_sender_that_takes_the_request_over_gives_its_waiting_copy_up() {
+    // F6 step 1: a busy copy, 10 s before the holder's lease ends, is told to send the waiting
+    // copy and dies before it sends it; the holder dies too. Delivered again once the lease
+    // expired, the sender takes the request over. The record still named the copy it never
+    // sent, so every other busy copy ended without one while the new holder ran alone, and
+    // its death with its dead letter dropped would have left the request with no message (the
+    // round-2.5 chaos verifier's probe). The sender planning gives the record up: the next busy
+    // copy sends one that waits for the new holder. Another finalize taking over keeps the
+    // record (the copy, if it went out, comes back and goes on waiting).
+    let copy_of = |answer: &Value| -> String {
+        assert_eq!(answer["status"], "busy", "{answer}");
+        assert!(answer.get("covered").is_none(), "{answer}");
+        answer["lease"].as_str().expect("a copy").to_string()
+    };
+    let store = new_store();
+    ready_request(&store, "882", json!([{}, {}]), T);
+    plan(&store, "882", "h1", T);
+    let w = copy_of(&plan_as(&store, "882", "copy-10", true, T + 170_000));
+    assert_eq!(
+        waiting_copy(&store, "882"),
+        (Some(w), Some("copy-10".into()), T + 180_000)
+    );
+    assert!(matches!(
+        plan(&store, "882", "copy-10", T + 185_000),
+        PlanResponse::Ok(_)
+    ));
+    assert_eq!(waiting_copy(&store, "882").0, None);
+    let next = copy_of(&plan_as(&store, "882", "copy-20", true, T + 200_000));
+    assert_eq!(
+        waiting_copy(&store, "882"),
+        (Some(next.clone()), Some("copy-20".into()), T + 260_000)
+    );
+    // copy-10 dies; once its lease expired, a retry takes over: the record stays, and the
+    // waiting copy, back while the retry holds the request, sends the next one.
+    assert!(matches!(
+        plan(&store, "882", "retry-30", T + 366_000),
+        PlanResponse::Ok(_)
+    ));
+    assert_eq!(waiting_copy(&store, "882").0, Some(next.clone()));
+    let after = copy_of(&plan_as(&store, "882", &next, true, T + 367_000));
+    assert_eq!(
+        waiting_copy(&store, "882"),
+        (Some(after), Some(next), T + 427_000)
+    );
+}
+
+#[test]
 fn every_retry_of_a_dead_finalize_carries_a_lease_of_its_own() {
     // F10: each `finalize` answer to a dead finalize mints a lease for the retry: released
     // (handed over), spared, counted, and the same answer again.

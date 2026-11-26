@@ -190,14 +190,16 @@ const SCHEMA: [&str; 10] = [
 ///   sends that reported an error after they went out, kills after the send, a dead letter
 ///   delivered again, which gets a retry each time): they used to multiply while the request
 ///   stayed open. The waiting copy and its sender (delivered again, its send may have failed)
-///   keep the chain; a copy late by more than [`COPY_GRACE_MS`] is replaced; the copy that
-///   plans, or dies, gives the record up, and so does a dead letter of its sender. A retry is
-///   covered only when the sender carried a minted lease: that sender's own dead letter names
-///   it whatever message id Queues gives the letter, and gives the record up, so a waiting copy
-///   that was never sent is not waited for. A sender without a lease (a timer's or a duplicate
-///   finalize, or one of an older version) is not recognised by a dead letter with a new id:
-///   then the retries are not covered, and the first one sends the next waiting copy. A busy
-///   finalize without a lease always sends one: those come from events that do not multiply.
+///   keep the chain; a copy late by more than [`COPY_GRACE_MS`] is replaced. The copy or its
+///   sender planning (the sender took the request over, maybe without ever having sent the
+///   copy), or a dead letter of either, gives the record up: the next busy finalize sends a copy
+///   again. A retry is covered only when the sender carried a minted lease: that sender's own
+///   dead letter names it whatever message id Queues gives the letter, and gives the record
+///   up, so a waiting copy that was never sent is not waited for. A sender without a lease (a
+///   timer's or a duplicate finalize, or one of an older version) is not recognised by a dead
+///   letter with a new id: then the retries are not covered, and the first one sends the next
+///   waiting copy. A busy finalize without a lease always sends one: those come from events
+///   that do not multiply.
 pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 12] = [
     ("lease_prev", "TEXT"),
     ("dlq_last", "TEXT"),
@@ -1458,14 +1460,19 @@ impl<S: Sql> Store<S> {
             r.died_cursor = r.cursor;
         }
         let crashes = r.cursor_crashes;
-        // The waiting copy that plans here no longer waits: the next busy finalize sends one.
+        // The waiting copy that plans here no longer waits, and neither does the copy of a
+        // sender that plans here: that sender came back (its delivery failed, maybe before it
+        // sent the copy) and now holds the request. Either way the record goes, and the next
+        // busy finalize sends a copy that waits for this holder; the copy, if it went out,
+        // carries the chain on when it comes first, or ends.
         self.exec(
-            "UPDATE requests SET lease_id = ?, lease_until = ?, lease_prev = NULL, state = CASE WHEN state = 'ready' THEN 'dispatching' ELSE state END, plan_open = 1, plan_cursor = cursor, cursor_crashes = ?, died_cursor = ?, copy_lease = CASE WHEN copy_lease = ? THEN NULL ELSE copy_lease END WHERE id = ?",
+            "UPDATE requests SET lease_id = ?, lease_until = ?, lease_prev = NULL, state = CASE WHEN state = 'ready' THEN 'dispatching' ELSE state END, plan_open = 1, plan_cursor = cursor, cursor_crashes = ?, died_cursor = ?, copy_lease = CASE WHEN copy_lease = ? OR copy_prev = ? THEN NULL ELSE copy_lease END WHERE id = ?",
             &[
                 req.lease_id.as_str().into(),
                 (now + LEASE_MS).into(),
                 crashes.into(),
                 r.died_cursor.into(),
+                req.lease_id.as_str().into(),
                 req.lease_id.as_str().into(),
                 req.rid.as_str().into(),
             ],

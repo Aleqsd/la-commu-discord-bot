@@ -11,7 +11,7 @@ use common::world::*;
 use futures_util::future::join;
 use la_commu_core::flow::{self, ConsumerQueue, Disposition, MessageMeta};
 use la_commu_core::io::{HttpMethod, QueueApi, QueueName, Timer};
-use la_commu_core::queue_msg::{Message, TimerStage};
+use la_commu_core::queue_msg::{Message, TimerStage, VERSION};
 use la_commu_core::store_api::{
     PlanRequest, PlanResponse, StepRequest, StoreClient, TimerRequest, TimerResponse,
 };
@@ -461,6 +461,114 @@ fn heavy_send_faults_keep_the_copies_of_a_busy_request_few() {
     assert!(w.logs.contains(&format!(
         "🧾 Summary for interaction {id} not delivered: posted=2 issues=0"
     )));
+}
+
+/// The lease of the last finalize sent.
+fn last_sent_lease(w: &World) -> String {
+    w.queues
+        .sent_messages()
+        .iter()
+        .rev()
+        .find_map(|m| match m {
+            Message::Finalize { lease, .. } => lease.clone(),
+            _ => None,
+        })
+        .expect("a finalize sent with a lease")
+}
+
+#[test]
+fn a_sender_that_took_the_request_over_leaves_the_next_copy_to_wait() {
+    // F6 step 1: the waiting copy's sender, a busy copy, could not send the copy (its send
+    // failed before it went out), and the holder died. Delivered again once the lease expired,
+    // the sender took the request over, then vanished (its plan answer lost, its later
+    // deliveries dead and its dead letter dropped). The record still named the copy it never
+    // sent, so another busy copy (left from an earlier chain) ended without one, and nothing
+    // was left to finish the request before its 13-minute timer (the round-2.5 chaos
+    // verifier's stale record). The sender planning gives the record up: that busy copy sends
+    // one, which waits, takes the request over once the vanished sender's lease expired, and
+    // sends the summary.
+    let w = World::new();
+    let id = held_request(&w, "holder");
+    let t0 = w.clock.now();
+    // The holder ends its chunk; it dies later with no message left (its lease runs out).
+    let ctx = w.ctx();
+    run(
+        &w.clock,
+        StoreClient::new(&ctx.store).step(&StepRequest {
+            rid: id.clone(),
+            lease_id: "holder".into(),
+            flush: true,
+            ..StepRequest::default()
+        }),
+    )
+    .unwrap();
+    for (name, lease, due) in [
+        ("extra-a", None, 110_000),
+        ("stray", Some("copy-777"), 200_000),
+    ] {
+        w.queues.pending.borrow_mut().push_back(Queued {
+            queue: QueueName::Dispatch,
+            body: Message::Finalize {
+                v: VERSION,
+                rid: id.clone(),
+                lease: lease.map(str::to_string),
+                stalls: 0,
+            }
+            .outgoing(0)
+            .body,
+            due_ms: t0 + due,
+            id: name.into(),
+            attempts: 0,
+            dlq: false,
+        });
+    }
+    // A finalize finds the request busy and sends a copy, due 10 s before the holder's lease
+    // ends.
+    let (q, d) = w.step().unwrap();
+    assert_eq!((q.id.as_str(), d), ("extra-a", Disposition::Ack));
+    let sender = last_sent_lease(&w);
+    assert!(sender.starts_with("copy-"), "{sender}");
+    let carries_sender = format!("\"lease\":\"{sender}\"");
+    // The copy, still busy, is to send the next one; that send fails before it goes out.
+    w.queues.fail_next.set(1);
+    let (q, d) = w.step().unwrap();
+    assert!(q.body.contains(&carries_sender), "{}", q.body);
+    assert!(matches!(d, Disposition::Retry { .. }), "{d:?}");
+    // The holder died: its lease ends. The sender, delivered again, takes the request over and
+    // vanishes once its plan applied.
+    w.store
+        .lose_answer_of
+        .borrow_mut()
+        .push(format!("\"lease_id\":\"{sender}\","));
+    let (q, d) = w.step().unwrap();
+    assert!(q.body.contains(&carries_sender), "{}", q.body);
+    assert!(matches!(d, Disposition::Retry { .. }), "{d:?}");
+    assert_eq!(
+        w.store
+            .text(&format!("SELECT lease_id FROM requests WHERE id = '{id}'")),
+        sender
+    );
+    w.queues
+        .pending
+        .borrow_mut()
+        .retain(|q| !q.body.contains(&carries_sender));
+    // The stray busy copy finds the request held by the vanished sender: it sends a copy, which
+    // waits and takes over once that lease expired, all before the 13-minute timer.
+    let (q, d) = w.step().unwrap();
+    assert_eq!((q.id.as_str(), d), ("stray", Disposition::Ack));
+    let waiting = w
+        .queues
+        .pending
+        .borrow()
+        .iter()
+        .filter(|q| q.body.contains("\"lease\":\"copy-"))
+        .count();
+    assert_eq!(waiting, 1, "a copy waits for the vanished sender's lease");
+    w.drain_until(t0 + 12 * 60_000);
+    assert_eq!(w.state(&id), "closed");
+    assert_eq!(w.discord.posts("1").len(), 2);
+    let summary = w.last_patch().expect("a summary")["embeds"][0].clone();
+    assert_eq!(summary["fields"][0]["value"], "2");
 }
 
 #[test]

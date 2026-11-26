@@ -8,7 +8,8 @@
 //! 30-150 s, persistent or intermittent long 429s (`retry_after` of seconds to 12 minutes) with
 //! more finalizes of the request arriving (as timers, duplicates and the DLQ send them), busy
 //! copies whose sends report an error after they went out, holders killed after their `/plan`,
-//! a ladder of rising send, ack and plan-answer faults up to most deliveries failing, runs
+//! a ladder of rising send, ack and plan-answer faults up to most deliveries failing (its top
+//! rung also with every admission spared, so that every request dispatches under it), runs
 //! that straddle midnight UTC, and dead letters dropped once their DLQ deliveries ran out. Two
 //! `post` requests with the same reference race each other: 1-4 pages on two hosts and maybe a
 //! poster, or one poster with 30-49 jobs whose dispatch hands over to continuations. Admissions
@@ -210,6 +211,9 @@ struct Knobs {
     /// Per await, a delivery whose `/plan` answered `ok` dies (the round-2.5 chaos verifier's
     /// knob: holders dying while copies wait).
     kill_holder: f64,
+    /// The admissions (and their `wait_until` continuations) meet no Store or Queue fault, so
+    /// every request reaches its dispatch however heavy the other faults are.
+    safe_admission: bool,
 }
 
 const fn base(parallel: usize, store_latency: u64) -> Knobs {
@@ -254,6 +258,7 @@ const fn base(parallel: usize, store_latency: u64) -> Knobs {
         start_shift_ms: 0,
         copy_after: 0.0,
         kill_holder: 0.0,
+        safe_admission: false,
     }
 }
 
@@ -280,7 +285,7 @@ const EVERYTHING: Knobs = Knobs {
 
 /// The profiles: name, faults, first seed, seeds in the default sweep (the handover profiles
 /// post up to 49 jobs per request, so they run fewer).
-const PROFILES: [(&str, Knobs, u64, u64); 52] = [
+const PROFILES: [(&str, Knobs, u64, u64); 53] = [
     ("calm", base(4, 300), 0, 30),
     (
         "store-faults",
@@ -1204,6 +1209,32 @@ const PROFILES: [(&str, Knobs, u64, u64); 52] = [
         1_480_000,
         8,
     ),
+    (
+        // The same rung, every request admitted: nearly all the requests above never get past an
+        // admission whose sends report errors, so here every run dispatches under it (at
+        // `6a50e30`, 152 of its first 300 runs had over 1,000 deliveries of a request within 10
+        // minutes, up to 4,520).
+        "z6-ladder-extreme-admitted",
+        Knobs {
+            lost_ack: 0.6,
+            copy_after: 0.95,
+            queue_after: 0.9,
+            plan_lost: 0.6,
+            cont_after: 1.0,
+            rl_persist: 1.0,
+            persist_lo: 120,
+            persist_hi: 720,
+            extra_finalizes: 2,
+            extra_spread_ms: 30 * 60_000,
+            many_jobs: true,
+            concurrent: true,
+            dlq_mixed: true,
+            safe_admission: true,
+            ..base(6, 800)
+        },
+        1_500_000,
+        4,
+    ),
 ];
 
 /// A handover that applied (`/v1/step {handover}`).
@@ -1409,7 +1440,8 @@ struct ChaosStore {
 
 impl StoreApi for ChaosStore {
     async fn call(&self, request: StoreHttpRequest) -> Result<StoreHttpResponse, StoreError> {
-        let on = self.enabled.get();
+        // Calls outside any delivery are the admissions' (and their continuations').
+        let on = self.enabled.get() && !(self.flight.is_none() && self.knobs.safe_admission);
         let latency = if on {
             self.rng.below(self.knobs.store_latency + 1)
         } else {
@@ -1798,6 +1830,8 @@ struct ChaosQueues {
     /// The handle of a finalize delivery (dead letters included): every finalize it sends
     /// must carry a lease (a continuation's, a busy copy's or a retry's).
     replying: bool,
+    /// The handle of an admission (and its `wait_until` continuation), outside any delivery.
+    admitting: bool,
 }
 
 impl QueueApi for ChaosQueues {
@@ -1806,7 +1840,7 @@ impl QueueApi for ChaosQueues {
         queue: QueueName,
         messages: Vec<OutgoingMessage>,
     ) -> Result<(), QueueError> {
-        let on = self.enabled.get();
+        let on = self.enabled.get() && !(self.admitting && self.knobs.safe_admission);
         if on && self.rng.chance(self.knobs.queue_before) {
             self.trace.borrow_mut().faults += 1;
             return Err(QueueError("chaos before send".into()));
@@ -2130,6 +2164,7 @@ impl Sim {
                 enabled,
                 trace: trace.clone(),
                 replying: false,
+                admitting: false,
             },
             logs: Logs::default(),
             isolate: Rc::default(),
@@ -2157,6 +2192,7 @@ impl Sim {
         store.flight = flight;
         let mut queues = self.queues.clone();
         queues.replying = replying;
+        queues.admitting = flight.is_none();
         Ctx {
             config: self.config.clone(),
             page: self.pages.clone(),
@@ -3438,7 +3474,8 @@ fn chaos_long_sweep() {
 /// dead letter sending a retry, until hundreds of copies of a request were queued at once
 /// (`z5-ladder-3` 1240757, `z5-copy-storm` 902445); retries that only waited for the waiting
 /// copy dying in turn, their dead letters each sending more (`z6-ladder-extreme` 1480209:
-/// 4,496 deliveries of one request within 10 minutes).
+/// 4,496 deliveries of one request within 10 minutes; `z6-ladder-extreme-admitted` 1500002:
+/// 3,178).
 #[test]
 fn chaos_pinned_seeds() {
     let mut failures = Vec::new();
@@ -3470,6 +3507,7 @@ fn chaos_pinned_seeds() {
         ("z5-ladder-3", 1_240_757),
         ("z5-copy-storm", 902_445),
         ("z6-ladder-extreme", 1_480_209),
+        ("z6-ladder-extreme-admitted", 1_500_002),
     ] {
         let (_, knobs, _, _) = PROFILES
             .iter()

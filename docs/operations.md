@@ -11,9 +11,9 @@ never printed; nothing in this repository holds a real value.
 | Worker `la-commu-discord-bot` | Rust (workers-rs 0.9.0). `fetch` serves `POST /interactions`, `GET`/`HEAD` `/`, `/health`, `/healthz` and `/admin/*`. `queue` consumes the four queues below. `start` installs the panic hook and warms the extractor up |
 | Durable Object `Store` | One SQLite instance (`STORE.get_by_name("main")`): duplicate history, rate-limit stamps, requests and their sources, page records, channel cache, daily budget. Storage only: no fetch, timers or alarms |
 | Queue `lacommu-sources` | Page fetch and extraction (`fetch`), then the OpenAI call and post-processing (`parse`); CPU probes |
-| Queue `lacommu-dispatch` | `finalize`: posting jobs to the team channels and the summary (post), the preview embed (preview). A finalize that finds its request held by another one sends a copy of itself to look again within a minute (`copy-{n}`); the Store keeps one such copy waiting per request, and another busy copy acks without sending one while it is due |
+| Queue `lacommu-dispatch` | `finalize`: posting jobs to the team channels and the summary (post), the preview embed (preview). A finalize that finds its request held by another one sends a copy of itself to look again within a minute (`copy-{n}`); the Store keeps one such copy waiting per request, and another busy copy, continuation or dead letter's retry acks without sending one while it is due |
 | Queue `lacommu-timers` | The 13-minute interim message and the 2-hour collection hard stop |
-| Queue `lacommu-dlq` | Dead letters of the three queues above, consumed: a dead source ends with an "internal error" note, a dead finalize gets one more try and the next one closes the request without a summary (`🪦 Gave up`), unless the dispatch moved on in between (a job recorded starts the count again). A dead finalize is counted only when it held the request's lease, or when nobody holds a live one, so the DLQ never closes a request under a live lease; the answers that counted are all remembered while the request is open, so a dead letter delivered again late is never counted twice. One that handed the request over to a continuation that has not started frees the continuation's lease, and the continuation or the retry, whichever comes first, resumes the request; one that did not hold the lease while another finalize holds a live one gets one more try that waits behind that lease (a running holder finishes the request; if the holder is dead, the retry resumes the request once its lease expires). Neither is counted. Each retry, like the copy a busy finalize sends of itself, carries a lease of its own (`retry-{n}`, `copy-{n}`), so its own dead letter is recognised whatever message id Queues gives it. A dead letter delivered again gets the same answer. A dead timer still runs its stage (a dead 13-minute timer schedules the 2-hour hard stop without the interim message; a dead hard stop abandons the unfinished sources) |
+| Queue `lacommu-dlq` | Dead letters of the three queues above, consumed: a dead source ends with an "internal error" note, a dead finalize gets one more try and the next one closes the request without a summary (`🪦 Gave up`), unless the dispatch moved on in between (a job recorded starts the count again). A dead finalize is counted only when it held the request's lease, or when nobody holds a live one, so the DLQ never closes a request under a live lease; the answers that counted are all remembered while the request is open, so a dead letter delivered again late is never counted twice. One that handed the request over to a continuation that has not started frees the continuation's lease, and the continuation or the retry, whichever comes first, resumes the request; one that did not hold the lease while another finalize holds a live one gets one more try that waits behind that lease (a running holder finishes the request; if the holder is dead, the retry resumes the request once its lease expires), and while the request's waiting copy is due (sent by a finalize that carried a minted lease), that try is the waiting copy's: no retry is sent. Neither is counted. Each retry, like the copy a busy finalize sends of itself, carries a lease of its own (`retry-{n}`, `copy-{n}`), so its own dead letter is recognised whatever message id Queues gives it. A dead letter delivered again gets the same answer. A dead timer still runs its stage (a dead 13-minute timer schedules the 2-hour hard stop without the interim message; a dead hard stop abandons the unfinished sources) |
 | Public URL | `https://la-commu-discord-bot.aleqsd.workers.dev` (`workers_dev: true`, no routes; `preview_urls: false`, so versions get no preview URL) |
 
 ### Secrets and vars
@@ -121,14 +121,24 @@ the dropped dead letters, the failed admission undos and the DLQ give-ups below,
   gives up (5 rate-limit windows since the request's last post, whichever finalize of the request met them): the
   summary says
   ``Failed to post `{title}` to #{channel}: Discord kept rate-limiting the bot`` and the job keeps its reservation.
-- **A dead letter whose three DLQ deliveries all fail is dropped by Queues** (`max_retries` 2 on `lacommu-dlq`): if
-  it carried a request's retry, the request stays dispatching until its 13-minute timer sends a finalize, or until
-  the 48 h GC when that timer has already run; if it carried the give-up, `🪦 Gave up` is never logged. A sender
-  whose handover answer was lost and whose dead letter is dropped also leaves its continuation's lease holding the
-  request for up to 3 minutes. The chaos profiles see it in up to 2 runs of 100 with heavy Store faults
-  (`handover+heavy` 4, `heavy-lost+new-ids` 16, `everything-max` 50, `x4-everything` 49, `x4-heavy-copies` 10,
-  `x4-persist-any-heavy` 4, `r3-fork+new-ids` 1 of 3,000), and with Store outages of 30-150 s, in which every
-  delivery of a dead letter can fail (`outage` 11, `outage-lost` 34, `r3-outage+new-ids` 3 of 3,000).
+- **A dead letter whose three DLQ deliveries all fail is dropped by Queues** (`max_retries` 2 on `lacommu-dlq`): if it
+  carried a request's retry, the request stays dispatching until its 13-minute timer sends a finalize (which it does
+  only if no lease is live then), or until the 48 h GC when that timer has already run or found the dead holder's lease
+  still live; if it carried the give-up, `🪦 Gave up` is never logged. A sender whose handover answer was lost and whose
+  dead letter is dropped also leaves its continuation's lease holding the request for up to 3 minutes. The chaos
+  profiles see it in up to 2 runs of 100 with heavy Store faults (`handover+heavy` 7, `heavy-lost+new-ids` 11,
+  `everything-max` 52, `x4-everything` 46, `x4-heavy-copies` 16, `x4-persist-any-heavy` 3 of 3,000), and with Store
+  outages of 30-150 s, in which every delivery of a dead letter can fail (`outage` 11, `outage-lost` 34,
+  `r3-outage+new-ids` 2 of 3,000). One waiting copy per request (below) also means fewer copies left as standbys: once
+  the waiting copy has taken a request over, no other copy polls it, so a holder dying with its dead letter dropped
+  leaves the request with no message, as a request that never had a second finalize; the copies of `b85eb3d`, which
+  multiplied without bound, often outlived such a holder. Runs with a request left open that way, of 3,000
+  (`open_dropped`; `b85eb3d` with the same harness in brackets, some of its `x4-` runs stopped at 40,000 deliveries):
+  `heavy-lost+new-ids` 9 (3), `everything-max` 51 (45), `x4-everything` 40 (43), `handover+heavy` 4 (4),
+  `x4-heavy-copies` 4 (9), `outage` 11 (11), `outage-lost` 8 (8). Not changed: a standby means a second chain polling
+  every request kept open for long (hours, under long 429s), which is what the bound removed; and the 13-minute timer
+  sending a finalize due at the live lease's end would add one to every dispatch still running at 13 minutes, for a
+  residual that needs a dropped dead letter.
 - **A dead letter with a new message id can hold a request back for up to 3 minutes.** A finalize sent without a
   lease (when the request became ready, or by a timer) is recognised by its message id: when it held the lease, or
   handed the request over and died before sending its continuation, its dead letter frees the lease at once. With a
@@ -154,21 +164,32 @@ the dropped dead letters, the failed admission undos and the DLQ give-ups below,
   not reach the user either. The answers to the dead letters that counted are kept while the request is open; of the
   others (spared, released), the latest 8: such a letter delivered again after 8 newer dead letters of its request
   (within the DLQ's 15-second retries of it) is judged again.
-- **Busy copies are bounded, not single.** A finalize that finds its request held by another one sends a copy of
-  itself to look again later; every such copy, and every busy delivery that came back (a lost ack, a send that
-  reported an error after it went out, a kill after the send), used to add a chain of copies polling while the
-  holder lived, so the copies of a request kept open by faults grew geometrically (up to the chaos harness's stop
-  at 40,000 deliveries in about 2 hours: `x4-persist-any-heavy` 31, `x4-heavy-copies` 6, `x4-everything` 4 of 3,000
-  runs). The Store now keeps one copy waiting per request (`copy_lease`, due within a minute): another busy copy, or
-  a continuation that finds its handover taken back, acks without a copy while it is due. A busy dead letter's
-  retry, a timer's or a duplicate finalize still sends one (it may be the last message of a request whose waiting
-  copy was never sent), which becomes the waiting copy; the copy it replaces ends at its next delivery, and so does a
-  copy late by more than a minute. Measured worst case, 3,000 runs per profile: at most 14 copies of one request
-  queued at once (`r3-fork+new-ids`), 304 copy deliveries for one request (`x4-intermittent-high`, open for hours
-  between 2-7 minute 429s), 677 deliveries in a run (the same profile; 40,000 before), and `heavy-lost+new-ids` at
-  most 235 deliveries a run (3,988 before). A request whose waiting copy is lost (its message and its three DLQ
-  deliveries all failed) while its holder dies with its dead letter dropped too waits for its 13-minute timer, or
-  the 48 h GC: two dropped dead letters.
+- **Busy copies are bounded, not single; deliveries grow with the fault rates, not with time.** A finalize that
+  finds its request held by another one sends a copy of itself to look again later; every such copy, and every busy
+  delivery that came back (a lost ack, a send that reported an error after it went out, a kill after the send),
+  used to add a chain of copies polling while the holder lived, so the copies of a request kept open by faults grew
+  geometrically (`b85eb3d`: up to the chaos harness's stop at 40,000 deliveries in about 2 hours). The Store keeps
+  one copy waiting per request (`copy_lease`, due within a minute): another busy copy, a continuation that finds its
+  handover taken back, or a dead letter's retry acks without a copy while it is due, and a dead letter spared under
+  a live lease gets no retry then (its retry would only wait). The only busy finalizes that send a copy, which
+  becomes the waiting one, are the waiting copy itself and its sender delivered again (five deliveries at most), a
+  finalize without a lease (a timer's, a duplicate: a few per request), the first retry after a sender without a
+  lease (its dead letter may come with a new id, and the copy may never have been sent), and the first finalize
+  once the waiting copy is late by more than a minute; each copy they replace ends at its next delivery. `9d04f6f`
+  still sent a copy for every delivery of a retry and a retry for every delivery of a dead letter: the round-2.5
+  chaos verifier's fault ladder (`z5-ladder-2` to `-4`: lost acks, sends reporting an error after they went out and
+  lost plan answers at 3-5 times the other profiles' rates) reached 59, 327 and 883 copies of one request queued at
+  once and 27,310 deliveries in a run, and the ladder's top rung (`z6-ladder-extreme`: six in ten acks and plan
+  answers lost, nearly every send reporting an error) still multiplied retries through the DLQ after the first fix
+  (4,496 deliveries of one request within 10 minutes). Measured now, 3,000 runs of each of the 52 profiles: at most
+  16 copies of one request queued at once (`z5-ladder-4`; 8 in the profiles before the ladder), at most 454
+  finalize deliveries of one request within 10 minutes (`z6-ladder-extreme`; 153 before the ladder), at most 1,566
+  deliveries in a run (`z5-ladder-4`; 677 before the ladder, `x4-intermittent-high`, open for hours between 2-7
+  minute 429s). What stays is the cost of the faults themselves: each message can be delivered five times and each
+  dead letter three, so a request kept open for long under heavy faults makes hundreds of deliveries (queue
+  operations of the Free plan). A request whose waiting copy is lost (its message and its three DLQ deliveries all
+  failed) while its holder dies with its dead letter dropped too waits for its 13-minute timer, or the 48 h GC: two
+  dropped dead letters.
 - **A dead letter delivered again across the deploy can find its answer gone.** `b85eb3d` kept the answers to the
   latest 8 dead letters of a request, so a dispatch with more counted retries than that lost the first ones; this
   version keeps every counted answer, but cannot restore one `b85eb3d` already dropped: such a letter, delivered
@@ -375,7 +396,7 @@ endpoint accepted 12:29:52. First interactions: `/jobbot status` 13:02:10 (31 ms
   | WARNING | `⚠️ Transient error in {what} for request {rid}: {e}; retrying in 15s` |
   | WARNING | `⚠️ Cannot process message {id} on {queue} while the configuration is invalid; retrying in {s}s` |
   | INFO | `⏳ Request {id} waits {s}s for Discord's rate limit ({n}/5)`: a long 429 stopped the dispatch, and its continuation comes back in `s` seconds (Discord's `retry_after`, at most 24 h); `n` is the rate-limit windows counted since the request's last post (0 when this chunk posted). The continuation sent after the fifth gives up when it comes back, without posting: a dispatch that keeps meeting the 429 gives up `6 - n` windows after the line. Logged once the continuation is queued: a dispatch waiting out a rate limit is never silent at INFO |
-  | DEBUG | `⏳ Request {id} is being finalized elsewhere; checking again in {s}s` (a second finalize waits in a new message, so it never uses up its retries), `⏳ Request {id} is being finalized elsewhere; another waiting copy checks again` (a busy copy that ends: the request's waiting copy looks again) |
+  | DEBUG | `⏳ Request {id} is being finalized elsewhere; checking again in {s}s` (a second finalize waits in a new message, so it never uses up its retries), `⏳ Request {id} is being finalized elsewhere; another waiting copy checks again` (a busy copy, continuation or dead letter's retry that ends: the request's waiting copy looks again) |
   | DEBUG | `📨 Re-sending {n} claimed source(s) and the finalize of request {id}` (a redelivery after a failed hand-off) |
   | ERROR | `🔌 Discord refused the bot ({status}); no more calls in this dispatch` |
   | ERROR | `🧨 Skipped job {seq} of request {id} after 2 crashed deliveries` |
@@ -460,7 +481,9 @@ posted outcomes: a post by any version ends the count, a poison skip or a duplic
 of the rate-limit window of the last stall counted: a stall inside it, the same 429 met again by the sender's
 redelivery or another finalize, is not counted again; the handover step says the continuation's wait as `wait_s`),
 and `copy_lease`, `copy_prev`, `copy_due` (the request's waiting busy copy, the finalize that sent it, when it is due:
-a Worker of this version says `one_copy` in its `/v1/plan` and gets `covered` for a busy copy it may end). `/v1/plan`
+a Worker of this version says `one_copy` in its `/v1/plan` and gets `covered` for a busy copy, continuation or retry
+it may end; `/v1/dlq` answers `none`, which every version knows, to a dead letter spared while that copy covers a
+retry). `/v1/plan`
 answers in `stalls` the larger of the count since the last post and the count at the cursor, which this version
 still keeps for `b85eb3d`; a stall handover's answer carries the count too (`stalls`, for the INFO line). The first
 start of the Store after a deploy adds any column that is missing with `ALTER TABLE … ADD COLUMN` (checked on every

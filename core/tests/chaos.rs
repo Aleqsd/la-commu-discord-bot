@@ -2580,8 +2580,11 @@ const MAX_STALLS: u32 = la_commu_core::flow::finalize_post::MAX_STALLS as u32;
 /// five times), by a busy finalize that is not a copy (a dead letter's retry, a timer's or a
 /// duplicate finalize), and in place of a copy late past its grace. Each copy it replaced ends
 /// at its next delivery, within a minute. Without the record, every busy delivery sent one and
-/// the copies of a request kept open grew geometrically (thousands queued).
-const COPY_CHAINS_MAX: usize = 16;
+/// the copies of a request kept open grew geometrically (thousands queued; the fault ladder
+/// reached 883 at `9d04f6f`). The bound leaves room above the highest count seen so far (17,
+/// `z6-ladder-extreme-admitted` 1507407, in 15,000 runs of each ladder rung), which is a
+/// measurement, not a limit: it rises slowly with more runs and higher fault rates.
+const COPY_CHAINS_MAX: usize = 24;
 /// The most finalize deliveries of one request (dead letters included) within 10 minutes. The
 /// copies stay few, a dead letter spared under a live lease gets no retry while the waiting
 /// copy covers one, and every other message comes from an event that does not multiply, so
@@ -3475,7 +3478,8 @@ fn chaos_long_sweep() {
 /// (`z5-ladder-3` 1240757, `z5-copy-storm` 902445); retries that only waited for the waiting
 /// copy dying in turn, their dead letters each sending more (`z6-ladder-extreme` 1480209:
 /// 4,496 deliveries of one request within 10 minutes; `z6-ladder-extreme-admitted` 1500002:
-/// 3,178).
+/// 3,178); 17 busy copies of one request queued at once, past the copy check's first bound,
+/// which was the highest count measured until then (`z6-ladder-extreme-admitted` 1507407).
 #[test]
 fn chaos_pinned_seeds() {
     let mut failures = Vec::new();
@@ -3508,6 +3512,7 @@ fn chaos_pinned_seeds() {
         ("z5-copy-storm", 902_445),
         ("z6-ladder-extreme", 1_480_209),
         ("z6-ladder-extreme-admitted", 1_500_002),
+        ("z6-ladder-extreme-admitted", 1_507_407),
     ] {
         let (_, knobs, _, _) = PROFILES
             .iter()

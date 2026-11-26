@@ -207,14 +207,33 @@ the dropped dead letters, the failed admission undos and the DLQ give-ups below,
   (`z6-ladder-extreme-admitted`, 524 over 3,000 runs; 153 before the ladder), at most 2,612 deliveries in a run (the
   same profile; 677 before the ladder, `x4-intermittent-high`, open for hours between 2-7 minute 429s). What stays is
   the cost of the faults themselves: each message can be delivered five times and each dead letter three, so a request
-  kept open for long under heavy faults makes hundreds of deliveries (queue operations of the Free plan). A request
-  whose waiting copy is lost (the copy's message and its three DLQ deliveries all failed, or the copy was never sent
-  and its sender's dead letter was dropped) and whose holder then dies with its dead letter dropped too waits for its
-  13-minute timer, or the 48 h GC: two dropped dead letters. `af7c93a` needed only the first when the holder had been
-  sent without a lease and its dead letter came with a new id within a minute of the copy's due time: spared under the
-  holder's own lease, that letter got no retry while the record covered one. Its first delivery now gives the record
-  up and keeps its retry
-  (`flow_recovery::an_unmatched_holder_letter_gives_up_a_copy_whose_sender_letter_was_dropped`).
+  kept open for long under heavy faults makes hundreds of deliveries (queue operations of the Free plan).
+- **While its holder lives, a request whose waiting copy is lost strands only with a second dropped dead letter;
+  behind the lease of a holder that died unmatched, one is enough.** The busy finalizes that end covered leave the
+  request to its waiting copy (to the copy's sender while the copy was not sent). A request whose waiting copy is
+  lost (the copy's message and its three DLQ deliveries all failed, or the copy was never sent and its sender's dead
+  letter was dropped) while its holder lives is left to the holder: it finishes the request, or its dead letter gets
+  a retry (or gives the request up, above) that does not wait for the lost copy, so a second dead letter must be
+  dropped: the holder's, or that of a finalize carrying the request on after it. A letter that names the holder (it
+  carried a minted lease, or Queues kept its message id) releases the lease at once. One that does not, from a holder
+  sent without a lease whose letter came with a new id, is spared under the holder's own lease, and at its first
+  delivery gives the record up and keeps its retry (`af7c93a` gave it none while the record covered a retry, so the
+  copy's dropped letter was enough:
+  `flow_recovery::an_unmatched_holder_letter_gives_up_a_copy_whose_sender_letter_was_dropped`). But that dead
+  holder's lease holds the request for up to 3 minutes more, and only one chain of finalizes waits behind it, as for
+  a request that never had a second finalize: the letter's retry, or the waiting copy that a busy copy, continuation
+  or retry records after the letter (the copy or its sender, delivered again after a failed send), which the retry
+  then waits for: it ends covered at its `/plan`, or, when its send failed or its answer was lost, the letter
+  delivered again gets none. So one dropped dead letter strands the request when that chain is lost: the retry's
+  own, or a copy recorded after the holder's letter, never sent and its sender's letter dropped (the round-2.7 chaos
+  verifier's probes) or with its deliveries and its dead letter's all failed. Both are pinned by
+  `flow_recovery::a_copy_recorded_after_an_unmatched_holder_letter_covers_the_retry_its_send_lost` and
+  `flow_recovery::a_copy_recorded_after_an_unmatched_holder_letter_covers_its_late_retry`. A stranded request waits
+  for its 13-minute timer, which sends a finalize if no lease is live then, or for the 48 h GC when that timer has
+  run already or meets a live lease (the probes' holder dispatched for 14 minutes). No chaos run has stranded a
+  request that way with one dropped letter alone: of the 885 requests left open by dropped dead letters in 15,000
+  runs of each of the 10 profiles seen dropping them, 41 waited behind such a dead holder's lease, each with a
+  second dropped letter (the 13-minute timer's in 21, another finalize's in 21).
 - **A DLQ backlog holds a request back for as long as its dead letters are late.** When the last message of a request
   is a dead letter (its holder died and no copy waits for it), nothing looks at the request until the DLQ delivers
   that letter: a backlog on `lacommu-dlq` delays it by the backlog's length. The round-2.6 chaos verifier measured it

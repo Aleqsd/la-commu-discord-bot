@@ -858,6 +858,196 @@ fn an_unmatched_holder_letter_gives_up_a_copy_whose_sender_letter_was_dropped() 
     )));
 }
 
+/// The request of a holder sent without a lease (`holder`, its message id) that dispatched past
+/// its 13-minute timer (which found the lease live), with the waiting copy a duplicate finalize
+/// sent: returns the request id, the holder's next renewal and the copy's lease.
+fn a_holder_past_its_timer_with_a_waiting_copy(w: &World) -> (String, u64, String) {
+    let id = held_request(w, "holder");
+    let t0 = w.clock.now();
+    let mut renew_at = t0 + 60_000;
+    run_holder_until(w, &id, "holder", t0 + 14 * 60_000, &mut renew_at);
+    assert!(w.queues.pending.borrow().is_empty());
+    assert!(w
+        .queues
+        .sent_messages()
+        .iter()
+        .any(|m| matches!(m, Message::Timer { .. })));
+    w.queues.pending.borrow_mut().push_back(Queued {
+        queue: QueueName::Dispatch,
+        body: Message::finalize(&id).outgoing(0).body,
+        due_ms: w.clock.now(),
+        id: "dup-0".into(),
+        attempts: 0,
+        dlq: false,
+    });
+    let (q, d) = w.step().unwrap();
+    assert_eq!((q.id.as_str(), d), ("dup-0", Disposition::Ack));
+    let copy = last_sent_lease(w);
+    assert!(copy.starts_with("copy-"), "{copy}");
+    (id, renew_at, copy)
+}
+
+/// The holder dies a second from now (it renews its lease no more), and its dead letter comes
+/// with a new id.
+fn the_holder_dies_unmatched(w: &World, id: &str, renew_at: &mut u64) {
+    let dies = w.clock.now() + 1_000;
+    run_holder_until(w, id, "holder", dies, renew_at);
+    w.queues.pending.borrow_mut().push_back(Queued {
+        queue: QueueName::Dispatch,
+        body: Message::finalize(id).outgoing(0).body,
+        due_ms: dies,
+        id: "holder-dlq".into(),
+        attempts: 0,
+        dlq: true,
+    });
+}
+
+/// The request's waiting copy and the finalize that sent it.
+fn waiting_copy(w: &World, id: &str) -> (Option<String>, Option<String>) {
+    let row = w.store.query(&format!(
+        "SELECT copy_lease, copy_prev FROM requests WHERE id = '{id}'"
+    ));
+    (
+        row[0][0].as_str().map(str::to_string),
+        row[0][1].as_str().map(str::to_string),
+    )
+}
+
+/// Delivers what is queued until the finalize carrying `lease` is dead-lettered, then drops its
+/// dead letter: its three DLQ deliveries fail before the Store applies them.
+fn drop_the_dead_letter_of(w: &World, lease: &str) {
+    let carries = format!("\"lease\":\"{lease}\"");
+    let letter_queued = |w: &World| {
+        w.queues
+            .pending
+            .borrow()
+            .iter()
+            .any(|q| q.dlq && q.body.contains(&carries))
+    };
+    while !letter_queued(w) {
+        let (q, _) = w.step().expect("the finalize carrying the lease");
+        assert!(q.body.contains(&carries), "{}", q.body);
+    }
+    for _ in 0..3 {
+        w.store.fail.borrow_mut().push("dlq".into());
+    }
+    while letter_queued(w) {
+        let (q, d) = w.step().unwrap();
+        assert!(q.dlq && q.body.contains(&carries), "{}", q.body);
+        assert!(matches!(d, Disposition::Retry { .. }), "{d:?}");
+    }
+}
+
+#[test]
+fn a_copy_recorded_after_an_unmatched_holder_letter_covers_the_retry_its_send_lost() {
+    // The residual the runbook states (Known residuals: behind the lease of a holder that died
+    // unmatched, one dropped dead letter is enough), pinned so that the statement stays exact.
+    // The holder, a finalize sent without a lease, dispatches past its 13-minute timer; the
+    // waiting copy a duplicate finalize sent cannot send the next one (its sends fail before they
+    // go out), so each of its deliveries records a new waiting copy that is never sent. The holder
+    // dies between the copy's second and third deliveries, its dead letter under a new id: at its
+    // first delivery the letter gives the record up and gets a retry, whose send fails too. The
+    // copy's third delivery records a new waiting copy, which covers that retry: the letter,
+    // delivered again, gets none. The copy then dies and its dead letter is dropped: one dropped
+    // dead letter, nothing queued, and the request waits for the 48 h GC (the round-2.7 chaos
+    // verifier's probe V1).
+    let w = World::new();
+    let (id, mut renew_at, copy) = a_holder_past_its_timer_with_a_waiting_copy(&w);
+    let carries = format!("\"lease\":\"{copy}\"");
+    w.queues.fail_next.set(1_000);
+    for _ in 0..2 {
+        run_holder_until(&w, &id, "holder", next_due(&w) - 1, &mut renew_at);
+        let (q, d) = w.step().unwrap();
+        assert!(q.body.contains(&carries), "{}", q.body);
+        assert!(matches!(d, Disposition::Retry { .. }), "{d:?}");
+    }
+    assert_eq!(waiting_copy(&w, &id).1.as_deref(), Some(copy.as_str()));
+    the_holder_dies_unmatched(&w, &id, &mut renew_at);
+    // The holder's letter gives the record up and keeps its retry; the retry's send fails.
+    let (letter, d) = w.step().unwrap();
+    assert_eq!(letter.id, "holder-dlq");
+    assert!(matches!(d, Disposition::Retry { .. }), "{d:?}");
+    assert_eq!(waiting_copy(&w, &id).0, None);
+    // The copy, delivered again, records a new waiting copy, whose send fails.
+    let (q, d) = w.step().unwrap();
+    assert!(q.body.contains(&carries), "{}", q.body);
+    assert!(matches!(d, Disposition::Retry { .. }), "{d:?}");
+    let (next, sender) = waiting_copy(&w, &id);
+    assert!(next.is_some_and(|c| c != copy));
+    assert_eq!(sender.as_deref(), Some(copy.as_str()));
+    // The letter, delivered again: that copy covers its retry, so it gets none.
+    let (letter, d) = w.step().unwrap();
+    assert_eq!((letter.id.as_str(), d), ("holder-dlq", Disposition::Ack));
+    assert!(!w.logs.contains("🪦 Gave up"));
+    // The copy dies with its dead letter dropped: one dropped dead letter.
+    drop_the_dead_letter_of(&w, &copy);
+    w.queues.fail_next.set(0);
+    assert!(w.queues.pending.borrow().is_empty());
+    assert!(!w
+        .queues
+        .sent_messages()
+        .iter()
+        .any(|m| matches!(m, Message::Finalize { lease: Some(l), .. } if l.starts_with("retry-"))));
+    assert_eq!(w.state(&id), "dispatching");
+    assert!(w.discord.posts("1").is_empty());
+}
+
+#[test]
+fn a_copy_recorded_after_an_unmatched_holder_letter_covers_its_late_retry() {
+    // The same residual when that retry goes out: Queues delivers it after the copy, delivered
+    // again, recorded a new waiting copy and sent it, so the retry ends at its `/plan` without a
+    // copy of its own. That copy is then lost (its five deliveries and its dead letter's three
+    // all fail before the Store applies them): one dropped dead letter, nothing queued, past the
+    // 13-minute timer.
+    let w = World::new();
+    let (id, mut renew_at, copy) = a_holder_past_its_timer_with_a_waiting_copy(&w);
+    let carries = format!("\"lease\":\"{copy}\"");
+    // The copy's first two deliveries cannot send the next copy.
+    w.queues.fail_next.set(2);
+    for _ in 0..2 {
+        run_holder_until(&w, &id, "holder", next_due(&w) - 1, &mut renew_at);
+        let (q, d) = w.step().unwrap();
+        assert!(q.body.contains(&carries), "{}", q.body);
+        assert!(matches!(d, Disposition::Retry { .. }), "{d:?}");
+    }
+    the_holder_dies_unmatched(&w, &id, &mut renew_at);
+    // The holder's letter gives the record up and gets a retry, which Queues delivers 20 s late.
+    let (letter, d) = w.step().unwrap();
+    assert_eq!((letter.id.as_str(), d), ("holder-dlq", Disposition::Ack));
+    assert_eq!(waiting_copy(&w, &id).0, None);
+    let retry = last_sent_lease(&w);
+    assert!(retry.starts_with("retry-"), "{retry}");
+    let carries_retry = format!("\"lease\":\"{retry}\"");
+    hold(&w, &carries_retry, w.clock.now() + 20_000);
+    // The copy, delivered again first, records a new waiting copy and sends it.
+    let (q, d) = w.step().unwrap();
+    assert!(q.body.contains(&carries), "{}", q.body);
+    assert_eq!(d, Disposition::Ack);
+    let waiting = last_sent_lease(&w);
+    assert_eq!(
+        waiting_copy(&w, &id),
+        (Some(waiting.clone()), Some(copy.clone()))
+    );
+    // The retry finds the request busy (the dead holder's lease is live) and that copy due: it
+    // ends without a copy of its own.
+    let (q, d) = w.step().unwrap();
+    assert!(q.body.contains(&carries_retry), "{}", q.body);
+    assert_eq!(d, Disposition::Ack);
+    assert_eq!(last_sent_lease(&w), waiting);
+    // The waiting copy is lost: its deliveries fail before its `/plan` applies, and its dead
+    // letter is dropped.
+    for _ in 0..5 {
+        w.store
+            .fail_body
+            .borrow_mut()
+            .push(format!("\"lease_id\":\"{waiting}\""));
+    }
+    drop_the_dead_letter_of(&w, &waiting);
+    assert!(w.queues.pending.borrow().is_empty());
+    assert_eq!(w.state(&id), "dispatching");
+    assert!(w.discord.posts("1").is_empty());
+}
+
 #[test]
 fn dead_busy_copies_with_new_ids_leave_a_live_dispatch_alone() {
     // F10 + F6: while a long dispatch holds the lease (Discord asks for 70 s after every post),

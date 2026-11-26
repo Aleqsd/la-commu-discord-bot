@@ -463,6 +463,104 @@ fn heavy_send_faults_keep_the_copies_of_a_busy_request_few() {
     )));
 }
 
+#[test]
+fn dead_letters_delivered_again_do_not_multiply_the_retries_of_a_busy_request() {
+    // F10 + F6 step 1: under very heavy faults most deliveries fail. Here every delivery of a
+    // dead letter's retry loses its `/plan` answer (so each retry dies after five deliveries),
+    // and every send of the DLQ consumer reports an error after it went out (so each dead
+    // letter is delivered three times), while a holder lives and a copy waits. Each delivery
+    // of each dead letter sent a retry, which only waited for that copy and died in turn: three
+    // retries per letter, and the retries multiplied (the round-2.6 extreme fault rung reached
+    // 4,496 deliveries of one request within 10 minutes). While the waiting copy covers a
+    // retry, a spared letter gets none: the dead letter ends there. Then the holder dies, and
+    // the waiting copy finishes the request.
+    let w = World::new();
+    let id = held_request(&w, "holder");
+    let t0 = w.clock.now();
+    // A busy finalize sends a copy; that copy, back while the holder lives, sends the next one:
+    // the waiting copy's sender now carries a minted lease.
+    w.queues.pending.borrow_mut().push_back(Queued {
+        queue: QueueName::Dispatch,
+        body: Message::finalize(&id).outgoing(0).body,
+        due_ms: t0,
+        id: "extra-0".into(),
+        attempts: 0,
+        dlq: false,
+    });
+    w.step().unwrap();
+    renew(&w, &id, "holder");
+    w.step().unwrap();
+    // A dead letter of another busy copy reaches the DLQ.
+    w.queues.pending.borrow_mut().push_back(Queued {
+        queue: QueueName::Dispatch,
+        body: Message::Finalize {
+            v: VERSION,
+            rid: id.clone(),
+            lease: Some("copy-900".into()),
+            stalls: 0,
+        }
+        .outgoing(0)
+        .body,
+        due_ms: w.clock.now(),
+        id: "letter-0".into(),
+        attempts: 0,
+        dlq: true,
+    });
+    for _ in 0..2_000 {
+        w.store
+            .lose_answer_of
+            .borrow_mut()
+            .push("\"lease_id\":\"retry-".into());
+    }
+    let retries_sent = |w: &World| {
+        w.queues
+            .sent_messages()
+            .iter()
+            .filter(|m| matches!(m, Message::Finalize { lease: Some(l), .. } if l.starts_with("retry-")))
+            .count()
+    };
+    let end = t0 + 10 * 60_000;
+    let mut renew_at = w.clock.now() + 60_000;
+    let mut letters = 0;
+    while w.clock.now() < end {
+        let next = w
+            .queues
+            .pending
+            .borrow()
+            .iter()
+            .min_by_key(|q| q.due_ms)
+            .map(|q| (q.due_ms, q.dlq));
+        let Some((due, dlq)) = next else { break };
+        if due > renew_at {
+            w.clock.set(renew_at);
+            renew(&w, &id, "holder");
+            renew_at += 60_000;
+            continue;
+        }
+        if dlq {
+            letters += 1;
+            w.queues.fail_after_next.set(1);
+        }
+        w.step().unwrap();
+        w.queues.fail_after_next.set(0);
+        assert!(
+            retries_sent(&w) < 200,
+            "retries multiply: {} sent",
+            retries_sent(&w)
+        );
+    }
+    assert!(retries_sent(&w) <= 3, "{} retries", retries_sent(&w));
+    assert!(letters <= 3, "{letters} dead-letter deliveries");
+    assert!(!w.logs.contains("🪦 Gave up"));
+    w.store.lose_answer_of.borrow_mut().clear();
+    // The holder dies: once its lease expired, the waiting copy finishes the request.
+    w.drain();
+    assert_eq!(w.state(&id), "closed");
+    assert_eq!(w.discord.posts("1").len(), 2);
+    let summary = w.last_patch().expect("a summary")["embeds"][0].clone();
+    assert_eq!(summary["fields"][0]["value"], "2");
+}
+
 /// The lease of the last finalize sent.
 fn last_sent_lease(w: &World) -> String {
     w.queues

@@ -185,15 +185,16 @@ const SCHEMA: [&str; 10] = [
 ///   minted for the last copy a busy finalize was told to send of itself, the finalize that
 ///   sent it, and when it is due back. While it is due, another busy finalize that carries a
 ///   lease the Store minted (a busy copy, a continuation whose handover was taken back or taken
-///   over, a dead letter's retry) ends without sending one (`covered`), so one chain of copies
-///   looks at a busy request again however often its finalizes are delivered again (lost acks,
-///   sends that reported an error after they went out, kills after the send, a dead letter
-///   delivered again, which gets a retry each time): they used to multiply while the request
-///   stayed open. The waiting copy and its sender (delivered again, its send may have failed)
-///   keep the chain; a copy late by more than [`COPY_GRACE_MS`] is replaced. The copy or its
-///   sender planning (the sender took the request over, maybe without ever having sent the
-///   copy), or a dead letter of either, gives the record up: the next busy finalize sends a copy
-///   again. A retry is covered only when the sender carried a minted lease: that sender's own
+///   over, a dead letter's retry) ends without sending one (`covered`), and a dead letter
+///   spared under a live lease gets no retry, so one chain of copies looks at a busy request
+///   again however often its finalizes are delivered again (lost acks, sends that reported an
+///   error after they went out, kills after the send, dead letters delivered again, each of
+///   which got a retry): they used to multiply while the request stayed open. The waiting copy
+///   and its sender (delivered again, its send may have failed) keep the chain; a copy late by
+///   more than [`COPY_GRACE_MS`] is replaced. The copy or its sender planning (the sender took
+///   the request over, maybe without ever having sent the copy), or a dead letter of either,
+///   gives the record up: the next busy finalize sends a copy again. A retry is covered (and a
+///   spared letter gets none) only when the sender carried a minted lease: that sender's own
 ///   dead letter names it whatever message id Queues gives the letter, and gives the record
 ///   up, so a waiting copy that was never sent is not waited for. A sender without a lease (a
 ///   timer's or a duplicate finalize, or one of an older version) is not recognised by a dead
@@ -428,6 +429,15 @@ impl RequestRow {
         waits
             && copy != planner
             && sender != Some(planner)
+            && now <= self.copy_due.saturating_add(COPY_GRACE_MS)
+    }
+
+    /// A retry of a dead letter sent now would find the request busy and end without a copy
+    /// (`copy_covers`): the waiting copy is due back soon, and its sender carried a minted
+    /// lease (a retry is neither that copy nor its sender, since its lease is minted anew).
+    fn copy_covers_a_retry(&self, now: i64) -> bool {
+        self.copy_lease.is_some()
+            && self.copy_prev.as_deref().is_some_and(minted_lease)
             && now <= self.copy_due.saturating_add(COPY_GRACE_MS)
     }
 
@@ -1917,7 +1927,9 @@ impl<S: Sql> Store<S> {
     ///   may be running (the retry waits behind it, and the request is never closed under it),
     ///   or it may be dead: a holder whose dead letter could not be matched (it carried no lease
     ///   and Queues gave it a new id), whose request this retry then resumes once the lease
-    ///   expires.
+    ///   expires. While the request's waiting copy covers a retry (`copy_covers_a_retry`), that
+    ///   try is the waiting copy's: it looks at the request again and takes it over once the
+    ///   lease expires, and a retry would end at its `/plan` without a copy, so none is sent.
     /// - Nobody holds a live lease: the letter is counted.
     ///
     /// The first counted letter of a request gets one more try; the next one closes the
@@ -1929,7 +1941,8 @@ impl<S: Sql> Store<S> {
     /// that keeps dying is matched and counted. Only a finalize sent without a lease (when the
     /// request became ready, by a timer, or by an older version) can die unmatched, and none is
     /// sent in reply to a finalize, so they are few. No letter of an open request is left
-    /// without an answer: the one it was may have been its last finalize.
+    /// without a finalize to look at it again (its retry, or the waiting copy a retry would wait
+    /// for): the one it was may have been its last finalize.
     fn dlq(&self, req: &DlqRequest, now: i64) -> R<DlqResponse> {
         let none = DlqResponse {
             action: "none".to_string(),
@@ -1950,14 +1963,35 @@ impl<S: Sql> Store<S> {
             return Ok(none);
         };
         let own = req.own_id.as_deref();
+        // The lease the dead letter dispatched under: the one it carried, or (a finalize sent
+        // without one) its message id. Only an exact match counts: a dead letter whose id
+        // changed matches nothing.
+        let letter = req.lease.as_deref().or(own);
+        // The letter of the request's waiting copy or of the finalize that sent it.
+        let names_copy = letter.is_some()
+            && (r.copy_lease.as_deref() == letter || r.copy_prev.as_deref() == letter);
+        // A spared letter's one more try is the waiting copy's while it covers a retry.
+        let spared_try = |r: &RequestRow| -> R<DlqResponse> {
+            if !names_copy && r.copy_covers_a_retry(now) {
+                Ok(DlqResponse {
+                    action: "none".to_string(),
+                    ..DlqResponse::default()
+                })
+            } else {
+                self.retry_letter()
+            }
+        };
         // The same dead letter again: the DLQ delivers it again when the answer was lost, or
         // when sending the retry failed. It gets the same answer (each answer is recorded with
         // the letter's own id), so a lost answer neither turns the promised retry into a
         // give-up nor drops the give-up's ERROR line, and a spared letter does not spend the
-        // bound twice.
+        // bound twice (its try, again, is the waiting copy's while that covers a retry).
         if let Some(own) = own {
             match recorded_letter(r.dlq_last.as_deref(), own) {
                 Some(answer) if answer == LETTER_GAVE_UP => return Ok(gave_up),
+                Some(answer) if answer == LETTER_SPARED && !r.closed() && r.live_lease(now) => {
+                    return spared_try(&r)
+                }
                 Some(_) if !r.closed() => return self.retry_letter(),
                 _ => {}
             }
@@ -1971,17 +2005,11 @@ impl<S: Sql> Store<S> {
                 None => SqlValue::Null,
             }
         };
-        // The lease the dead letter dispatched under: the one it carried, or (a finalize sent
-        // without one) its message id. Only an exact match counts: a dead letter whose id
-        // changed matches nothing.
-        let letter = req.lease.as_deref().or(own);
         let held = letter.is_some() && r.lease_id.as_deref() == letter;
         // The request's waiting copy died, or the finalize that sent it (its send may have
         // failed): that copy may never come back, so the record goes, and the next busy
         // finalize (this letter's retry, for one) sends a copy again.
-        if letter.is_some()
-            && (r.copy_lease.as_deref() == letter || r.copy_prev.as_deref() == letter)
-        {
+        if names_copy {
             self.exec(
                 "UPDATE requests SET copy_lease = NULL WHERE id = ?",
                 &[req.rid.as_str().into()],
@@ -2007,12 +2035,13 @@ impl<S: Sql> Store<S> {
             // Another id holds a live lease. A running holder finishes the request: closing it
             // would refuse that finalize's commits and lose its summary. A dead one (its letter
             // unmatched) leaves the request to this retry, which waits behind the lease and
-            // takes over once it expires. Either way the letter is not counted.
+            // takes over once it expires, or to the waiting copy, which does the same when it
+            // covers a retry. Either way the letter is not counted.
             self.exec(
                 "UPDATE requests SET dlq_last = COALESCE(?, dlq_last) WHERE id = ?",
                 &[record(LETTER_SPARED), req.rid.as_str().into()],
             )?;
-            return self.retry_letter();
+            return spared_try(&r);
         }
         if r.dlq_finalizes == 0 {
             self.exec(

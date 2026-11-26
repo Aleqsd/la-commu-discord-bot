@@ -51,6 +51,10 @@ npm run bench                            # gate 5.7.1 (quiet machine)
 npm run dry-run                          # wrangler deploy --dry-run --outdir dist, then no wasm function over 120 KB
 ```
 
+Release rule: a change ships once these checks and the long chaos sweep (`cargo test --release -p la-commu-core
+--test chaos -- --ignored`) pass at its exact commit and no P1 finding (blocker or major) is open. Minor findings go
+to "Known residuals" instead of another fix round.
+
 The real-page parity check (gate 5.7.3) runs `tools/compare_extract.py` from a worktree of the `python-final` tag.
 A host that refuses the bot's User-Agent is downloaded with `--user-agent` (both extractors still read the same
 bytes; the report flags the page). Last run, 2026-11-24: 27 real pages identical with no cap hit, covering LinkedIn
@@ -425,6 +429,14 @@ section-1 gates passed at its commit:
   101,904 bytes). History 1,128 posted, 0 reserved, before and after. Rollback (section 9, nothing in flight):
   `npx wrangler rollback a42b1553-c437-4eb3-8b51-8eb40495e397` (`b85eb3d`), or
   `npx wrangler rollback 284b84da-8dc7-4ad4-abec-a952d4986d8b` (`8815634`).
+- 2026-11-26 07:35:36: `42cd9f6` (rounds 2.7-2.8: a lease-less dead letter under a message-id lease gives the
+  waiting copy up, the busy-copy and DLQ-backlog residuals stated exactly), Worker version
+  `519fc173-3adb-4ad3-afd8-05a3d9245008`, replacing `3678031f` (`af7c93a`). No schema change (still v3);
+  `wrangler.jsonc`, vars, secrets and bindings unchanged. Gates: 395 tests, the long chaos sweep (300 seeds × 55
+  profiles), dry run (largest wasm function 102,026 bytes). History 1,128 posted, 0 reserved, before and after.
+  First deploy under the section-1 release rule: the round-2.7 verifiers found no P1; the minor findings left are in
+  "Known residuals". Rollback (section 9, nothing in flight): `npx wrangler rollback
+  3678031f-5ee6-42c2-86c7-1136cb8169e9` (`af7c93a`).
 
 ## 6. Health and monitoring
 

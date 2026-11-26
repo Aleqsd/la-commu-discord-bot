@@ -71,6 +71,15 @@ pub const DLQ_LETTERS_KEPT: usize = 8;
 /// the first writes the lines this way, so a post by any of them changes the count.
 const POSTED_SQL: &str = "(LENGTH(outcomes) - LENGTH(REPLACE(outcomes, '\"p\":1', ''))) / 5";
 
+/// A lease the Store minted for one message, which the message carries (a continuation's, a
+/// busy copy's or a dead letter's retry): its dead letter names it, whatever message id Queues
+/// gives the letter. A finalize sent without one dispatches under its message id.
+fn minted_lease(lease: &str) -> bool {
+    lease.starts_with(LEASE_PREFIX)
+        || lease.starts_with(COPY_LEASE_PREFIX)
+        || lease.starts_with(RETRY_LEASE_PREFIX)
+}
+
 /// The answers recorded per dead letter in `dlq_last`, one line `{answer} {message id}` each.
 const LETTER_RETRY: &str = "retry";
 const LETTER_GAVE_UP: &str = "gave_up";
@@ -174,16 +183,21 @@ const SCHEMA: [&str; 10] = [
 ///   counted again, so STR-N13 counts rate-limit windows, not attempts.
 /// - `copy_lease`, `copy_prev`, `copy_due`: the request's waiting copy (F6 step 1): the lease
 ///   minted for the last copy a busy finalize was told to send of itself, the finalize that
-///   sent it, and when it is due back. While it is due, another busy copy (or a continuation
-///   whose handover was taken back or taken over) ends without sending one (`covered`), so one
-///   chain of copies looks at a busy request again however often copies are delivered again
-///   (lost acks, sends that reported an error after they went out, kills after the send): they
-///   used to multiply while the request stayed open. The waiting copy and its sender (delivered
-///   again, its send may have failed) keep the chain; a copy late by more than
-///   [`COPY_GRACE_MS`] is replaced; the copy that plans, or dies, gives the record up. Any
-///   other busy finalize (a dead letter's retry, a timer's or a duplicate finalize) always sends
-///   one, which becomes the waiting copy: those come from events that do not multiply, and one
-///   of them may be the last message of a request whose waiting copy was never sent.
+///   sent it, and when it is due back. While it is due, another busy finalize that carries a
+///   lease the Store minted (a busy copy, a continuation whose handover was taken back or taken
+///   over, a dead letter's retry) ends without sending one (`covered`), so one chain of copies
+///   looks at a busy request again however often its finalizes are delivered again (lost acks,
+///   sends that reported an error after they went out, kills after the send, a dead letter
+///   delivered again, which gets a retry each time): they used to multiply while the request
+///   stayed open. The waiting copy and its sender (delivered again, its send may have failed)
+///   keep the chain; a copy late by more than [`COPY_GRACE_MS`] is replaced; the copy that
+///   plans, or dies, gives the record up, and so does a dead letter of its sender. A retry is
+///   covered only when the sender carried a minted lease: that sender's own dead letter names
+///   it whatever message id Queues gives the letter, and gives the record up, so a waiting copy
+///   that was never sent is not waited for. A sender without a lease (a timer's or a duplicate
+///   finalize, or one of an older version) is not recognised by a dead letter with a new id:
+///   then the retries are not covered, and the first one sends the next waiting copy. A busy
+///   finalize without a lease always sends one: those come from events that do not multiply.
 pub const ADDED_REQUEST_COLUMNS: [(&str, &str); 12] = [
     ("lease_prev", "TEXT"),
     ("dlq_last", "TEXT"),
@@ -388,20 +402,31 @@ impl RequestRow {
         self.cursor_crashes > 0 || self.died_cursor == self.cursor
     }
 
-    /// `planner` is a busy copy (or a continuation, which finds the request busy only once its
-    /// handover was taken back or taken over), the request's waiting copy is due back soon
-    /// (late by [`COPY_GRACE_MS`] at most), and `planner` is neither that copy nor the finalize
-    /// that sent it (whose send may have failed): `planner` can end without a copy of its own.
+    /// `planner` is a busy copy, a continuation (which finds the request busy only once its
+    /// handover was taken back or taken over), or a dead letter's retry while the waiting copy's
+    /// sender carried a minted lease; the request's waiting copy is due back soon (late by
+    /// [`COPY_GRACE_MS`] at most), and `planner` is neither that copy nor the finalize that sent
+    /// it (whose send may have failed): `planner` can end without a copy of its own.
+    ///
+    /// A retry waits for the copy only when the sender's dead letter would be recognised: one
+    /// that carried a minted lease names it, whatever message id Queues gives the letter, and
+    /// gives the record up (`/v1/dlq`), so a copy that was never sent (its sender died between
+    /// its `/plan` and the send) is not waited for. A sender without a lease dispatched under its
+    /// message id, which its letter may not keep: the first retry then sends a copy, which
+    /// becomes the waiting one, and the next retries wait for it (its sender, a retry, carried a
+    /// minted lease).
     fn copy_covers(&self, planner: &str, now: i64) -> bool {
-        match &self.copy_lease {
-            Some(copy) => {
-                (planner.starts_with(COPY_LEASE_PREFIX) || planner.starts_with(LEASE_PREFIX))
-                    && copy != planner
-                    && self.copy_prev.as_deref() != Some(planner)
-                    && now <= self.copy_due.saturating_add(COPY_GRACE_MS)
-            }
-            None => false,
-        }
+        let Some(copy) = self.copy_lease.as_deref() else {
+            return false;
+        };
+        let sender = self.copy_prev.as_deref();
+        let waits = planner.starts_with(COPY_LEASE_PREFIX)
+            || planner.starts_with(LEASE_PREFIX)
+            || (planner.starts_with(RETRY_LEASE_PREFIX) && sender.is_some_and(minted_lease));
+        waits
+            && copy != planner
+            && sender != Some(planner)
+            && now <= self.copy_due.saturating_add(COPY_GRACE_MS)
     }
 
     /// The rate-limited handovers since the cursor last moved (version 2's count).

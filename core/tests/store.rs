@@ -3678,8 +3678,8 @@ fn a_busy_request_keeps_one_copy_waiting() {
     // copies of a Worker that knows the answer are `covered` and send none. The waiting copy
     // and its sender (delivered again, its send may have failed) keep the chain; a copy late
     // past the grace is replaced; one that plans or dies gives the record up. A busy finalize
-    // that is not a copy (a duplicate, a timer's, a dead letter's retry, a continuation) always
-    // sends one, which becomes the waiting copy, and so does an older Worker's busy finalize.
+    // without a lease (a duplicate, a timer's) always sends one, which becomes the waiting
+    // copy, and so does an older Worker's busy finalize.
     let store = new_store();
     ready_request(&store, "424", json!([{}, {}]), T);
     plan(&store, "424", "h1", T);
@@ -3767,6 +3767,117 @@ fn a_busy_request_keeps_one_copy_waiting() {
     );
     assert_eq!(waiting_copy(&store, "424").0, None);
     copy_of(&plan_as(&store, "424", "retry-x", true, T + 361_000));
+}
+
+#[test]
+fn a_dead_letters_retry_waits_for_a_copy_whose_sender_carried_a_lease() {
+    // F6 step 1 + F10: each delivery of a dead letter gets a retry with a lease of its own (an
+    // earlier retry may never have gone out), so a spared letter delivered again (its retry's
+    // send reported an error after it went out, its answer was lost) sends one more retry each
+    // time; every delivery of every retry, finding the request busy, sent a copy that replaced
+    // the waiting one, and under heavy send faults the retries' copies multiplied (the round-2.5
+    // chaos verifier's fault ladder: 327 copies of one request queued at once, 17,076 deliveries
+    // of it in one run). A retry now waits for the waiting copy like a busy copy does, when the
+    // copy's sender carried a minted lease: that sender's own dead letter names it whatever
+    // message id Queues gives the letter, and gives the record up, so a copy it never sent is
+    // not waited for. A sender without a lease is not recognised by a dead letter with a new id:
+    // then the first retry sends a copy, which waits, and the next retries wait for it.
+    let copy_of = |answer: &Value| -> String {
+        assert_eq!(answer["status"], "busy", "{answer}");
+        assert!(answer.get("covered").is_none(), "{answer}");
+        answer["lease"].as_str().expect("a copy").to_string()
+    };
+    let covered = |answer: &Value| {
+        assert_eq!(answer["status"], "busy", "{answer}");
+        assert_eq!(answer["covered"], true, "{answer}");
+        assert!(answer.get("lease").is_none(), "{answer}");
+    };
+    let minted = |store: &Store<Sqlite>| {
+        int(
+            store,
+            "SELECT CAST(v AS INTEGER) FROM meta WHERE k = 'lease_seq'",
+        )
+    };
+    let store = new_store();
+    ready_request(&store, "880", json!([{}, {}]), T);
+    plan(&store, "880", "h1", T);
+    // A busy copy sends the waiting copy (its sender carried a minted lease).
+    let w = copy_of(&plan_as(&store, "880", "copy-500", true, T + 1_000));
+    // Another busy copy's dead letter, spared under h1's live lease, delivered three times: a
+    // fresh retry lease each time.
+    let mut retries = Vec::new();
+    for k in 0..3 {
+        let answer = dead_letter_answer(
+            &store,
+            "880",
+            Some("copy-501"),
+            "msg-77",
+            T + 2_000 + k * 15_000,
+        );
+        assert_eq!(answer["action"], "finalize", "{answer}");
+        retries.push(answer["lease"].as_str().expect("a retry lease").to_string());
+    }
+    assert_eq!(
+        retries.iter().collect::<BTreeSet<_>>().len(),
+        3,
+        "{retries:?}"
+    );
+    // Each retry, delivered twice (a lost ack, a send that failed), ends without a copy while
+    // the waiting copy is due: no lease is minted, and the record stays.
+    let before = minted(&store);
+    for (i, retry) in (0i64..).zip(&retries) {
+        for d in 0..2 {
+            covered(&plan_as(
+                &store,
+                "880",
+                retry,
+                true,
+                T + 40_000 + i * 1_000 + d * 15_000,
+            ));
+        }
+    }
+    assert_eq!(minted(&store), before);
+    assert_eq!(
+        waiting_copy(&store, "880"),
+        (Some(w.clone()), Some("copy-500".into()), T + 61_000)
+    );
+    // The waiting copy comes back to a request still busy: it sends the next one, and a retry
+    // waits for that one too (its sender is a copy).
+    let next = copy_of(&plan_as(&store, "880", &w, true, T + 61_000));
+    covered(&plan_as(&store, "880", &retries[0], true, T + 62_000));
+    // Past the grace (the holder lives on), a retry sends a copy in place of the late one.
+    step(
+        &store,
+        &StepRequest {
+            rid: "880".into(),
+            lease_id: "h1".into(),
+            ..StepRequest::default()
+        },
+        T + 100_000,
+    );
+    let late = copy_of(&plan_as(&store, "880", &retries[1], true, T + 182_000));
+    assert_ne!(late, next);
+    assert_eq!(
+        waiting_copy(&store, "880").1.as_deref(),
+        Some(retries[1].as_str())
+    );
+
+    // The waiting copy was sent by a finalize without a lease (the one sent when the request
+    // became ready, a timer's): the retries do not wait for it. The first sends a copy, which
+    // becomes the waiting one; it was sent by a retry, so the next retries wait.
+    ready_request(&store, "881", json!([{}, {}]), T);
+    plan(&store, "881", "h2", T);
+    copy_of(&plan_as(&store, "881", "msg-3", true, T + 1_000));
+    let by_retry = copy_of(&plan_as(&store, "881", "retry-90", true, T + 2_000));
+    assert_eq!(
+        waiting_copy(&store, "881"),
+        (Some(by_retry), Some("retry-90".into()), T + 62_000)
+    );
+    covered(&plan_as(&store, "881", "retry-91", true, T + 3_000));
+    // The sender coming back still sends one: its send may have failed.
+    copy_of(&plan_as(&store, "881", "retry-90", true, T + 17_000));
+    // An older Worker's retry always gets a copy.
+    copy_of(&plan_as(&store, "881", "retry-92", false, T + 18_000));
 }
 
 #[test]

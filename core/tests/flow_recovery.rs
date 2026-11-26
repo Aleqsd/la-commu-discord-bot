@@ -5,7 +5,7 @@
 
 mod common;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use common::world::*;
 use futures_util::future::join;
@@ -369,6 +369,98 @@ fn busy_finalizes_keep_one_copy_waiting_while_the_holder_lives() {
     let summary = w.last_patch().expect("a summary")["embeds"][0].clone();
     assert_eq!(summary["fields"][0]["value"], "2");
     assert_eq!(w.discord.patches().len(), 1);
+}
+
+#[test]
+fn heavy_send_faults_keep_the_copies_of_a_busy_request_few() {
+    // F6 step 1 + F10: six other finalizes arrive while a holder lives; every delivery's ack is
+    // lost up to three times, and every third delivery's send reports an error after it went
+    // out, for 20 minutes. Busy finalizes delivered five times die, and each delivery of their
+    // dead letters (spared under the live lease) sends a retry with a lease of its own; every
+    // delivery of every retry, busy, sent a copy that replaced the waiting one, and the copies
+    // multiplied (the round-2.5 regression verifier's flood: 3,749 copies in 20 minutes, 515
+    // queued at once). A retry waits for the waiting copy now, as a busy copy does: once the
+    // six finalizes without a lease and their letters are gone (each of their deliveries sends
+    // a copy), the copies stay a few a minute. Then the holder dies, and a waiting copy
+    // finishes the request.
+    let w = World::new();
+    let id = held_request(&w, "holder");
+    let t0 = w.clock.now();
+    for n in 0..6 {
+        w.queues.pending.borrow_mut().push_back(Queued {
+            queue: QueueName::Dispatch,
+            body: Message::finalize(&id).outgoing(0).body,
+            due_ms: t0 + 10_000 * n,
+            id: format!("extra-{n}"),
+            attempts: 0,
+            dlq: false,
+        });
+    }
+    let end = t0 + 20 * 60_000;
+    let mut renew_at = t0 + 60_000;
+    let mut lost: BTreeMap<String, u32> = BTreeMap::new();
+    let mut delivered = 0u64;
+    let mut most_waiting = 0;
+    let mut sent_at_10 = 0;
+    while w.clock.now() < end {
+        let due = w.queues.pending.borrow().iter().map(|q| q.due_ms).min();
+        if due.is_none_or(|d| d > renew_at) {
+            w.clock.set(renew_at);
+            renew(&w, &id, "holder");
+            renew_at += 60_000;
+            continue;
+        }
+        let (q, d) = w.step().unwrap();
+        delivered += 1;
+        // The ack is lost (up to three times per message): Queues delivers it again 15 s later,
+        // one more attempt toward its retries.
+        if d == Disposition::Ack {
+            let n = lost.entry(q.id.clone()).or_default();
+            if *n < 3 {
+                *n += 1;
+                w.queues.pending.borrow_mut().push_back(Queued {
+                    due_ms: w.clock.now() + 15_000,
+                    ..q
+                });
+            }
+        }
+        if delivered.is_multiple_of(3) {
+            w.queues.fail_after_next.set(1);
+        }
+        let waiting = w
+            .queues
+            .pending
+            .borrow()
+            .iter()
+            .filter(|p| p.body.contains("\"lease\":\"copy-"))
+            .count();
+        if w.clock.now() >= t0 + 4 * 60_000 {
+            most_waiting = most_waiting.max(waiting);
+        }
+        if w.clock.now() < t0 + 10 * 60_000 {
+            sent_at_10 = copies_sent(&w);
+        }
+        assert!(
+            copies_sent(&w) < 400,
+            "copies multiply: {} sent, {waiting} queued",
+            copies_sent(&w)
+        );
+    }
+    w.queues.fail_after_next.set(0);
+    assert_eq!(w.state(&id), "dispatching");
+    assert!(w.discord.all_posts().is_empty());
+    assert!(most_waiting <= 12, "{most_waiting} copies queued at once");
+    let last_10 = copies_sent(&w) - sent_at_10;
+    assert!(last_10 <= 100, "{last_10} copies in the last 10 minutes");
+    assert!(copies_sent(&w) <= 200, "{} copies", copies_sent(&w));
+    // The holder dies: once its lease expired, a waiting copy posts the two jobs and closes the
+    // request (its 15-minute interaction token has expired, so the summary is only logged).
+    w.drain();
+    assert_eq!(w.state(&id), "closed");
+    assert_eq!(w.discord.posts("1").len(), 2);
+    assert!(w.logs.contains(&format!(
+        "🧾 Summary for interaction {id} not delivered: posted=2 issues=0"
+    )));
 }
 
 #[test]

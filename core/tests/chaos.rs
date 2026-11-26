@@ -39,7 +39,8 @@
 //! holding a request more than 150 s with no message carrying it, when dead letters keep their
 //! ids; no request without progress (a plan, a step, a dead letter answered, a close, while it is
 //! open) for more than 270 s outside Store outages (or 90 s past the longest scripted
-//! `retry_after`, which a continuation waits out); no more than `MAX_STALLS` rate-limit windows
+//! `retry_after`, which a continuation waits out), plus the delivery lateness of a backlog
+//! profile; no more than `MAX_STALLS` rate-limit windows
 //! of one request without a post (a rate-limit livelock: the stall count lost between finalizes,
 //! or restarted without a post); a persistently rate-limited request closed within
 //! (`MAX_STALLS` + 2) × (the longest `retry_after` + 240 s) + 15 min of its first 429; the
@@ -3239,9 +3240,10 @@ fn scenario(seed: u64, knobs: Knobs) -> Run {
     }
     anomalies.extend(trace.notes.iter().cloned());
     // A request without progress for long, outside Store outages: something waits for nothing
-    // (a dead letter dropped after its DLQ deliveries ran out is the documented residual).
+    // (a dead letter dropped after its DLQ deliveries ran out is the documented residual). A
+    // backlog delays the message that brings the next progress by up to `deliver_late_ms`.
     let mut max_gap = 0u64;
-    let stuck_limit = STUCK_LIMIT_MS.max(longest_retry_ms + 90_000);
+    let stuck_limit = STUCK_LIMIT_MS.max(longest_retry_ms + 90_000) + knobs.deliver_late_ms;
     for (rid, from, to) in &trace.long_gaps {
         if trace.dlq_dropped.contains(rid.as_str()) {
             continue;
@@ -3556,7 +3558,9 @@ fn chaos_long_sweep() {
 /// copy dying in turn, their dead letters each sending more (`z6-ladder-extreme` 1480209:
 /// 4,496 deliveries of one request within 10 minutes; `z6-ladder-extreme-admitted` 1500002:
 /// 3,178); 17 busy copies of one request queued at once, past the copy check's first bound,
-/// which was the highest count measured until then (`z6-ladder-extreme-admitted` 1507407).
+/// which was the highest count measured until then (`z6-ladder-extreme-admitted` 1507407); a
+/// continuation that waited out its `retry_after` and then a backlog's delay taken for a request
+/// without progress (`r6-late-copies` 2191452: 827 s; `r6-late-copies-extreme` 2203427: 875 s).
 #[test]
 fn chaos_pinned_seeds() {
     let mut failures = Vec::new();
@@ -3590,6 +3594,8 @@ fn chaos_pinned_seeds() {
         ("z6-ladder-extreme", 1_480_209),
         ("z6-ladder-extreme-admitted", 1_500_002),
         ("z6-ladder-extreme-admitted", 1_507_407),
+        ("r6-late-copies", 2_191_452),
+        ("r6-late-copies-extreme", 2_203_427),
     ] {
         let (_, knobs, _, _) = PROFILES
             .iter()
